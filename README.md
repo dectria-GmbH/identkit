@@ -1685,7 +1685,11 @@ gave up at a refresh (retired tokens), for its whole life:
   the winner retired the loser's token (a lost-response refresh by another holder of the previous
   token), the session ends and the loser gets `reused`; else the loser gets `no_session` and ends
   nothing. A client runs one refresh at a time: an answer it receives and drops is a retired
-  token.
+  token. The same holds for the first-use write of `validate` (and of a JWT with a device
+  source): if a concurrent refresh changed the token first, `validate` reads again, ends the
+  session if that refresh retired the token, and answers null.
+- With `refresh.enabled` turned off later, the retired tokens of earlier refreshes stay known: one
+  at `validate`, `challenge` or `signOut` still ends the session.
 
 Options (configurable). Which values come from a standard and which are design choices:
 
@@ -1739,7 +1743,9 @@ Failure behaviour:
   sink's error. The replaced and the source session stay ended, as above.
 - The rollback revoke of the new session gets a second attempt if the store fails. If that fails
   too, the store's error goes up instead, and the new session stands until its fixed end or the
-  next `create` for the device. Nobody can use it: its token was never returned. It counts toward
+  next `create` for the device. `session.revoked` for the replaced and the source session is
+  still recorded (best effort), and a first attempt that committed but lost its reply counts as
+  the rollback (`session.revoked` with reason `rolled_back`). Nobody can use it: its token was never returned. It counts toward
   `maxPerAccount` and, with `exclusiveDeviceIds`, holds the device id.
 - `device_session.refreshed` is strict after the write: a refused event throws, the device keeps
   its previous token, and the lost-response rule lets it refresh again.
