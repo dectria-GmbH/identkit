@@ -1510,7 +1510,8 @@ same rules. `verify`:
   the header. The header's `alg` must name the key's algorithm, so `none`, HMAC with the public key
   as secret, and an algorithm swap are refused (`bad_signature` or `malformed`). It reads and
   imports only the key named by `kid`; if that key is listed twice or is not a valid public key,
-  it refuses `unknown_key`. It keeps up to 64 imported keys per identkit instance;
+  it refuses `unknown_key`. A signer bug in the active key therefore shows as `unknown_key` on
+  every `verify` and as a throw in `jwks()`. It keeps up to 64 imported keys per identkit instance;
 - refuses a segment that is not canonical base64url (padding, `+` or `/`, or set unused bits) as
   `malformed`, so one token has one string;
 - refuses a header with `crit` (`malformed`), an unknown `kid` (`unknown_key`), a wrong signature
@@ -1521,9 +1522,10 @@ same rules. `verify`:
 
 Exposure window: a token is self-contained. Without `checkSource`, a revoked session, a sign-out
 everywhere or a disabled account reaches a holder of a token only when `verify` refuses it as
-expired: at most the audience's `maxTtlSeconds` plus `clockSkewSeconds` later (360 seconds with
-the default lifetime and skew). "A token never outlives its source" holds for `exp`; `verify`
-accepts it up to `clockSkewSeconds` after that. New tokens are refused at once. With `checkSource: true`, `verify` reads the session named by `sid` (or, for a
+expired: at most the audience's `maxTtlSeconds` plus `clockSkewSeconds` later (3660 seconds with
+the defaults; 360 seconds for a token of the default lifetime). "A token never outlives its
+source" holds for `exp`; `verify` accepts it up to `clockSkewSeconds` after that. New tokens are
+refused at once. With `checkSource: true`, `verify` reads the session named by `sid` (or, for a
 token without `sid`, the account named by `sub`) and refuses `source_ended` if it is no longer
 live; that costs a store read per call. `checkSource` reads `sid` as an identkit session id: a
 token from `sign` with a `sessionId` of your own system always refuses with it. A token with
