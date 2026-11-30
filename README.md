@@ -111,8 +111,8 @@ const session = await identkit.sessions.validate(tokenFromCookie);
   `verify({ sessionToken, payloadHash, levels?, response })` or
   `verify({ sessionToken, payloadHash, levels?, approvalId, code })`.
 - `accounts`: `create({ email })`, `get(id)`, `findByEmail(email)`, `disable(id)` (also revokes
-  the account's sessions, device sessions included, and API tokens and ends its OAuth grants), `unlock(id)`,
-  `unlockAddress(email)`.
+  the account's sessions, device sessions included, API tokens and agents, and ends its OAuth
+  grants), `unlock(id)`, `unlockAddress(email)`.
 - `identityVerification`: `start({ accountId, returnUrl })`, `handleCallback(payload)`,
   `refresh(verificationId)`, `get(verificationId)`.
 - `oidc`: `begin({ provider, loginHint? })`, `finish({ transaction, params })`,
@@ -134,6 +134,11 @@ const session = await identkit.sessions.validate(tokenFromCookie);
   `validate(token)`, `challenge(token)`, `refresh({ token, proof? })`, `signOut(token)`,
   `list(accountId, { limit? })`, `revoke({ accountId, sessionId, by })`,
   `revokeAll(accountId, { exceptSessionId? })`. See "Device sessions".
+- `agents`: `create({ sessionToken, name, scopes, expiresInDays, ref?, id? })`,
+  `validate(token)`, `rotateToken({ sessionToken, agentId })`,
+  `list(accountId, { includeEnded?, limit? })`, `get(agentId)`,
+  `revoke({ accountId, agentId, by })`, `revokeAll(accountId, { by? })`, `import(input)`,
+  `purge({ limit? })`. See "Delegated agents".
 
 Administrative calls take bare ids and trust their caller. Expose them only to privileged code,
 or check ownership yourself before you pass client input: all of `accounts`,
@@ -144,7 +149,8 @@ or check ownership yourself before you pass client input: all of `accounts`,
 `identityVerification.get`, `oidc.importLink`, `oidc.listLinks`, `oidc.removeLink`, every
 `apiTokens` call except `verify`, and `oauth.listGrants`, `oauth.revokeGrant`, `oauth.revokeAll`,
 `oauth.getClient`, `oauth.deleteClient`, `oauth.importClient`, `oauth.importGrant`,
-`oauth.purge`, `jwt.sign`, and `devices.list`, `devices.revoke` and `devices.revokeAll`.
+`oauth.purge`, `jwt.sign`, `devices.list`, `devices.revoke` and `devices.revokeAll`, and every
+`agents` call except `create`, `validate` and `rotateToken`.
 
 Standalone functions: `checkApprovalEvidence({ evidence, verifier | hasher })`, `hashPayload(payload)`,
 `hashPayloadAsync(payload)`, `approvalChallenge(nonce, payloadHash, accountId)`,
@@ -153,6 +159,7 @@ Standalone functions: `checkApprovalEvidence({ evidence, verifier | hasher })`, 
 `microsoftProvider(options)`, `googleProvider(options)`, `oidcProvider(options)`,
 `createJwksCache()`, `parseBearerToken(header)`, `apiTokenOptionsSchema`, `oauthOptionsSchema`,
 `createWebCryptoJwtSigner(options)`, `jwtOptionsSchema`, `deviceOptionsSchema`,
+`agentOptionsSchema`,
 `deviceProofInput(sessionId, challenge)` and the constants `DEVICE_PROOF_CONTEXT`,
 `MICROSOFT_CONSUMER_TENANT_ID`, `JWT_ALGORITHMS` and `RESERVED_JWT_CLAIMS`. Constant `TOTP_INTEROPERABLE_PARAMETERS`
 (`{ algorithm: "SHA1", digits: 6 }`).
@@ -376,8 +383,8 @@ Sessions:
   (see below). Some calls cannot be repeated (a finished
   passkey registration or TOTP enrolment, a `totp.remove` whose factor is gone), so re-run the
   hook with `sessions.revokeAll(error.accountId, error.revokeAllOptions)`. One exception: if
-  the error's `tokenRevocationError` or `grantRevocationError` is set (only `accounts.disable`
-  sets them), call `accounts.disable` again instead; it also runs the hook again (see "Personal
+  the error's `tokenRevocationError`, `grantRevocationError` or `agentRevocationError` is set
+  (only `accounts.disable` sets them), call `accounts.disable` again instead; it also runs the hook again (see "Personal
   API tokens").
   `revokeAll` is idempotent and calls the hook also when no session was live. Make the hook
   idempotent too. On such a re-run `revokedSessionIds` is empty, because the sessions are already
@@ -451,10 +458,11 @@ Passkeys:
   `OperationRolledBackError`). A crash in between leaves an unusable pending row.
 - If the store fails on both deletes of that passkey, identkit tries twice to disable the
   account, ends all its sessions and throws: the passkey may still be active without a valid
-  grant. The disable, as `accounts.disable`, also revokes the account's API tokens and ends its
-  OAuth grants. The audit event `passkey.registration_failed` says
+  grant. The disable, as `accounts.disable`, also revokes the account's API tokens and agents
+  and ends its OAuth grants. The audit event `passkey.registration_failed` says
   `cleanup_failed_account_disabled` (with an `account.disabled` event, an `api_token.revoked`
-  event per token and an `oauth.grant_ended` event per grant) or, if the disable failed too,
+  event per token, an `oauth.grant_ended` event per grant and an `agent.revoked` event per
+  agent) or, if the disable failed too,
   `cleanup_failed_disable_failed`. In the second case the account may still be active, so the
   passkey can sign in, or its API tokens or OAuth grants may not be ended;
   `finishRegistration` then throws `PasskeyCleanupError`, which names the account and the
@@ -494,10 +502,11 @@ TOTP:
   and then lost its reply. If the store fails on every delete (two tries, then a delete of all
   the account's factors), identkit tries twice to disable the account, ends all its sessions
   and throws: the factor may still be active, and someone without the grant may know its
-  secret. The disable, as `accounts.disable`, also revokes the account's API tokens and ends its
-  OAuth grants. The audit event `totp.enrolment_failed` says `cleanup_failed_account_disabled`
-  (with an `account.disabled` event, an `api_token.revoked` event per token and an
-  `oauth.grant_ended` event per grant) or, if the disable failed too,
+  secret. The disable, as `accounts.disable`, also revokes the account's API tokens and agents
+  and ends its OAuth grants. The audit event `totp.enrolment_failed` says
+  `cleanup_failed_account_disabled` (with an `account.disabled` event, an `api_token.revoked`
+  event per token, an `oauth.grant_ended` event per grant and an `agent.revoked` event per
+  agent) or, if the disable failed too,
   `cleanup_failed_disable_failed`: the account may still be active, or its API tokens or OAuth
   grants may not be ended. On the error paths no enrolment grant may have been lost; the account
   is disabled all the same. An operator removes the factor with `totp.revoke(accountId)` and
@@ -1771,6 +1780,168 @@ Audit: `device_session.created` (`deviceId`, `method`: the key algorithm or `non
 session records `session.expired` with `deviceId`. Device events never carry a token, a challenge,
 a signature, the public key, the name or the platform.
 
+## Delegated agents
+
+`identkit.agents` gives an automated agent (a script, a service or an AI assistant) its own
+identity that acts for an account, the principal. An agent has a stable id, a name, opaque
+scopes, an optional reference to your own grant (`ref`) and its own bearer token. The principal
+creates it from a signed-in session with a fresh step-up; identkit checks the token on every
+request and returns the principal and the agent apart, so no code path can take an agent for
+its person.
+
+```ts
+const identkit = createIdentkit({
+  ...options, // a store with agents: the memory, PostgreSQL and D1 stores have it
+  agents: { prefix: "agt_", allowedScopes: ["jobs:read", "jobs:write"] },
+});
+
+// Route "register agent": the person is signed in and stepped up within stepUp.validitySeconds.
+const created = await identkit.agents.create({
+  sessionToken,
+  name: "Nightly sync",
+  scopes: ["jobs:read"],
+  expiresInDays: 30,
+  ref: grantId, // optional: your own grant behind the agent
+});
+if (created.status === "created") showOnce(created.token);
+
+// Every request with an agent token:
+const result = await identkit.agents.validate(bearerToken);
+if (result.status !== "valid") return new Response(null, { status: 401 });
+// result.principal.accountId, result.agent.id, result.scopes, result.ref
+```
+
+Without the option `agents`, every `identkit.agents` call throws `NotConfiguredError`.
+`createIdentkit` throws `NotConfiguredError` if the store has no `agents`, and
+`InvalidArgumentError` for an invalid option or a `prefix` that overlaps `apiTokens.prefix`, an
+OAuth prefix or `devices.prefix` (equal, or one starts the other).
+
+Options (configurable; the defaults are design choices, not values from a standard):
+
+| Option                    | Default  | Bounds                                                       |
+| ------------------------- | -------- | ------------------------------------------------------------ |
+| `prefix`                  | required | a letter, then letters, digits or `_`; at most 32 characters |
+| `allowedScopes`           | required | 1 or more, no repeats; each 1 to 128 visible ASCII, no space |
+| `maxExpiryDays`           | 30       | 1 to 365; `expiresInDays` is an integer from 1 to this       |
+| `maxActivePerAccount`     | 20       | 1 to 1000                                                    |
+| `stepUpMethods`           | policy's | narrows the policy's `stepUpMethods`, never widens them      |
+| `requireStepUp`           | `true`   | `false` only if you check a fresh step-up before the call    |
+| `admit`                   | none     | `(request) => boolean`, at `create` and `rotateToken` only   |
+| `lastUsedIntervalSeconds` | 3600     | 0 to 86400                                                   |
+| `acceptLegacyDigests`     | `false`  | see "Import"                                                 |
+| `retentionDays`           | 90       | 1 to 3650; see `purge`                                       |
+| `onAuditError`            | none     | a function; receives a refused `agent.used`                  |
+| `onStoreError`            | none     | a function; receives a failed `lastUsedAt` write             |
+
+The prefix has no default: a consumer that imports the tokens of an earlier system sets that
+system's prefix, so its tokens keep working.
+
+Why a module of its own and not an API token with a flag: `apiTokens.verify` keeps its answers,
+so a consumer that does not know agents cannot accept an agent token as its person by
+omission; the agent id stays when the token rotates, so your audit trail and your grant can
+refer to it; and the step-up at create, the cap and the revoke reasons differ.
+
+Calls:
+
+- `create({ sessionToken, name, scopes, expiresInDays, ref?, id? })` needs a live interactive
+  session of the principal with a step-up within `stepUp.validitySeconds` by a method of
+  `stepUpMethods` (`no_session`, `step_up_required`). identkit checks both itself, through the
+  same rules as `sessions.requireStepUp`. A device session or an agent token is no interactive
+  session. Then `admit`, then one guarded insert: the account must be active and hold fewer than
+  `maxActivePerAccount` live agents (`limit_reached`; every store checks it atomically, so
+  parallel creates never pass it). `id` is your own id (1 to 128 visible ASCII characters), for
+  example to log a decision before the effect (`id_taken` if it exists); default random. `ref`
+  is 1 to 128 visible ASCII characters. `name` follows the API token name rule. Invalid input
+  throws `InvalidArgumentError`. The token comes back once; the store keeps only its HMAC
+  (purpose `agent-token`).
+- `validate(token)`: refuses a value of another format (`malformed`) before any digest or read.
+  Then one indexed read with the account status, and a compare in constant time against the
+  digest of the row's own algorithm. Refusals: `unknown`, `ambiguous` (one token stored twice by
+  imports), `revoked`, `expired`, `account_disabled` and `no_allowed_scope`. It returns the
+  stored scopes that `allowedScopes` still lists (fewer rights, never more), the `ref` and
+  `expiresAt`. It writes `lastUsedAt` and records `agent.used` at most once per
+  `lastUsedIntervalSeconds`, both best effort (see "Audit").
+- `rotateToken({ sessionToken, agentId })`: a new token for the same agent id, with the same
+  session and step-up rules as `create`, and `admit`. It is a compare-and-set on the current
+  token: of parallel rotations one answers `rotated`, the others `conflict`, and only the
+  winner's token works. Other answers: `not_found` (no such agent of this account), `ended`
+  (revoked or expired) and `refused_by_policy`. A rotation of an imported legacy digest stores
+  the HMAC of the new token.
+- Administrative, bare ids: `list(accountId, { includeEnded?, limit? })` (live agents, or all
+  with `includeEnded`, oldest first; `limit` 1 to 1000, default `maxActivePerAccount`),
+  `get(agentId)`, `revoke({ accountId, agentId, by })` (`by` is `principal` or `administrator`;
+  an account can end only its own agents) and `revokeAll(accountId, { by? })`.
+- `purge({ limit? })` deletes agents that ended (revoked or expired) at least `retentionDays`
+  ago, at most `limit` per call (1 to 10000, default 1000). Call it on a schedule, and again
+  while it deletes `limit` rows.
+
+Scopes and rights: identkit cannot know the principal's rights. It guarantees only that an
+agent's scopes are a subset of `allowedScopes`. Check in `admit` that the principal holds what
+it delegates, and intersect the agent's scopes (or your grant behind `ref`) with the
+principal's current rights on every decision, so an agent loses a right when its person does.
+
+Accounts and sessions:
+
+- `accounts.disable`, and a passkey or TOTP cleanup that disables the account, revoke every
+  agent of the account (reason `account_disabled`), also when the option `agents` is not set, if
+  the store has `agents`. `validate` refuses agents of an account that is not active, also one
+  that a parallel `create` stored after the revocation. The order in `disable`: API tokens,
+  OAuth grants, agents, then sessions. If the agent revocation throws, the sessions still end;
+  the error goes up by the rules under "Personal API tokens" (after the token and grant store
+  errors), and `AllSessionsRevokedHookError` carries it as `agentRevocationError`. Call
+  `accounts.disable` again until it succeeds.
+- `sessions.revokeAll` (sign-out everywhere) does not end agents, as it does not end API tokens
+  and OAuth grants, and `onAllSessionsRevoked` is not called for them. Call
+  `agents.revokeAll(accountId)` where a sign-out everywhere must also end agents, or from
+  `onAllSessionsRevoked`.
+- Ending the session that created an agent does not end the agent: an agent outlives the
+  session by design.
+
+Audit:
+
+- `agent.created` (`agentId`, `sessionId` of the creating session, `scopes`, `method`: the
+  step-up method, or `none` with `requireStepUp: false`), `agent.imported` (`agentId`, `scopes`,
+  `method`: the digest algorithm), `agent.token_rotated` (`agentId`, `sessionId`),
+  `agent.revoked` (`agentId`, `reason`: `revoked_by_principal`, `revoked_by_administrator`,
+  `revoked_all` or `account_disabled`; `method`: `by` of `revoke` and `revokeAll`) and
+  `agent.used` (`agentId`). Agent events never carry the token, its digest, the name or the
+  `ref`.
+- If the sink refuses `agent.created` or `agent.imported`, identkit deletes the new agent and
+  throws `OperationRolledBackError` (`hookFailed` false). If it refuses `agent.token_rotated`,
+  identkit writes the old token back (compare-and-set on the new one, which nobody holds) and
+  throws `OperationRolledBackError`; if that write fails, the store's error goes up and the
+  agent has a token nobody holds until the next rotation. If it refuses `agent.revoked`, the
+  revocation stands and the sink's error goes up.
+- `agent.used` is best effort, as `api_token.used`: a refusal goes to `onAuditError` and
+  `validate` still answers `valid`. The `lastUsedAt` write is best effort too: a store error goes
+  to `onStoreError(error, { kind: "agent_last_used", agentId })`. Every other step of `validate`
+  fails closed on a store error.
+
+Import:
+
+- `import({ id, accountId, name, scopes, ref?, createdAt?, lastUsedAt?, expiresAt, token |
+sha256Digest })` records an agent of an earlier system and keeps its `id` (1 to 128 visible
+  ASCII characters), so ids that your logs name stay valid. `token` is the plaintext in the
+  configured format (prefix plus 43 base64url characters); identkit stores its HMAC.
+  `sha256Digest` is the unkeyed SHA-256 hex of the whole token and needs
+  `acceptLegacyDigests: true` (else `NotConfiguredError`). Dates follow the rules of
+  `apiTokens.import`; `expiresAt` is at most `maxExpiryDays` from now.
+- Results: `imported`, `already_imported` (the same id, account and token, live), `revoked` (it
+  stays revoked), `id_taken` (the id exists with another account or another token, for example
+  after a rotation), `digest_taken` (the token exists under another id or account), `expired`,
+  `limit_reached`, `no_account` and `account_disabled`. Imports count against
+  `maxActivePerAccount`; raise it for the migration if accounts hold more agents.
+- A legacy digest is weaker than the HMAC, as for API tokens. Rotate those tokens with
+  `rotateToken` (`list` marks them `legacyDigest: true`), then set `acceptLegacyDigests: false`.
+- `purge` deletes revoked rows after `retentionDays`. An import of the same agent after that
+  finds no row and imports it again. Finish the imports of an earlier system before its revoked
+  agents reach `retentionDays`, or keep `retentionDays` above the time you import.
+
+Deploy: apply PostgreSQL migration 0008 or D1 migration 0006 before this release, also if you do
+not use agents: `accounts.disable` revokes agents in every store that has `agents`, and the
+built-in stores all have it. The migration only adds a table, so the previous release runs on
+the new schema.
+
 ## Identity verification port
 
 Implement `IdentityVerificationAdapter` for a vendor: `start`, `parseCallback` (authenticate the
@@ -1783,9 +1954,9 @@ nobody. Without `callbackSecret` it signs callbacks with a random secret per ins
 ## Audit events
 
 identkit awaits `audit.emit` for every security-relevant event. If the sink throws, the call
-throws, but what identkit wrote before the event stands (two exceptions: `api_token.used` and
-`oauth.token_refreshed` are best effort, see "Personal API tokens" and "OAuth authorization
-server"; `jwt.issued` is best effort only if you choose it, see "JWT issuance"): a refused event undoes no revocation and
+throws, but what identkit wrote before the event stands (three exceptions: `api_token.used`,
+`oauth.token_refreshed` and `agent.used` are best effort, see "Personal API tokens", "OAuth
+authorization server" and "Delegated agents"; `jwt.issued` is best effort only if you choose it, see "JWT issuance"): a refused event undoes no revocation and
 no factor change (see Sessions; only `OperationRolledBackError` means that nothing took effect).
 `accounts.disable` records `account.disabled` only if the account was still active, so a retry
 does not record it twice; a refused `account.disabled` is then missing. Events carry ids and
@@ -1812,6 +1983,12 @@ option `jwt.auditIssued` is `best_effort` (see "JWT issuance"). The types `Audit
 Device session events carry `deviceId`, never a token, a challenge, a signature, the device's
 public key, its name or its platform: `device_session.created`, `device_session.refreshed` and
 `device_session.proof_failed` (see "Device sessions"). `AuditEvent` gains the field `deviceId`.
+
+Agent events carry `agentId`, never the token, its digest, the agent's name or its `ref`:
+`agent.created`, `agent.imported`, `agent.token_rotated`, `agent.revoked` and `agent.used` (see
+"Delegated agents"). `agent.used` is the third best-effort event: a refusal goes to
+`agents.onAuditError`, and `agents.validate` still answers `valid`. `AuditEvent.agentId`, added
+for `jwt.issued`, names the agent.
 
 ## Cookies
 
@@ -1922,6 +2099,22 @@ current token. `refresh` is compare-and-set on the current and previous digests 
 the same atomic step, retires one digest, which `findByAnyDigest` must find (`retired`) for the
 life of the session. A store without the member gets one revoke-all without a kind filter, so it
 ends every kind.
+
+Migration `0008_agents.sql` (D1: `0006_agents.sql`) adds the table `identkit_agents` and two
+indexes on `account_id` (one partial, for live agents). It changes nothing else, so the previous
+release runs on the new schema. Revoked agents stay until `agents.purge` deletes them; an account
+delete removes its agents. Upgrade note: apply it before you deploy this release, also if you do
+not use agents: `accounts.disable` revokes the agents of the account in every store that has
+`agents`, and the built-in stores all have it. Without the table, every `accounts.disable`
+disables the account, revokes its sessions and runs `onAllSessionsRevoked`, and then throws the
+database error, until the migration runs.
+
+A custom store needs the member `agents` (`insert`, `findByDigests`, `findById`,
+`listByAccount`, `markUsed`, `replaceDigest`, `revoke`, `revokeAllForAccount`, `delete`,
+`purge`) to use delegated agents. It is optional in the type; `createIdentkit` throws
+`NotConfiguredError("store.agents")` if the option `agents` is set without it. `insert` checks
+the account status and the live-agent cap atomically, `findByDigests` returns the account
+status from the same read, and `replaceDigest` is a compare-and-set on the current digest.
 
 A custom store needs the member `apiTokens` (`insert`, `findByDigests`, `listByAccount`,
 `markUsed`, `revoke`, `revokeAllForAccount`, `delete`) to use personal API tokens. It is
@@ -2050,7 +2243,8 @@ identkit leaves these to the consumer:
 - Purge old rows. identkit does not delete them (see "Storage"), revoked and expired API tokens
   included. The OAuth tables are the exception: call `oauth.purge()` on a schedule, for example
   daily; it deletes expired grants, codes and access tokens, old registration counts and unused
-  or idle clients, and records the ends. Each `passkeys.startSignIn` and
+  or idle clients, and records the ends. Call `agents.purge()` on a schedule too, if you use
+  agents; it deletes agents that ended `retentionDays` ago. Each `passkeys.startSignIn` and
   each `emailSignIn.requestCode` writes rows without authentication (a challenge; a flow, a send
   gate and a mail), so without a scheduled job these tables grow with every call.
 - Purge `identkit_throttles` only by this rule, or not at all. A deleted row resets the failure
@@ -2094,7 +2288,8 @@ identkit leaves these to the consumer:
   returns `valid`.
 
 - Limit unauthenticated calls in your HTTP layer: per client and in total, for `requestCode`,
-  `startSignIn`, every verify route, every route that calls `apiTokens.verify`, and the OAuth
+  `startSignIn`, every verify route, every route that calls `apiTokens.verify` or
+  `agents.validate`, and the OAuth
   token, revocation and authorization routes. identkit limits per address and per account
   only, and for OAuth only registrations. Pass `addressKey` to `oauth.register` (for example the
   IPv4 address or the IPv6 /64) so the per-address limit applies.
@@ -2113,6 +2308,10 @@ identkit leaves these to the consumer:
   claims `email` and `xms_edov` to a Microsoft app registration if addresses should bind. Pass one
   `createJwksCache()` from module scope. Limit `oidc.begin` and the callback route in your HTTP
   layer like every unauthenticated route. Before a switch-over, import the existing links.
+- Agents: check in `agents.admit` that the principal holds the scopes it delegates, and check
+  the principal's current rights on every agent request; identkit knows only `allowedScopes`.
+  Decide whether a sign-out everywhere ends agents, and call `agents.revokeAll` there if it
+  should. Apply the migration (PostgreSQL 0008, D1 0006) before you deploy.
 
 ## Development
 
@@ -2148,12 +2347,14 @@ After a change in `migrations-d1/`, run `pnpm generate:d1-migrations`. A test fa
   the client credentials and device grants, token exchange (RFC 8693) and client ID metadata
   documents. Sign-in through an external provider is built (see "External sign-in (OpenID
   Connect)").
-- Delegated access to provider APIs (refresh tokens for Microsoft Graph or Google APIs), SMS codes
-  and delegated agent identities.
+- Delegated access to provider APIs (refresh tokens for Microsoft Graph or Google APIs) and SMS
+  codes.
+- For delegated agents: an agent as the actor of an OAuth grant (an MCP client that acts as a
+  registered agent), a check of the principal's rights (identkit knows only `allowedScopes`;
+  use `admit` and your own check per request), and an end of agents on `sessions.revokeAll`.
 - For device sessions: a proof of possession per request (DPoP, RFC 9449), step-up and approvals
   from a device session, and a rule that binds a device id to its first account for good (only the
-  opt-in `exclusiveDeviceIds` check of live sessions is built). API token scopes are opaque strings, so a later grant for an
-  agent can narrow them.
+  opt-in `exclusiveDeviceIds` check of live sessions is built).
 - Replacing a legacy API token digest with the HMAC on use.
 - For sign-in through an external provider: OpenID Connect discovery, `private_key_jwt` client
   authentication, `form_post` response mode and the `iss` callback parameter (RFC 9207).
