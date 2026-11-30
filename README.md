@@ -724,15 +724,17 @@ no-referrer`, and never redirect from it to a value from the query: a code that 
   sign-in sees a refusal, and it names only their own address's state, so identkit returns the
   reason.
 - Behaviour change: `unclassified_idp` is new. A Microsoft guest whose `idp` is not exactly a
-  Microsoft STS URI and not `google.com`, `facebook.com` or `mail` (for example a SAML/WS-Fed
-  guest) was refused with `guest_account` before and now gets `unclassified_idp`. A guest with
-  `acct` 1, the STS URI of another tenant, or one of those three values keeps `guest_account`. An
-  exhaustive `switch` over `OidcRefusal` needs the new case. Two more changes: `acct` 0 with such
-  an unknown `idp` form now binds by `email` with `xms_edov` true without `allowGuests` (before:
-  `guest_account`). And spellings of the own tenant's STS URI that identkit accepted before (for
-  example without the trailing slash, without `/v2.0`, or with an upper-case host) were members
-  and are now unclassified: without `acct` 0 or `allowGuests` they are refused with
-  `unclassified_idp`, and they never bind by `preferred_username`.
+  Microsoft STS URI and not `google.com`, `facebook.com`, `mail` or `ExternalAzureAD` (for example a
+  SAML/WS-Fed guest) was refused with `guest_account` before and now gets `unclassified_idp`. A
+  guest with `acct` 1, the STS URI of another tenant, or one of those four values keeps
+  `guest_account`. An exhaustive `switch` over `OidcRefusal` needs the new case. Three more changes:
+  `acct` 0 with such an unknown `idp` form now binds by `email` with `xms_edov` true without
+  `allowGuests` (before: `guest_account`). An `idp` of `Microsoft account` now refuses with
+  `consumer_tenant`, also with `allowGuests: true` (before: it bound by `email` with `allowGuests`).
+  And spellings of the own tenant's STS URI that identkit accepted before (for example without the
+  trailing slash, without `/v2.0`, or with an upper-case host) were members and are now
+  unclassified: without `acct` 0 or `allowGuests` they are refused with `unclassified_idp`, and they
+  never bind by `preferred_username`.
 
 Links, never the address:
 
@@ -751,10 +753,10 @@ First binding (no link for the subject yet), in this order:
 2. Microsoft personal accounts never bind (`consumer_tenant`), also with `allowGuests: true`: a
    token of the consumer tenant (`9188040d-6c67-4c5b-b112-36a304b66dad`), and a personal account
    invited as a guest into a work tenant (`idp` is `live.com`, a host under `live.com`,
-   `Microsoft account`, or an STS URI of the consumer tenant). This is identkit's requirement, not a claim that Microsoft leaves
-   their address unchecked: a personal account belongs to no organization's tenant, so no tenant
-   administrator has verified the domain of its address, which is what `xms_edov` reports for a
-   work account. A link you import for one still signs in.
+   `Microsoft account`, or an STS URI of the consumer tenant). This is identkit's requirement,
+   not a claim that Microsoft leaves their address unchecked: a personal account belongs to no
+   organization's tenant, so no tenant administrator has verified the domain of its address, which
+   is what `xms_edov` reports for a work account. A link you import for one still signs in.
 3. Microsoft guests never bind by default (`guest_account`): a user who is homed in another
    tenant or at another identity provider and signs in to your authority tenant (relevant with a
    tenant id as `tenant`). identkit classifies the subject in this order, after rule 2:
