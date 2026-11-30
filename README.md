@@ -1420,8 +1420,8 @@ Calls:
   revoked) and `source_not_allowed` (the audience does not list the kind in `sources`). `"agent"`
   is an agent token (see "Delegated agents"), checked as `agents.validate` checks it (a refused
   agent is `no_source`), and needs the option `agents` (without it `issue` throws
-  `NotConfiguredError` and mints nothing). An agent token mints `sub` (the principal) and
-  `act: { sub: <agent id> }`, without `sid`. Reading an interactive session does not count as
+  `NotConfiguredError` and mints nothing). An agent token mints `sub` (the principal),
+  `act: { sub: <agent id> }` and `agent_token_binding`, without `sid`. Reading an interactive session does not count as
   activity: it does not extend the idle timeout; a device token counts as used, as at
   `devices.validate`, and an agent token as at `agents.validate`. `claims` may be a function; it runs after the source check and receives a
   copy of the source (`kind`, `accountId`, `sessionId`, `device` with `id` and `platform` for a
@@ -1445,8 +1445,12 @@ The token:
 - Header: `alg` (`EdDSA` or `ES256`), `typ` (the audience's, default `JWT`) and `kid`.
 - Claims: `iss`, `sub` (the account id), `aud` (the audience), `iat`, `exp`, `jti` (16 random
   bytes), `sid` (the session or device session id) and, for an agent source or from `sign` with
-  an `agentId`, `act: { sub }` (RFC 8693, section 4.1). Your custom claims come first; a custom claim named `iss`, `sub`, `aud`, `exp`,
-  `nbf`, `iat`, `jti`, `sid`, `act` or `cnf` throws `InvalidArgumentError`, and so does a member
+  an `agentId`, `act: { sub }` (RFC 8693, section 4.1). A token from an agent source also has
+  `agent_token_binding`: 32 hex characters of a keyed digest (purpose `agent-jwt-binding`) of
+  the agent's current token digest. It reveals nothing about the token; `verify` with
+  `checkSource` compares it, so a rotation ends the tokens of the old agent token. Your custom
+  claims come first; a custom claim named `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`, `sid`,
+  `act`, `cnf` or `agent_token_binding` throws `InvalidArgumentError`, and so does a member
   named `__proto__` at any depth.
 - `jti` is the token's identity: key a deny list, a replay cache or a log on `jti`, not on the
   token string. `verify` refuses a non-canonical base64url form of a token, but other verifiers
@@ -1553,8 +1557,10 @@ live; that costs a store read per call. `checkSource` reads `sid` as an identkit
 session id: a
 token from `sign` with a `sessionId` of your own system always refuses with it. A token with
 `act` also needs the agent named by `act.sub` to be live (not revoked, not expired, account
-active) and to act for `sub`; this needs the option `agents` (without it, `NotConfiguredError`),
-and an `agentId` of your own system from `sign` always refuses.
+active), to act for `sub`, and an `agent_token_binding` that matches the agent's current token,
+so a `rotateToken` ends the tokens minted from the old token. This needs the option `agents`
+(without it, `NotConfiguredError`). A token from `sign` with an `agentId` has no binding and
+always refuses, also if the id names a live identkit agent of the same account.
 
 ### Audit
 
@@ -1854,7 +1860,9 @@ Calls:
   same rules as `sessions.requireStepUp`. A device session or an agent token is no interactive
   session. Then `admit`, then one guarded insert: the account must be active and hold fewer than
   `maxActivePerAccount` live agents (`limit_reached`; every store checks it atomically, so
-  parallel creates never pass it). `id` is your own id (1 to 128 visible ASCII characters), for
+  parallel creates never pass it), and the creating session must still be unrevoked and before
+  its absolute expiry (else `no_session`; checked in the same atomic step, see "Accounts and
+  sessions"). `id` is your own id (1 to 128 visible ASCII characters), for
   example to log a decision before the effect (`id_taken` if it exists); default random. `ref`
   is 1 to 128 visible ASCII characters. `name` follows the API token name rule. Invalid input
   throws `InvalidArgumentError`. The token comes back once; the store keeps only its HMAC
@@ -1870,8 +1878,11 @@ Calls:
   session and step-up rules as `create`, and `admit`. It is a compare-and-set on the current
   token: of parallel rotations one answers `rotated`, the others `conflict`, and only the
   winner's token works. Other answers: `not_found` (no such agent of this account), `ended`
-  (revoked or expired) and `refused_by_policy`. A rotation of an imported legacy digest stores
-  the HMAC of the new token.
+  (revoked or expired), `account_disabled` and `refused_by_policy`. A rotation of an imported
+  legacy digest stores the HMAC of the new token. A rotation also ends the JWTs minted from the
+  old token for `jwt.verify` with `checkSource`; without `checkSource` they stay valid until
+  their `exp` (see "JWT issuance"). After a leak, revoke the agent, or rotate and verify its
+  JWTs with `checkSource`.
 - Administrative, bare ids: `list(accountId, { includeEnded?, limit? })` (live agents, or all
   with `includeEnded`, oldest first; `limit` 1 to 1000, default `maxActivePerAccount`),
   `get(agentId)`, `revoke({ accountId, agentId, by })` (`by` is `principal` or `administrator`;
@@ -1897,8 +1908,14 @@ Accounts and sessions:
   `accounts.disable` again until it succeeds.
 - `sessions.revokeAll` (sign-out everywhere) does not end agents, as it does not end API tokens
   and OAuth grants, and `onAllSessionsRevoked` is not called for them. Call
-  `agents.revokeAll(accountId)` where a sign-out everywhere must also end agents, or from
-  `onAllSessionsRevoked`.
+  `agents.revokeAll(accountId)` where a sign-out everywhere must also end agents, after
+  `sessions.revokeAll` or from `onAllSessionsRevoked`, never before it. In that order no
+  `create` in flight leaves a live agent: its insert checks the creating session in the same
+  atomic step, so it either finds the session revoked (`no_session`) or is stored before the
+  session revoke and then ended by `agents.revokeAll`. In the other order, a `create` can store
+  its agent between the two calls. A `rotateToken` in flight leaves no live agent in either
+  order: its compare-and-set matches only an unrevoked agent, so it lands before
+  `agents.revokeAll` (which then ends the agent) or answers `conflict`.
 - Ending the session that created an agent does not end the agent: an agent outlives the
   session by design.
 
@@ -1915,7 +1932,9 @@ Audit:
   throws `OperationRolledBackError` (`hookFailed` false). If it refuses `agent.token_rotated`,
   identkit writes the old token back (compare-and-set on the new one, which nobody holds) and
   throws `OperationRolledBackError`; if that write fails, the store's error goes up and the
-  agent has a token nobody holds until the next rotation. If it refuses `agent.revoked`, the
+  agent has a token nobody holds until the next rotation. If a concurrent rotation or revoke
+  changed the agent first, nothing is written back and the sink's error goes up: the old token
+  stays ended, and only the other rotation's token works. If it refuses `agent.revoked`, the
   revocation stands and the sink's error goes up.
 - `agent.used` is best effort, as `api_token.used`: a refusal goes to `onAuditError` and
   `validate` still answers `valid`. The `lastUsedAt` write is best effort too: a store error goes
@@ -1945,7 +1964,10 @@ sha256Digest })` records an agent of an earlier system and keeps its `id` (1 to 
 Deploy: apply PostgreSQL migration 0008 or D1 migration 0006 before this release, also if you do
 not use agents: `accounts.disable` revokes agents in every store that has `agents`, and the
 built-in stores all have it. The migration only adds a table, so the previous release runs on
-the new schema.
+the new schema. But the previous release does not know agents: if you roll the code back,
+`accounts.disable` in that window revokes no agent. `validate` refuses those agents only while
+the account stays disabled; an `accounts.enable` after the roll forward makes them valid again.
+After a rollback window, call `agents.revokeAll(accountId)` for every account disabled in it.
 
 ## Identity verification port
 
