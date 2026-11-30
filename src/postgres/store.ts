@@ -1630,6 +1630,22 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
               .where("token_digest", "=", a.digest)
               .executeTakeFirst();
             if (sameDigest) return "digest_taken";
+            const sessionId = a.createdBySessionId;
+            if (sessionId !== null) {
+              // The session row lock is held to the commit, as at `deviceSessions.insert`: a
+              // concurrent revoke of the session either committed before (this read sees it)
+              // or waits, and a later `revokeAllForAccount` then finds the new agent.
+              const source = await trx
+                .selectFrom("identkit_sessions")
+                .select("id")
+                .where("id", "=", sessionId)
+                .where("account_id", "=", a.accountId)
+                .where("revoked_at", "is", null)
+                .where("absolute_expires_at", ">", limit.at)
+                .forNoKeyUpdate()
+                .executeTakeFirst();
+              if (!source) return "session_ended";
+            }
             const { live } = await trx
               .selectFrom("identkit_agents")
               .select((eb) => eb.fn.countAll<string>().as("live"))
@@ -1727,16 +1743,24 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
       async replaceDigest(id, accountId, oldDigest, next) {
         // Compare-and-set in one UPDATE: of concurrent calls with one old digest, the first
         // changes the row and the others match nothing after their wait on the row lock.
-        const row = await db
-          .updateTable("identkit_agents")
-          .set({ token_digest: next.digest, digest_algorithm: next.digestAlgorithm })
-          .where("id", "=", id)
-          .where("account_id", "=", accountId)
-          .where("token_digest", "=", oldDigest)
-          .where("revoked_at", "is", null)
-          .returning("id")
-          .executeTakeFirst();
-        return row !== undefined;
+        try {
+          const row = await db
+            .updateTable("identkit_agents")
+            .set({ token_digest: next.digest, digest_algorithm: next.digestAlgorithm })
+            .where("id", "=", id)
+            .where("account_id", "=", accountId)
+            .where("token_digest", "=", oldDigest)
+            .where("revoked_at", "is", null)
+            .returning("id")
+            .executeTakeFirst();
+          return row !== undefined;
+        } catch (error) {
+          // Under REPEATABLE READ or SERIALIZABLE as the database default, a loser gets a
+          // serialization failure instead of no match: that is the lost compare-and-set, so it
+          // answers false (`conflict`), as at `markUsed` and `oauth.rotateGrant`.
+          if (isLostRace(error)) return false;
+          throw error;
+        }
       },
       async revoke(id, accountId, at, reason) {
         const row = await db

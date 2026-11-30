@@ -1559,14 +1559,19 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
 
     agents: {
       async insert(a, limit) {
-        // Atomic: one INSERT ... SELECT. Its WHERE checks the account status and counts the
-        // live agents of the account in the same statement, so concurrent inserts never exceed
-        // the limit, and the primary key and the unique digest make a second insert a no-op.
-        // The reads after a miss only name the reason.
+        // Atomic: one INSERT ... SELECT. Its WHERE checks the account status, the creating
+        // session (?9, if any) and counts the live agents of the account in the same statement,
+        // so concurrent inserts never exceed the limit and a revoke of the session runs wholly
+        // before or after it. The primary key and the unique digest make a second insert a
+        // no-op. The reads after a miss only name the reason.
+        const sessionLive = `EXISTS (SELECT 1 FROM identkit_sessions
+               WHERE id = ?9 AND account_id = ?2 AND revoked_at IS NULL
+                 AND absolute_expires_at > ?15)`;
         const row = await one(
           `INSERT INTO identkit_agents (${AGENT_COLUMNS})
            SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14
            WHERE (SELECT status FROM identkit_accounts WHERE id = ?2) = 'active'
+             AND (?9 IS NULL OR ${sessionLive})
              AND (
                SELECT count(*) FROM identkit_agents
                WHERE account_id = ?2 AND revoked_at IS NULL AND expires_at > ?15
@@ -1598,7 +1603,19 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
         if (account?.["status"] !== "active") return "account_inactive";
         if (await one("SELECT id FROM identkit_agents WHERE id = ?1", a.id)) return "id_taken";
         const taken = await one("SELECT id FROM identkit_agents WHERE token_digest = ?1", a.digest);
-        return taken ? "digest_taken" : "limit_reached";
+        if (taken) return "digest_taken";
+        if (a.createdBySessionId !== null) {
+          const source = await one(
+            `SELECT id FROM identkit_sessions
+             WHERE id = ?1 AND account_id = ?2 AND revoked_at IS NULL
+               AND absolute_expires_at > ?3`,
+            a.createdBySessionId,
+            a.accountId,
+            ms(limit.at),
+          );
+          if (!source) return "session_ended";
+        }
+        return "limit_reached";
       },
       async findByDigests(digests) {
         if (digests.length === 0) return [];

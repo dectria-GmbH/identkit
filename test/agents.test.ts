@@ -807,6 +807,70 @@ describe("agents: lifecycle", () => {
     expect((await t.ik.agents.validate(agent.token)).status).toBe("valid");
   });
 
+  it("rotateToken: a refused event after a concurrent rotation throws the sink's error, not a rollback", async () => {
+    const t = agentSetup();
+    const user = await principal(t);
+    const agent = await created(t, user.token);
+    const emit = t.audit.emit.bind(t.audit);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let enter!: () => void;
+    const entered = new Promise<void>((resolve) => (enter = resolve));
+    let first = true;
+    const sinkDown = new Error("sink down");
+    t.audit.emit = async (event) => {
+      if (event.type === "agent.token_rotated" && first) {
+        first = false;
+        enter();
+        await gate;
+        throw sinkDown;
+      }
+      return emit(event);
+    };
+    const pending = t.ik.agents.rotateToken({ sessionToken: user.token, agentId: agent.agent.id });
+    await entered;
+    const winner = await t.ik.agents.rotateToken({
+      sessionToken: user.token,
+      agentId: agent.agent.id,
+    });
+    if (winner.status !== "rotated") throw new Error(`not rotated: ${winner.status}`);
+    release();
+    const error = await pending.catch((e: unknown) => e);
+    // Nothing was rolled back: the old token stays dead, the winner's token works.
+    expect(error).not.toBeInstanceOf(OperationRolledBackError);
+    expect(error).toBe(sinkDown);
+    expect(await t.ik.agents.validate(agent.token)).toEqual({
+      status: "refused",
+      reason: "unknown",
+    });
+    expect((await t.ik.agents.validate(winner.token)).status).toBe("valid");
+  });
+
+  it("rotateToken answers account_disabled for an account disabled after the session check", async () => {
+    const inner = createMemoryStore();
+    const innerAgents = inner.agents;
+    if (!innerAgents) throw new Error("store has no agents");
+    let disableOnRead: string | null = null;
+    const store: IdentkitStore = {
+      ...inner,
+      agents: {
+        ...innerAgents,
+        // Runs between the session check and the account read of rotateToken.
+        async findById(id) {
+          if (disableOnRead !== null) await inner.accounts.setStatus(disableOnRead, "disabled");
+          return innerAgents.findById(id);
+        },
+      },
+    };
+    const t = agentSetup({ store });
+    const user = await principal(t);
+    const agent = await created(t, user.token);
+    disableOnRead = user.account.id;
+    expect(
+      await t.ik.agents.rotateToken({ sessionToken: user.token, agentId: agent.agent.id }),
+    ).toEqual({ status: "account_disabled" });
+  });
+
   it("rotateToken: a revoked or expired agent is ended; an unknown id is not_found", async () => {
     const t = agentSetup();
     const user = await principal(t);

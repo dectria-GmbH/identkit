@@ -372,10 +372,12 @@ export interface AgentLookup {
 /**
  * `limit_reached`: the account has `maxActive` live agents (not revoked, `expiresAt` after `at`).
  * `account_inactive`: the account is missing or not active. `id_taken`: an agent with this id
- * exists. `digest_taken`: an agent with this digest exists. Each leaves every row as it was.
+ * exists. `digest_taken`: an agent with this digest exists. `session_ended`: the agent names a
+ * `createdBySessionId`, and that session is missing, of another account, revoked, or its
+ * `absoluteExpiresAt` is at or before `at`. Each leaves every row as it was.
  */
 export type InsertAgentResult =
-  "inserted" | "limit_reached" | "account_inactive" | "id_taken" | "digest_taken";
+  "inserted" | "limit_reached" | "account_inactive" | "id_taken" | "digest_taken" | "session_ended";
 
 export type LinkPersonResult =
   "linked" | "already_linked" | "person_linked_elsewhere" | "account_has_other_person";
@@ -823,6 +825,11 @@ export interface IdentkitStore {
      * `limit.maxActive` live agents at `limit.at` (live: not revoked, `expiresAt` after `at`).
      * Concurrent inserts for one account never leave more than `limit.maxActive` live agents.
      * Every result but `inserted` leaves every row as it was.
+     *
+     * If `agent.createdBySessionId` is not null, the same atomic step also needs that session to
+     * be of the agent's account, unrevoked, and with `absoluteExpiresAt` after `limit.at` (else
+     * `session_ended`). A concurrent revoke of the session either runs before (the insert
+     * answers `session_ended`) or after (and a later `revokeAllForAccount` sees the new agent).
      */
     insert(agent: AgentRecord, limit: { maxActive: number; at: Date }): Promise<InsertAgentResult>;
     /**

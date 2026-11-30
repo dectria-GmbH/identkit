@@ -457,6 +457,38 @@ export function runStoreFlows(name: string, store: () => IdentkitStore) {
     expect(await t.ik.agents.list(user.account.id, { includeEnded: true })).toEqual([]);
   });
 
+  it(`flows: agents, a create in flight across sign-out everywhere stores no agent against ${name}`, async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let enter!: () => void;
+    const entered = new Promise<void>((resolve) => (enter = resolve));
+    const t = setup({
+      store: store(),
+      agents: {
+        prefix: "agt_",
+        allowedScopes: ["jobs:read"],
+        admit: async () => {
+          enter();
+          await gate;
+          return true;
+        },
+      },
+    });
+    const user = await t.signIn(`flows-agent-out-${randomBytes(4).toString("hex")}@example.org`);
+    const pending = t.ik.agents.create({
+      sessionToken: user.token,
+      name: "helper",
+      scopes: ["jobs:read"],
+      expiresInDays: 1,
+    });
+    await entered;
+    await t.ik.sessions.revokeAll(user.account.id);
+    expect(await t.ik.agents.revokeAll(user.account.id)).toBe(0);
+    release();
+    expect(await pending).toEqual({ status: "no_session" });
+    expect(await t.ik.agents.list(user.account.id, { includeEnded: true })).toEqual([]);
+  });
+
   it(`flows: oauth exchange, single-use code, rotation, cap, revoke and disable against ${name}`, async () => {
     const t = oauthSetup({ store: store(), oauth: { maxGrantsPerAccount: 3 } });
     const client = await createOAuthTestClient(t.ik.oauth, { authMethod: "client_secret_basic" });

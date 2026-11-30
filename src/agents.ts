@@ -153,7 +153,8 @@ export interface AgentView {
 }
 
 /**
- * `no_session`: the session token is not a live interactive session. `step_up_required`: no
+ * `no_session`: the session token is not a live interactive session, or the session ended
+ * (revoked or past its absolute expiry) before the agent was stored. `step_up_required`: no
  * step-up within `stepUp.validitySeconds` by an allowed method. `limit_reached`: the account has
  * `maxActivePerAccount` live agents. `account_disabled`: the account is not active.
  * `refused_by_policy`: `admit` said no. `id_taken`: the id you chose exists. Nothing was stored
@@ -203,7 +204,8 @@ export type ValidateAgentResult =
 
 /**
  * `not_found`: no agent with this id belongs to the session's account. `ended`: the agent is
- * revoked or expired. `conflict`: a concurrent rotation or revoke changed the agent first.
+ * revoked or expired. `account_disabled`: the account is not active (as at `create`).
+ * `conflict`: a concurrent rotation or revoke changed the agent first; nothing changed.
  */
 export type RotateAgentTokenResult =
   | { status: "rotated"; token: string; agent: AgentView }
@@ -211,6 +213,7 @@ export type RotateAgentTokenResult =
   | { status: "step_up_required" }
   | { status: "not_found" }
   | { status: "ended" }
+  | { status: "account_disabled" }
   | { status: "refused_by_policy" }
   | { status: "conflict" };
 
@@ -304,7 +307,9 @@ export interface Agents {
   /**
    * Administrative, bare id. Revokes every agent of the account; returns how many this call
    * revoked. `sessions.revokeAll` does not end agents: call this on sign-out everywhere if your
-   * agents should end then. `by` (default `administrator`) goes into each event as `method`.
+   * agents should end then, after `sessions.revokeAll` (never before it: a `create` in flight
+   * could store its agent between the two calls). `by` (default `administrator`) goes into each
+   * event as `method`.
    */
   revokeAll(accountId: string, options?: { by?: "principal" | "administrator" }): Promise<number>;
   /** A new token, same agent id. Needs a fresh step-up of a session of the principal. */
@@ -623,10 +628,14 @@ export function createAgents(
         revokedAt: null,
         revokeReason: null,
       };
+      // The store checks the creating session again in the same atomic step as the insert: a
+      // sign-out everywhere that ran after the check above revoked the session but could not
+      // see the new agent (see `sessions.revokeAll` in the README).
       const inserted = await store.insert(record, {
         maxActive: settings.maxActivePerAccount,
         at: now,
       });
+      if (inserted === "session_ended") return { status: "no_session" };
       if (inserted === "limit_reached") return { status: "limit_reached" };
       if (inserted === "account_inactive") return { status: "account_disabled" };
       if (inserted === "id_taken" && chosenId !== null) return { status: "id_taken" };
@@ -717,7 +726,7 @@ export function createAgents(
         { operation: "rotate", agentId, scopes: [...record.scopes], ref: record.ref },
         record.accountId,
       );
-      if (allowed === "account_disabled") return { status: "no_session" };
+      if (allowed === "account_disabled") return { status: "account_disabled" };
       if (!allowed) return { status: "refused_by_policy" };
 
       const token = `${settings.prefix}${randomToken()}`;
@@ -740,8 +749,13 @@ export function createAgents(
           digest: record.digest,
           digestAlgorithm: record.digestAlgorithm,
         };
-        await store.replaceDigest(agentId, record.accountId, next.digest, previous);
-        throw new OperationRolledBackError(record.accountId, { cause: error, hookFailed: false });
+        if (await store.replaceDigest(agentId, record.accountId, next.digest, previous)) {
+          throw new OperationRolledBackError(record.accountId, { cause: error, hookFailed: false });
+        }
+        // A concurrent rotation or revoke changed the agent after this write, so nothing was
+        // rolled back: the old token stays dead, as does the token of this call. As for a
+        // refused `agent.revoked`, the change stands and the sink's error goes up.
+        throw error;
       }
       return { status: "rotated", token, agent: toView({ ...record, ...next }) };
     },
@@ -860,6 +874,8 @@ export function createAgents(
       });
       if (inserted === "limit_reached") return { status: "limit_reached" };
       if (inserted === "account_inactive") return { status: "account_disabled" };
+      // An import names no creating session, so the store has no session to check.
+      if (inserted === "session_ended") throw new Error("agent import: unexpected session_ended");
       if (inserted !== "inserted") return (await settle()) ?? { status: inserted };
       await emitOrRollBack(record, {
         type: "agent.imported",

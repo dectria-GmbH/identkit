@@ -738,6 +738,17 @@ export function createMemoryStore(): IdentkitStore {
         const all = [...agents.values()];
         if (agents.has(agent.id)) return Promise.resolve("id_taken");
         if (all.some((a) => a.digest === agent.digest)) return Promise.resolve("digest_taken");
+        if (agent.createdBySessionId !== null) {
+          const source = sessions.get(agent.createdBySessionId);
+          if (
+            !source ||
+            source.accountId !== agent.accountId ||
+            source.revokedAt !== null ||
+            source.absoluteExpiresAt.getTime() <= limit.at.getTime()
+          ) {
+            return Promise.resolve("session_ended");
+          }
+        }
         const live = all.filter(
           (a) =>
             a.accountId === agent.accountId &&

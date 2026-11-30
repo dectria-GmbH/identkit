@@ -172,7 +172,9 @@ function agentRecord(accountId: string, overrides: Partial<AgentRecord> = {}): A
     digest: uid("agent-digest"),
     digestAlgorithm: "hmac-sha256",
     source: "created",
-    createdBySessionId: uid("ses"),
+    // Null: the insert then checks no session (see the case "insert checks the creating
+    // session" for the check).
+    createdBySessionId: null,
     createdAt: T0,
     expiresAt: addSeconds(T0, 30 * 86_400),
     lastUsedAt: null,
@@ -1691,6 +1693,68 @@ export function runStoreContract(
         ),
       );
       expect(parallel.filter((r) => r === "inserted")).toHaveLength(20);
+    });
+
+    it("agents: insert checks the creating session in the same step as the insert", async () => {
+      const store = await factory();
+      const agents = store.agents;
+      if (!agents) throw new Error("store has no agents");
+      const a = account();
+      const b = account();
+      await store.accounts.insert(a);
+      await store.accounts.insert(b);
+      const limit = { maxActive: 50, at: T0 };
+      const live = session(a.id);
+      await store.sessions.insert(live);
+      const ok = agentRecord(a.id, { createdBySessionId: live.id });
+      expect(await agents.insert(ok, limit)).toBe("inserted");
+      expect(await agents.findById(ok.id)).toEqual(ok);
+
+      // Revoked, missing, of another account, or past its absolute expiry: nothing is stored.
+      const revoked = session(a.id);
+      await store.sessions.insert(revoked);
+      await store.sessions.revoke(revoked.id, T0, "test");
+      const ofB = session(b.id);
+      await store.sessions.insert(ofB);
+      const ending = session(a.id, { absoluteExpiresAt: addSeconds(T0, 60) });
+      await store.sessions.insert(ending);
+      const refused = [
+        { sessionId: revoked.id, at: T0 },
+        { sessionId: uid("missing"), at: T0 },
+        { sessionId: ofB.id, at: T0 },
+        { sessionId: ending.id, at: addSeconds(T0, 60) },
+      ];
+      for (const { sessionId, at } of refused) {
+        const agent = agentRecord(a.id, { createdBySessionId: sessionId });
+        expect(await agents.insert(agent, { maxActive: 50, at })).toBe("session_ended");
+        expect(await agents.findById(agent.id)).toBeNull();
+      }
+      expect(
+        await agents.insert(agentRecord(a.id, { createdBySessionId: ending.id }), {
+          maxActive: 50,
+          at: addSeconds(T0, 59),
+        }),
+      ).toBe("inserted");
+
+      // Sign-out everywhere during inserts: sessions first, then agents. Each insert either
+      // answers session_ended or is stored before the session revoke and then revoked.
+      const racing = session(a.id);
+      await store.sessions.insert(racing);
+      const inFlight = Array.from({ length: 10 }, () =>
+        agents.insert(agentRecord(a.id, { createdBySessionId: racing.id }), limit),
+      );
+      const signOut = (async () => {
+        await store.sessions.revokeAllForAccount(a.id, T0, "revoked_all");
+        await agents.revokeAllForAccount(a.id, T0, "revoked_all");
+      })();
+      const [results] = await Promise.all([Promise.all(inFlight), signOut]);
+      expect(results.every((r) => r === "inserted" || r === "session_ended")).toBe(true);
+      expect(await agents.listByAccount(a.id, { at: T0, includeEnded: false, limit: 100 })).toEqual(
+        [],
+      );
+      expect(await agents.insert(agentRecord(a.id, { createdBySessionId: racing.id }), limit)).toBe(
+        "session_ended",
+      );
     });
 
     it("agents: markUsed once per interval; replaceDigest is compare-and-set, live agents only", async () => {
