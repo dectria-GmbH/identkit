@@ -120,11 +120,14 @@ async function authenticator(env, action, options) {
   return response.json();
 }
 
-/** A fresh private JWK, generated in this runtime. */
-async function generatedJwk(alg) {
+/** A fresh private key generated in this runtime, as a JWK or as a PKCS#8 PEM string. */
+async function generatedKey(alg, form) {
   const params = alg === "EdDSA" ? { name: "Ed25519" } : { name: "ECDSA", namedCurve: "P-256" };
   const pair = await crypto.subtle.generateKey(params, true, ["sign", "verify"]);
-  return crypto.subtle.exportKey("jwk", pair.privateKey);
+  if (form === "jwk") return crypto.subtle.exportKey("jwk", pair.privateKey);
+  const der = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey));
+  const body = btoa(String.fromCharCode(...der)).replace(/(.{64})/g, "$1\n");
+  return `-----BEGIN PRIVATE KEY-----\n${body}\n-----END PRIVATE KEY-----\n`;
 }
 
 /** Verifies a JWS signature with Web Crypto and a published JWK, not with identkit. */
@@ -391,6 +394,14 @@ const checks = {
     await jwtSignerCheck("ES256");
   },
 
+  async jwtSignerPemEdDSA() {
+    await jwtSignerCheck("EdDSA", "pem");
+  },
+
+  async jwtSignerPemES256() {
+    await jwtSignerCheck("ES256", "pem");
+  },
+
   async jwtIssueAndVerifyEdDSA() {
     await jwtIssueCheck("EdDSA");
   },
@@ -407,10 +418,13 @@ const checks = {
   },
 };
 
-/** The signer signs with `alg` here; Web Crypto verifies it, and refuses a broken signature. */
-async function jwtSignerCheck(alg) {
+/**
+ * The signer signs with `alg` from a JWK or a PKCS#8 PEM key here; Web Crypto verifies it, and
+ * refuses a broken signature.
+ */
+async function jwtSignerCheck(alg, form = "jwk") {
   const signer = createWebCryptoJwtSigner({
-    keys: { k1: { alg, privateKey: await generatedJwk(alg) } },
+    keys: { k1: { alg, privateKey: await generatedKey(alg, form) } },
     activeKeyId: "k1",
   });
   const data = new TextEncoder().encode("header.payload");
