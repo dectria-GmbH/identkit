@@ -253,11 +253,14 @@ describe("oidc sign-in", () => {
       );
       expect(member.status).toBe("signed_in");
     }
-    const stsMember = msClaims("sts.member@contoso.example", {
-      idp: `https://sts.windows.net/${TENANT.toUpperCase()}/`,
-      acct: 0,
-    });
-    expect((await t.signInWith("microsoft", stsMember)).status).toBe("signed_in");
+    // Exactly an STS URI of its own tenant, without acct. The tenant id compares without case.
+    for (const idp of [
+      `https://sts.windows.net/${TENANT.toUpperCase()}/`,
+      `https://login.microsoftonline.com/${TENANT.toUpperCase()}/v2.0`,
+    ]) {
+      const stsMember = msClaims(`s${guid()}@contoso.example`, { idp });
+      expect((await t.signInWith("microsoft", stsMember)).status, idp).toBe("signed_in");
+    }
 
     const open = await oidcSetup({
       microsoftTenant: TENANT,
@@ -273,20 +276,46 @@ describe("oidc sign-in", () => {
     });
   });
 
-  it("rule: acct 0 or 1 classifies a Microsoft subject before idp", async () => {
-    const t = await oidcSetup({ microsoftTenant: TENANT });
+  it("rule: acct 1 is a guest; acct 0 admits only an unclassified idp, by xms_edov", async () => {
+    const t = await oidcSetup({ microsoftTenant: TENANT, microsoft: { upnAsAddress: true } });
     const foreignIdp = `https://sts.windows.net/${OTHER_TENANT}/`;
     const adfsIdp = "https://adfs.contoso.example/adfs/services/trust";
-    // acct 0 is a member, also with an idp of another tenant or an unknown form.
-    for (const [acct, idp] of [
-      [0, foreignIdp],
-      ["0", adfsIdp],
-    ] as const) {
+    // acct 0 with an idp that identkit cannot classify binds by email with xms_edov true.
+    for (const acct of [0, "0"]) {
       const email = `m${guid()}@contoso.example`;
-      const result = await t.signInWith("microsoft", msClaims(email, { acct, idp }));
+      const result = await t.signInWith("microsoft", msClaims(email, { acct, idp: adfsIdp }));
       if (result.status !== "signed_in") throw new Error(`${String(acct)}: ${result.status}`);
       expect(result.account.email).toBe(email);
     }
+    // But never by preferred_username, also with upnAsAddress: SAML/WS-Fed has no xms_edov.
+    const samlMember = msClaims("unused@victim.example", {
+      acct: 0,
+      idp: "https://idp.saml.example/saml",
+      xms_edov: false,
+      preferred_username: "alice@victim.example",
+    });
+    expect(await t.signInWith("microsoft", samlMember)).toEqual({
+      status: "refused",
+      reason: "unverified_address",
+    });
+    expect(await t.ik.accounts.findByEmail("alice@victim.example")).toBeNull();
+    // acct 0 never overrides an STS URI of another tenant: still a guest.
+    for (const acct of [0, "0"]) {
+      const external = msClaims(`x${guid()}@fabrikam.example`, { acct, idp: foreignIdp });
+      expect(await t.signInWith("microsoft", external), String(acct)).toEqual({
+        status: "refused",
+        reason: "guest_account",
+      });
+    }
+    // acct 0 with idp absent stays a plain member: it may bind by preferred_username.
+    const upnMember = msClaims("unused@contoso.example", {
+      acct: 0,
+      xms_edov: undefined,
+      preferred_username: `upn${guid()}@contoso.example`,
+    });
+    const byUpn = await t.signInWith("microsoft", upnMember);
+    if (byUpn.status !== "signed_in") throw new Error(byUpn.status);
+    expect(byUpn.account.email).toBe(upnMember["preferred_username"]);
     // acct 1 is a guest, also with the STS URI of the token's own tenant.
     for (const acct of [1, "1"]) {
       const claims = msClaims(`g${guid()}@contoso.example`, {
@@ -313,6 +342,49 @@ describe("oidc sign-in", () => {
       });
       const member = msClaims(`m${guid()}@contoso.example`, { acct });
       expect((await t.signInWith("microsoft", member)).status, label).toBe("signed_in");
+    }
+  });
+
+  it("rule: only exact Microsoft STS URIs classify; look-alikes are unclassified", async () => {
+    const t = await oidcSetup({ microsoftTenant: TENANT, microsoft: { upnAsAddress: true } });
+    const lookAlikes = [
+      `https://user:pw@sts.windows.net/${TENANT}/`,
+      `https://sts.windows.net:8443/${TENANT}/`,
+      `https://\u017Fts.windows.net/${TENANT}/`,
+      `https://sts\u3002windows.net/${TENANT}/`,
+      `https://STS.windows.net\u200B/${TENANT}/`,
+      `https://STS.WINDOWS.NET/${TENANT}/`,
+      `https://sts.windows.net/x/../${TENANT}/`,
+      `https://sts.windows.net/%2e%2e/${TENANT}/`,
+      `https:\\sts.windows.net\\${TENANT}\\`,
+      `https:sts.windows.net/${TENANT}/`,
+      `https:/sts.windows.net/${TENANT}/`,
+      ` https://sts.windows.net/${TENANT}/`,
+      `https://sts.windows.net/${TENANT}/ `,
+      `https://sts.windows.net/${TENANT}/?x#y`,
+      `https://sts.windows.net/${TENANT}`,
+      `https://sts.windows.net/{${TENANT}}/`,
+      `https://login.microsoftonline.com/${TENANT}/`,
+      `https://login.microsoftonline.com/${TENANT}/v2.0/`,
+      `https://sts.windows.net.evil.example/${TENANT}/`,
+    ];
+    for (const idp of lookAlikes) {
+      const email = `l${guid()}@contoso.example`;
+      expect(await t.signInWith("microsoft", msClaims(email, { idp })), idp).toEqual({
+        status: "refused",
+        reason: "unclassified_idp",
+      });
+      expect(await t.ik.accounts.findByEmail(email), idp).toBeNull();
+    }
+    // A look-alike of another tenant's STS URI is unclassified, not a recognised guest.
+    for (const idp of [
+      `https://sts.windows.net:8443/${OTHER_TENANT}/`,
+      `https://sts.windows.net/${OTHER_TENANT}/?x`,
+    ]) {
+      expect(
+        await t.signInWith("microsoft", msClaims(`o${guid()}@x.example`, { idp })),
+        idp,
+      ).toEqual({ status: "refused", reason: "unclassified_idp" });
     }
   });
 
