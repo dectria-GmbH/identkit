@@ -1,0 +1,348 @@
+import { describe, expect, it } from "vitest";
+import type { DeviceOptions } from "../src/index.js";
+import { createSoftwareDeviceKey, type SoftwareDeviceKey } from "../src/testing/index.js";
+import { setup } from "./helpers.js";
+
+/** A device session with refresh on, made from a fresh sign-in. */
+async function deviceWithRefresh(
+  devices: DeviceOptions = {},
+  key: SoftwareDeviceKey | null = null,
+  email = "refresh@example.org",
+) {
+  const t = setup({
+    devices: {
+      endSourceSession: false,
+      ...devices,
+      refresh: { enabled: true, ...devices.refresh },
+    },
+  });
+  const user = await t.signIn(email);
+  const result = await t.ik.devices.create({
+    sessionToken: user.token,
+    deviceId: "phone",
+    ...(key ? { publicKey: key.publicJwk } : {}),
+  });
+  if (result.status !== "created") throw new Error(result.status);
+  return { t, user, token: result.token, session: result.session };
+}
+
+async function refreshed(t: ReturnType<typeof setup>, token: string) {
+  const result = await t.ik.devices.refresh({ token });
+  if (result.status !== "refreshed") throw new Error(`refresh: ${result.reason}`);
+  return result;
+}
+
+describe("device session refresh", () => {
+  it("is off by default; challenge answers null then", async () => {
+    const t = setup({ devices: { endSourceSession: false } });
+    const user = await t.signIn("off@example.org");
+    const result = await t.ik.devices.create({ sessionToken: user.token, deviceId: "phone" });
+    if (result.status !== "created") throw new Error(result.status);
+    expect(result.session.chainExpiresAt).toBeNull();
+    expect(await t.ik.devices.refresh({ token: result.token })).toEqual({
+      status: "refused",
+      reason: "not_enabled",
+    });
+    expect(await t.ik.devices.challenge(result.token)).toBeNull();
+  });
+
+  it("rotates the token and sets a new fixed end; the old token stops validating", async () => {
+    const { t, token, session } = await deviceWithRefresh();
+    t.clock.advanceSeconds(3600);
+    expect(await t.ik.devices.validate(token)).not.toBeNull();
+    const next = await refreshed(t, token);
+    expect(next.token).not.toBe(token);
+    expect(next.token.startsWith("ikds_")).toBe(true);
+    expect(next.session.id).toBe(session.id);
+    expect(next.session.expiresAt).toEqual(new Date(t.clock.now().getTime() + 259_200_000));
+    expect(next.session.refreshedAt).toEqual(t.clock.now());
+    expect(await t.ik.devices.validate(token)).toBeNull();
+    expect(await t.ik.devices.validate(next.token)).not.toBeNull();
+    expect(t.audit.ofType("device_session.refreshed").at(-1)).toMatchObject({
+      sessionId: session.id,
+      deviceId: "phone",
+      reason: "current",
+    });
+  });
+
+  it("D8 reuse: the previous token after the current one was used revokes the session", async () => {
+    const { t, token, session } = await deviceWithRefresh();
+    const next = await refreshed(t, token);
+    expect(await t.ik.devices.validate(next.token)).not.toBeNull();
+    expect(await t.ik.devices.refresh({ token })).toEqual({ status: "refused", reason: "reused" });
+    expect(await t.ik.devices.validate(next.token)).toBeNull();
+    expect(await t.ik.devices.validate(token)).toBeNull();
+    expect(await t.ik.devices.refresh({ token: next.token })).toEqual({
+      status: "refused",
+      reason: "no_session",
+    });
+    expect(t.audit.ofType("session.revoked").at(-1)).toMatchObject({
+      sessionId: session.id,
+      reason: "refresh_reuse",
+    });
+  });
+
+  it("D8: a token from an earlier generation ends nothing; validate with the previous token ends nothing", async () => {
+    const { t, token } = await deviceWithRefresh();
+    const second = await refreshed(t, token);
+    expect(await t.ik.devices.validate(token)).toBeNull();
+    const third = await refreshed(t, second.token);
+    expect(await t.ik.devices.refresh({ token })).toEqual({
+      status: "refused",
+      reason: "no_session",
+    });
+    expect(await t.ik.devices.validate(third.token)).not.toBeNull();
+  });
+
+  it("D9 lost response: the previous token refreshes again while the current one is unused", async () => {
+    const { t, token } = await deviceWithRefresh();
+    const lost = await refreshed(t, token);
+    const retry = await t.ik.devices.refresh({ token });
+    if (retry.status !== "refreshed") throw new Error(retry.reason);
+    expect(await t.ik.devices.validate(lost.token)).toBeNull();
+    expect(await t.ik.devices.validate(retry.token)).not.toBeNull();
+    expect(t.audit.ofType("device_session.refreshed").at(-1)).toMatchObject({
+      reason: "lost_response",
+    });
+    // Now the current token was used: the previous one counts as reuse.
+    expect(await t.ik.devices.refresh({ token })).toEqual({ status: "refused", reason: "reused" });
+  });
+
+  it("D10 parallel refreshes with one token: exactly one wins", async () => {
+    const { t, token } = await deviceWithRefresh();
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () => t.ik.devices.refresh({ token })),
+    );
+    const winners = results.filter((r) => r.status === "refreshed");
+    expect(winners).toHaveLength(1);
+    expect(results.filter((r) => r.status === "refused" && r.reason === "no_session")).toHaveLength(
+      9,
+    );
+    const [winner] = winners;
+    if (winner?.status !== "refreshed") throw new Error("no winner");
+    expect(await t.ik.devices.validate(winner.token)).not.toBeNull();
+  });
+
+  it("D11 chain: refreshes never pass the chain's first creation plus maxChainSeconds", async () => {
+    const { t, token, session } = await deviceWithRefresh({
+      lifetimeSeconds: 3600,
+      refresh: { maxChainSeconds: 7200 },
+    });
+    const chainEnd = new Date(session.createdAt.getTime() + 7_200_000);
+    expect(session.chainExpiresAt).toEqual(chainEnd);
+    t.clock.advanceSeconds(3000);
+    const first = await refreshed(t, token);
+    expect(first.session.expiresAt).toEqual(new Date(t.clock.now().getTime() + 3_600_000));
+    t.clock.advanceSeconds(3000);
+    const second = await refreshed(t, first.token);
+    expect(second.session.expiresAt).toEqual(chainEnd);
+    expect(second.session.chainExpiresAt).toEqual(chainEnd);
+    t.clock.advanceSeconds(1199);
+    expect(await t.ik.devices.refresh({ token: second.token })).toEqual({
+      status: "refused",
+      reason: "chain_ended",
+    });
+    t.clock.advanceSeconds(1);
+    expect(await t.ik.devices.validate(second.token)).toBeNull();
+  });
+
+  it("D12 proof: a bound key needs a fresh single-use challenge of this session, signed by that key", async () => {
+    const key = await createSoftwareDeviceKey();
+    const { t, user, token, session } = await deviceWithRefresh({}, key);
+    expect(await t.ik.devices.refresh({ token })).toEqual({
+      status: "refused",
+      reason: "proof_required",
+    });
+
+    // A challenge of another session of the same key.
+    const tablet = await t.ik.devices.create({
+      sessionToken: user.token,
+      deviceId: "tablet",
+      publicKey: key.publicJwk,
+    });
+    if (tablet.status !== "created") throw new Error(tablet.status);
+    const foreign = await t.ik.devices.challenge(tablet.token);
+    if (!foreign) throw new Error("no challenge");
+    const foreignProof = {
+      challenge: foreign.challenge,
+      signature: await key.prove(session.id, foreign.challenge),
+    };
+    expect(await t.ik.devices.refresh({ token, proof: foreignProof })).toEqual({
+      status: "refused",
+      reason: "proof_failed",
+    });
+
+    // A wrong key.
+    const other = await createSoftwareDeviceKey();
+    const c1 = await t.ik.devices.challenge(token);
+    if (!c1) throw new Error("no challenge");
+    expect(
+      await t.ik.devices.refresh({
+        token,
+        proof: { challenge: c1.challenge, signature: await other.prove(session.id, c1.challenge) },
+      }),
+    ).toEqual({ status: "refused", reason: "proof_failed" });
+    // The challenge is used now, also by a failed attempt.
+    expect(
+      await t.ik.devices.refresh({
+        token,
+        proof: { challenge: c1.challenge, signature: await key.prove(session.id, c1.challenge) },
+      }),
+    ).toEqual({ status: "refused", reason: "proof_failed" });
+
+    // An expired challenge.
+    const c2 = await t.ik.devices.challenge(token);
+    if (!c2) throw new Error("no challenge");
+    expect(c2.expiresAt).toEqual(new Date(t.clock.now().getTime() + 120_000));
+    t.clock.advanceSeconds(120);
+    expect(
+      await t.ik.devices.refresh({
+        token,
+        proof: { challenge: c2.challenge, signature: await key.prove(session.id, c2.challenge) },
+      }),
+    ).toEqual({ status: "refused", reason: "proof_failed" });
+
+    const c3 = await t.ik.devices.challenge(token);
+    if (!c3) throw new Error("no challenge");
+    const ok = await t.ik.devices.refresh({
+      token,
+      proof: { challenge: c3.challenge, signature: await key.prove(session.id, c3.challenge) },
+    });
+    expect(ok.status).toBe("refreshed");
+    expect(t.audit.ofType("device_session.proof_failed").map((e) => e.reason)).toEqual([
+      "missing",
+      "wrong_session",
+      "bad_signature",
+      "unknown_challenge",
+      "expired_challenge",
+    ]);
+  });
+
+  it("D13 proof binding: a signature over this challenge with another session id fails", async () => {
+    const key = await createSoftwareDeviceKey("EdDSA");
+    const { t, user, token, session } = await deviceWithRefresh({ keyAlgorithms: ["EdDSA"] }, key);
+    const tablet = await t.ik.devices.create({
+      sessionToken: user.token,
+      deviceId: "tablet",
+      publicKey: key.publicJwk,
+    });
+    if (tablet.status !== "created") throw new Error(tablet.status);
+    const challenge = await t.ik.devices.challenge(token);
+    if (!challenge) throw new Error("no challenge");
+    expect(
+      await t.ik.devices.refresh({
+        token,
+        proof: {
+          challenge: challenge.challenge,
+          signature: await key.prove(tablet.session.id, challenge.challenge),
+        },
+      }),
+    ).toEqual({ status: "refused", reason: "proof_failed" });
+    // The control: the same key and a fresh challenge with this session's id pass.
+    const fresh = await t.ik.devices.challenge(token);
+    if (!fresh) throw new Error("no challenge");
+    expect(
+      (
+        await t.ik.devices.refresh({
+          token,
+          proof: {
+            challenge: fresh.challenge,
+            signature: await key.prove(session.id, fresh.challenge),
+          },
+        })
+      ).status,
+    ).toBe("refreshed");
+  });
+
+  it("challenge: only for a live session with a key; the previous token only on the lost-response path", async () => {
+    const key = await createSoftwareDeviceKey();
+    const { t, user, token, session } = await deviceWithRefresh({}, key);
+    const keyless = await t.ik.devices.create({ sessionToken: user.token, deviceId: "tablet" });
+    if (keyless.status !== "created") throw new Error(keyless.status);
+    expect(await t.ik.devices.challenge(keyless.token)).toBeNull();
+    expect(await t.ik.devices.challenge(user.token)).toBeNull();
+
+    const c1 = await t.ik.devices.challenge(token);
+    if (!c1) throw new Error("no challenge");
+    const lost = await t.ik.devices.refresh({
+      token,
+      proof: { challenge: c1.challenge, signature: await key.prove(session.id, c1.challenge) },
+    });
+    if (lost.status !== "refreshed") throw new Error(lost.reason);
+    // The answer was lost: the previous token gets a challenge and refreshes again.
+    const c2 = await t.ik.devices.challenge(token);
+    if (!c2) throw new Error("no challenge for the previous token");
+    const retry = await t.ik.devices.refresh({
+      token,
+      proof: { challenge: c2.challenge, signature: await key.prove(session.id, c2.challenge) },
+    });
+    if (retry.status !== "refreshed") throw new Error(retry.reason);
+    expect(await t.ik.devices.validate(retry.token)).not.toBeNull();
+    expect(await t.ik.devices.challenge(token)).toBeNull();
+    await t.ik.devices.revokeAll(user.account.id);
+    expect(await t.ik.devices.challenge(retry.token)).toBeNull();
+  });
+
+  it("admit can refuse a refresh", async () => {
+    let allow = true;
+    const { t, token } = await deviceWithRefresh({
+      admit: (request) => request.operation === "create" || allow,
+    });
+    allow = false;
+    expect(await t.ik.devices.refresh({ token })).toEqual({
+      status: "refused",
+      reason: "refused_by_policy",
+    });
+    allow = true;
+    expect((await t.ik.devices.refresh({ token })).status).toBe("refreshed");
+  });
+
+  it("a refused device_session.refreshed throws; the device keeps its previous token and refreshes again", async () => {
+    const { t, token } = await deviceWithRefresh();
+    const emit = t.audit.emit.bind(t.audit);
+    let failing = true;
+    t.audit.emit = (event) => {
+      if (failing && event.type === "device_session.refreshed") throw new Error("sink down");
+      return emit(event);
+    };
+    await expect(t.ik.devices.refresh({ token })).rejects.toThrow("sink down");
+    failing = false;
+    const again = await refreshed(t, token);
+    expect(await t.ik.devices.validate(again.token)).not.toBeNull();
+  });
+
+  it("D17 secrets: refresh and proof events carry no token, challenge, signature or key", async () => {
+    const key = await createSoftwareDeviceKey();
+    const { t, token, session } = await deviceWithRefresh({}, key);
+    const c1 = await t.ik.devices.challenge(token);
+    if (!c1) throw new Error("no challenge");
+    const signature = await key.prove(session.id, c1.challenge);
+    const bad = await t.ik.devices.refresh({
+      token,
+      proof: { challenge: c1.challenge, signature: `${signature.slice(0, -2)}AA` },
+    });
+    expect(bad.status).toBe("refused");
+    const c2 = await t.ik.devices.challenge(token);
+    if (!c2) throw new Error("no challenge");
+    const signature2 = await key.prove(session.id, c2.challenge);
+    const next = await t.ik.devices.refresh({
+      token,
+      proof: { challenge: c2.challenge, signature: signature2 },
+    });
+    if (next.status !== "refreshed") throw new Error(next.reason);
+    const events = JSON.stringify(t.audit.events);
+    expect(events).toContain("device_session.refreshed");
+    for (const secret of [
+      token,
+      next.token,
+      c1.challenge,
+      c2.challenge,
+      signature,
+      signature2,
+      String(key.publicJwk.x),
+      String(key.publicJwk.y),
+    ]) {
+      expect(events).not.toContain(secret);
+    }
+  });
+});

@@ -1,13 +1,18 @@
 import { z } from "zod";
 import { toAccountView, type AccountView } from "./accounts.js";
-import { utf8 } from "./bytes.js";
+import { fromBase64Url, utf8 } from "./bytes.js";
 import { addSeconds } from "./clock.js";
 import type { Context } from "./context.js";
 import { randomId, randomToken } from "./crypto.js";
 import { InvalidArgumentError, NotConfiguredError, OperationRolledBackError } from "./errors.js";
-import { importPublicJwk, publicJwkOf, type PublicJwk } from "./jwt-signer.js";
+import { importPublicJwk, publicJwkOf, verifyJwsSignature, type PublicJwk } from "./jwt-signer.js";
 import type { SessionInternals } from "./sessions.js";
-import type { DeviceKeyAlgorithm, IdentkitStore, SessionRecord } from "./storage/types.js";
+import type {
+  DeviceKeyAlgorithm,
+  DeviceSessionLookup,
+  IdentkitStore,
+  SessionRecord,
+} from "./storage/types.js";
 
 /** Characters after the prefix: base64url of 32 random bytes. */
 const TOKEN_BODY = /^[A-Za-z0-9_-]{43}$/;
@@ -384,6 +389,7 @@ export function createDevices(
   const { clock, hasher } = ctx;
 
   const digestOf = (token: string) => hasher.digest("device-session-token", token);
+  const challengeDigest = (challenge: string) => hasher.digest("device-proof-challenge", challenge);
 
   function isTokenShaped(value: unknown): value is string {
     return (
@@ -540,6 +546,67 @@ export function createDevices(
     return { record: seen, view: view(seen) };
   }
 
+  async function failProof(record: SessionRecord, reason: string) {
+    await ctx.emit({
+      type: "device_session.proof_failed",
+      accountId: record.accountId,
+      sessionId: record.id,
+      ...(record.device ? { deviceId: record.device.id } : {}),
+      reason,
+    });
+  }
+
+  /** Checks a proof of possession. Returns the refusal, or null if the proof holds. */
+  async function checkProof(
+    record: SessionRecord,
+    proof: unknown,
+  ): Promise<"proof_required" | "proof_failed" | null> {
+    const device = record.device;
+    if (!device || device.publicKey === null || device.keyAlgorithm === null) return null;
+    if (proof === undefined) {
+      await failProof(record, "missing");
+      return "proof_required";
+    }
+    const challenge = isRecord(proof) ? proof["challenge"] : undefined;
+    const signature = isRecord(proof) ? proof["signature"] : undefined;
+    if (typeof challenge !== "string" || typeof signature !== "string") {
+      await failProof(record, "malformed");
+      return "proof_failed";
+    }
+    // Consumed whatever follows: one attempt per challenge.
+    const stored = TOKEN_BODY.test(challenge)
+      ? await ctx.store.challenges.consumeByDigest(await challengeDigest(challenge), "device_proof")
+      : null;
+    if (!stored) {
+      await failProof(record, "unknown_challenge");
+      return "proof_failed";
+    }
+    if (stored.sessionId !== record.id) {
+      await failProof(record, "wrong_session");
+      return "proof_failed";
+    }
+    if (clock.now().getTime() >= stored.expiresAt.getTime()) {
+      await failProof(record, "expired_challenge");
+      return "proof_failed";
+    }
+    const signatureBytes = fromBase64Url(signature);
+    const jwk = devicePublicKey(JSON.parse(device.publicKey), [device.keyAlgorithm]);
+    const valid =
+      signatureBytes !== null &&
+      jwk !== null &&
+      (await verifyJwsSignature(
+        jwk.alg,
+        await importPublicJwk(jwk),
+        signatureBytes,
+        deviceProofInput(record.id, challenge),
+      ));
+    if (!valid) {
+      await failProof(record, "bad_signature");
+      return "proof_failed";
+    }
+    return null;
+  }
+
   const devices: Devices = {
     async create(input) {
       if (!isRecord(input)) throw new InvalidArgumentError("create needs an input object");
@@ -679,16 +746,105 @@ export function createDevices(
       return (await load(token))?.view ?? null;
     },
 
-    challenge() {
-      // Proof challenges come with refresh in the next release step.
-      return Promise.resolve(null);
+    async challenge(token) {
+      if (!settings.refresh.enabled || !isTokenShaped(token)) return null;
+      const found = await store.findByAnyDigest(await digestOf(token));
+      // The previous token only on the lost-response path: its successor was never used.
+      if (!found || (found.matched === "previous" && found.record.device?.tokenUsedAt !== null)) {
+        return null;
+      }
+      const record = await checkLive(found.record);
+      if (!record?.device || record.device.publicKey === null) return null;
+      const now = clock.now();
+      const challenge = randomToken();
+      const expiresAt = addSeconds(now, settings.challengeSeconds);
+      await ctx.store.challenges.insert({
+        id: randomId(),
+        challengeDigest: await challengeDigest(challenge),
+        purpose: "device_proof",
+        accountId: record.accountId,
+        sessionId: record.id,
+        enrollmentTokenDigest: null,
+        payloadHash: null,
+        nonce: null,
+        createdAt: now,
+        expiresAt,
+      });
+      return { challenge, expiresAt };
     },
 
-    refresh(input) {
-      if (!isRecord(input)) {
-        return Promise.reject(new InvalidArgumentError("refresh needs { token }"));
+    async refresh(input) {
+      if (!isRecord(input)) throw new InvalidArgumentError("refresh needs { token }");
+      if (!settings.refresh.enabled) return { status: "refused", reason: "not_enabled" };
+      const token = input.token;
+      if (!isTokenShaped(token)) return { status: "refused", reason: "no_session" };
+      const digest = await digestOf(token);
+      const found: DeviceSessionLookup | null = await store.findByAnyDigest(digest);
+      if (!found || found.record.kind !== "device" || !found.record.device) {
+        return { status: "refused", reason: "no_session" };
       }
-      return Promise.resolve({ status: "refused", reason: "not_enabled" });
+      if (found.record.revokedAt !== null) return { status: "refused", reason: "no_session" };
+      if (found.matched === "previous" && found.record.device.tokenUsedAt !== null) {
+        // The previous token after its successor was used: one of the two is in other hands.
+        // End the session, so neither works (RFC 9700 section 4.14.2).
+        await revokeOne(found.record, "refresh_reuse");
+        return { status: "refused", reason: "reused" };
+      }
+      const record = await checkLive(found.record);
+      const device = record?.device;
+      if (!record || !device) return { status: "refused", reason: "no_session" };
+      const now = clock.now();
+      const end = chainEnd(record);
+      // The session reaches the chain's end already: a refresh cannot extend it.
+      if (end === null || end.getTime() <= record.absoluteExpiresAt.getTime()) {
+        return { status: "refused", reason: "chain_ended" };
+      }
+      const proofRefusal = await checkProof(record, input.proof);
+      if (proofRefusal) return { status: "refused", reason: proofRefusal };
+      const allowed = await admits(
+        {
+          operation: "refresh",
+          sourceSessionId: null,
+          device: { id: device.id, platform: device.platform, keyAlgorithm: device.keyAlgorithm },
+        },
+        record.accountId,
+      );
+      if (!allowed) return { status: "refused", reason: "refused_by_policy" };
+
+      const next = `${settings.prefix}${randomToken()}`;
+      const lifetimeEnd = addSeconds(now, settings.lifetimeSeconds);
+      const absoluteExpiresAt = lifetimeEnd.getTime() < end.getTime() ? lifetimeEnd : end;
+      const update = {
+        tokenDigest: await digestOf(next),
+        // On the lost-response path the previous token stays the previous one.
+        previousTokenDigest: digest,
+        absoluteExpiresAt,
+        lastSeenAt: now,
+        refreshedAt: now,
+      };
+      const won = await store.refresh(record.id, { digest, matched: found.matched }, update);
+      // A concurrent refresh with the same token won: this token is no longer current.
+      if (!won) return { status: "refused", reason: "no_session" };
+      await ctx.emit({
+        type: "device_session.refreshed",
+        accountId: record.accountId,
+        sessionId: record.id,
+        deviceId: device.id,
+        reason: found.matched === "current" ? "current" : "lost_response",
+      });
+      const refreshed: SessionRecord = {
+        ...record,
+        tokenDigest: update.tokenDigest,
+        absoluteExpiresAt,
+        lastSeenAt: now,
+        device: {
+          ...device,
+          previousTokenDigest: digest,
+          tokenUsedAt: null,
+          refreshedAt: now,
+        },
+      };
+      return { status: "refreshed", token: next, session: view(refreshed) };
     },
 
     async signOut(token) {

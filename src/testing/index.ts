@@ -30,6 +30,7 @@ export {
   type FakeOidcProviderOptions,
   type FakeClaims,
 } from "./fake-oidc-provider.js";
+export { createSoftwareDeviceKey, type SoftwareDeviceKey } from "./device-key.js";
 export {
   createOAuthTestClient,
   createPkcePair,
