@@ -474,7 +474,7 @@ describe("device sessions: create (D1, D3, D7, D14, D16)", () => {
     expect(error).toBeInstanceOf(OperationRolledBackError);
     expect(token).toBeNull();
     expect(await t.ik.devices.list(user.account.id)).toEqual([]);
-    const rows = await t.store.deviceSessions?.listLive(user.account.id, new Date(0), 10);
+    const rows = await t.store.deviceSessions?.listLive(user.account.id, new Date(0), 10, null);
     expect(rows).toEqual([]);
   });
 });
@@ -659,5 +659,124 @@ describe("device sessions: validate, list, revoke (D4, D5, D15, D17)", () => {
     ]) {
       expect(events).not.toContain(secret);
     }
+  });
+});
+
+describe("device sessions: review r1 fixes (L1, L2, L4, N5)", () => {
+  it("L1: a create that answers no_session leaves the device's earlier session live", async () => {
+    const inner = createMemoryStore();
+    const devicesStore = inner.deviceSessions;
+    if (!devicesStore) throw new Error("no device store");
+    let beforeInsert: (() => Promise<void>) | null = null;
+    const store = {
+      ...inner,
+      deviceSessions: {
+        ...devicesStore,
+        insert: async (...args: Parameters<typeof devicesStore.insert>) => {
+          await beforeInsert?.();
+          return devicesStore.insert(...args);
+        },
+      },
+    };
+    const t = setup({
+      store,
+      devices: { endSourceSession: false, endOnCredentialChange: false },
+    });
+    const user = await t.signIn("l1@example.org");
+    const phone = await created(t, { sessionToken: user.token, deviceId: "phone" });
+    // The interactive sessions end between the source check and the insert, as a passkey
+    // registration in the office does with endOnCredentialChange false.
+    beforeInsert = async () => {
+      await inner.sessions.revokeAllForAccount(user.account.id, t.clock.now(), "test", undefined, {
+        kinds: ["interactive"],
+      });
+    };
+    expect(await t.ik.devices.create({ sessionToken: user.token, deviceId: "phone" })).toEqual({
+      status: "no_session",
+    });
+    expect(await t.ik.devices.validate(phone.token)).not.toBeNull();
+    expect((await t.ik.devices.list(user.account.id)).map((s) => s.id)).toEqual([phone.session.id]);
+    expect(
+      t.audit.ofType("session.revoked").filter((e) => e.sessionId === phone.session.id),
+    ).toEqual([]);
+  });
+
+  it("L2: a refused session.revoked after create revokes the new session too", async () => {
+    const { t, user } = await deviceUser({ devices: { exclusiveDeviceIds: true } });
+    const emit = t.audit.emit.bind(t.audit);
+    let failing = true;
+    t.audit.emit = (event) => {
+      if (failing && event.type === "session.revoked") throw new Error("sink down");
+      return emit(event);
+    };
+    await expect(
+      t.ik.devices.create({ sessionToken: user.token, deviceId: "shared" }),
+    ).rejects.toThrow("sink down");
+    failing = false;
+    expect(await t.ik.devices.list(user.account.id)).toEqual([]);
+    const rows = await t.store.deviceSessions?.listLive(user.account.id, new Date(0), 10, null);
+    expect(rows).toEqual([]);
+    const [event] = t.audit.ofType("device_session.created");
+    const row = await t.store.sessions.findById(event?.sessionId ?? "");
+    expect(row?.revokeReason).toBe("rolled_back");
+    // The device id is free: another account takes it.
+    const other = await t.signIn("l2-other@example.org");
+    expect(
+      (await t.ik.devices.create({ sessionToken: other.token, deviceId: "shared" })).status,
+    ).toBe("created");
+  });
+
+  it("L4: list leaves out sessions past their idle end, as validate does", async () => {
+    const { t, user } = await deviceUser({
+      devices: { endSourceSession: false, idleTimeoutSeconds: 3600 },
+    });
+    const idle = await created(t, { sessionToken: user.token, deviceId: "idle" });
+    const active = await created(t, { sessionToken: user.token, deviceId: "active" });
+    expect((await t.ik.devices.list(user.account.id)).map((s) => s.id)).toEqual([
+      idle.session.id,
+      active.session.id,
+    ]);
+    t.clock.advanceSeconds(3000);
+    expect(await t.ik.devices.validate(active.token)).not.toBeNull();
+    t.clock.advanceSeconds(700);
+    expect((await t.ik.devices.list(user.account.id)).map((s) => s.id)).toEqual([
+      active.session.id,
+    ]);
+    expect(await t.ik.devices.validate(idle.token)).toBeNull();
+  });
+
+  it("N5: a missing account row at admit answers no_session, not refused_by_policy", async () => {
+    const inner = createMemoryStore();
+    let missingAfter = Number.POSITIVE_INFINITY;
+    let reads = 0;
+    const store = {
+      ...inner,
+      accounts: {
+        ...inner.accounts,
+        findById: async (id: string) => {
+          reads += 1;
+          return reads > missingAfter ? null : inner.accounts.findById(id);
+        },
+      },
+    };
+    let asked = 0;
+    const t = setup({
+      store,
+      devices: {
+        endSourceSession: false,
+        admit: () => {
+          asked += 1;
+          return true;
+        },
+      },
+    });
+    const user = await t.signIn("n5@example.org");
+    // The source load reads the account once; the read at admit finds no row.
+    reads = 0;
+    missingAfter = 1;
+    expect(await t.ik.devices.create({ sessionToken: user.token, deviceId: "phone" })).toEqual({
+      status: "no_session",
+    });
+    expect(asked).toBe(0);
   });
 });

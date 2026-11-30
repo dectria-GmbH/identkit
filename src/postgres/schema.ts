@@ -62,6 +62,7 @@ export interface IdentkitDatabase {
     previous_token_digest: Generated<string | null>;
     token_used_at: Generated<Date | null>;
     refreshed_at: Generated<Date | null>;
+    discarded_token_digest: Generated<string | null>;
   };
   identkit_credentials: {
     id: string;

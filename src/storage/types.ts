@@ -88,6 +88,13 @@ export interface DeviceBindingRecord {
   /** When the current token was first used by `devices.validate`; null while it is unused. */
   tokenUsedAt: Date | null;
   refreshedAt: Date | null;
+  /**
+   * Digest of the unused token that a lost-response refresh replaced; else null. Kept for the
+   * life of the session: presenting that token is reuse. Without a bound key it is never
+   * overwritten, and a second lost-response refresh is refused while it is set; with a key a
+   * later lost-response refresh overwrites it.
+   */
+  discardedTokenDigest: string | null;
 }
 
 export interface SessionRecord {
@@ -122,19 +129,20 @@ export interface DeviceSessionRefresh {
  * `limit_reached`: the account holds `maxLive` or more live device sessions of other devices.
  * `account_inactive`: the account is missing or not active. `device_taken`: with
  * `exclusiveDeviceId`, another account holds a live session for the device id. `id_taken`: a
- * session with this id exists.
+ * session with this id exists. `source_revoked`: the source session is revoked or missing.
  */
 export type InsertDeviceSessionResult =
   | { status: "inserted"; replaced: string[] }
   | { status: "limit_reached" }
   | { status: "account_inactive" }
   | { status: "device_taken" }
-  | { status: "id_taken" };
+  | { status: "id_taken" }
+  | { status: "source_revoked" };
 
-/** A device session found by digest, and which of its two digests matched. */
+/** A device session found by digest, and which of its three digests matched. */
 export interface DeviceSessionLookup {
   record: SessionRecord;
-  matched: "current" | "previous";
+  matched: "current" | "previous" | "discarded";
 }
 
 export interface SessionUpdate {
@@ -692,15 +700,37 @@ export interface IdentkitStore {
      * after `at`, and, with `idleSince`, `lastSeenAt` after it. Concurrent inserts never exceed
      * the cap and never leave two unrevoked sessions for one account and device. `id_taken`
      * leaves every row as it was.
+     *
+     * With `source`, the same atomic step also needs the session `source.sessionId` to be
+     * unrevoked (else `source_revoked`, and every row stays as it was), and with a
+     * `source.revokeReason` it revokes that session. A concurrent revoke of the source either
+     * runs before (the insert answers `source_revoked`) or after (and then sees the new row).
      */
     insert(
       session: SessionRecord,
-      options: { maxLive: number; at: Date; idleSince: Date | null; exclusiveDeviceId: boolean },
+      options: {
+        maxLive: number;
+        at: Date;
+        idleSince: Date | null;
+        exclusiveDeviceId: boolean;
+        source?: { sessionId: string; revokeReason: string | null };
+      },
     ): Promise<InsertDeviceSessionResult>;
-    /** One read: the device session whose current or previous token digest is `digest`. */
+    /**
+     * One read: the device session whose current, previous or discarded token digest is
+     * `digest`.
+     */
     findByAnyDigest(digest: string): Promise<DeviceSessionLookup | null>;
-    /** Live device sessions of the account (as at `insert`, without idle), oldest first. */
-    listLive(accountId: string, at: Date, limit: number): Promise<SessionRecord[]>;
+    /**
+     * Live device sessions of the account (as at `insert`: with `idleSince`, `lastSeenAt` after
+     * it), oldest first.
+     */
+    listLive(
+      accountId: string,
+      at: Date,
+      limit: number,
+      idleSince: Date | null,
+    ): Promise<SessionRecord[]>;
     /**
      * Atomically, on the unrevoked device session `id` whose current token digest is
      * `tokenDigest`: sets `tokenUsedAt` to `at` if it is null, and `lastSeenAt` to `at` if it is
@@ -711,8 +741,10 @@ export interface IdentkitStore {
     /**
      * Compare-and-set of a refresh: matches the unrevoked device session `id` whose current
      * digest is `presented.digest` (`matched: "current"`), or whose previous digest is it while
-     * the current token is unused (`matched: "previous"`). Writes `update` and sets
-     * `tokenUsedAt` to null. Of concurrent refreshes with one token exactly one returns true.
+     * the current token is unused and, for a session without a public key, no token was
+     * discarded yet (`matched: "previous"`, a lost-response refresh). Writes `update` and sets `tokenUsedAt` to null. A lost-response
+     * refresh also sets `discardedTokenDigest` to the current digest it replaces. Of concurrent
+     * refreshes with one token exactly one returns true.
      */
     refresh(
       id: string,

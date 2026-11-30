@@ -37,6 +37,7 @@ export function deviceRow(
       previousTokenDigest: null,
       tokenUsedAt: null,
       refreshedAt: null,
+      discardedTokenDigest: null,
     },
     ...overrides,
   };

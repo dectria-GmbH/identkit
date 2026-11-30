@@ -349,6 +349,42 @@ export function runStoreFlows(name: string, store: () => IdentkitStore) {
     expect(await t.ik.devices.list(other.account.id)).toHaveLength(10);
   });
 
+  it(`flows: device refresh, a discarded token after a lost-response refresh ends the session against ${name}`, async () => {
+    const t = setup({
+      store: store(),
+      devices: { endSourceSession: false, refresh: { enabled: true } },
+    });
+    const user = await t.signIn("flows-devices-refresh@example.org");
+    const result = await t.ik.devices.create({ sessionToken: user.token, deviceId: "flows-m1" });
+    if (result.status !== "created") throw new Error(result.status);
+    const refresh = async (token: string) => {
+      const r = await t.ik.devices.refresh({ token });
+      if (r.status !== "refreshed") throw new Error(r.reason);
+      return r.token;
+    };
+    const t1 = result.token;
+    expect(await t.ik.devices.validate(t1)).not.toBeNull();
+    const device = await refresh(t1);
+    const attacker = await refresh(t1);
+    expect(await t.ik.devices.validate(attacker)).not.toBeNull();
+    // Without a key a second lost-response refresh is reuse; here the device's token decides.
+    expect(await t.ik.devices.validate(device)).toBeNull();
+    expect(await t.ik.devices.validate(attacker)).toBeNull();
+    expect((await store().sessions.findById(result.session.id))?.revokeReason).toBe(
+      "refresh_reuse",
+    );
+
+    // Parallel lost-response refreshes with one previous token: at most one wins.
+    const second = await t.ik.devices.create({ sessionToken: user.token, deviceId: "flows-m1b" });
+    if (second.status !== "created") throw new Error(second.status);
+    expect(await t.ik.devices.validate(second.token)).not.toBeNull();
+    await refresh(second.token);
+    const retries = await Promise.all(
+      Array.from({ length: 6 }, () => t.ik.devices.refresh({ token: second.token })),
+    );
+    expect(retries.filter((r) => r.status === "refreshed").length).toBeLessThanOrEqual(1);
+  });
+
   it(`flows: oauth exchange, single-use code, rotation, cap, revoke and disable against ${name}`, async () => {
     const t = oauthSetup({ store: store(), oauth: { maxGrantsPerAccount: 3 } });
     const client = await createOAuthTestClient(t.ik.oauth, { authMethod: "client_secret_basic" });

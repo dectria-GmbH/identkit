@@ -335,6 +335,10 @@ export function createMemoryStore(): IdentkitStore {
           return Promise.resolve({ status: "device_taken" });
         }
         if (sessions.has(session.id)) return Promise.resolve({ status: "id_taken" });
+        const source = options.source ? sessions.get(options.source.sessionId) : undefined;
+        if (options.source && (!source || source.revokedAt !== null)) {
+          return Promise.resolve({ status: "source_revoked" });
+        }
         const replaced: string[] = [];
         for (const s of all) {
           if (
@@ -349,6 +353,10 @@ export function createMemoryStore(): IdentkitStore {
           }
         }
         sessions.set(session.id, copy(session));
+        if (source && options.source?.revokeReason) {
+          source.revokedAt = options.at;
+          source.revokeReason = options.source.revokeReason;
+        }
         return Promise.resolve({ status: "inserted", replaced });
       },
       findByAnyDigest(digest) {
@@ -361,10 +369,13 @@ export function createMemoryStore(): IdentkitStore {
           if (session.device?.previousTokenDigest === digest) {
             return Promise.resolve({ record: readSession(session), matched: "previous" });
           }
+          if (session.device?.discardedTokenDigest === digest) {
+            return Promise.resolve({ record: readSession(session), matched: "discarded" });
+          }
         }
         return Promise.resolve(null);
       },
-      listLive(accountId, at, limit) {
+      listLive(accountId, at, limit, idleSince) {
         return Promise.resolve(
           [...sessions.values()]
             .filter(
@@ -372,7 +383,8 @@ export function createMemoryStore(): IdentkitStore {
                 s.accountId === accountId &&
                 s.kind === "device" &&
                 s.revokedAt === null &&
-                s.absoluteExpiresAt.getTime() > at.getTime(),
+                s.absoluteExpiresAt.getTime() > at.getTime() &&
+                (idleSince === null || s.lastSeenAt.getTime() > idleSince.getTime()),
             )
             .toSorted(
               (a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1),
@@ -404,8 +416,12 @@ export function createMemoryStore(): IdentkitStore {
           presented.matched === "current"
             ? found.tokenDigest === presented.digest
             : found.device.previousTokenDigest === presented.digest &&
-              found.device.tokenUsedAt === null;
+              found.device.tokenUsedAt === null &&
+              ((found.device.discardedTokenDigest ?? null) === null ||
+                found.device.publicKey !== null);
         if (!matches) return Promise.resolve(false);
+        // A lost-response refresh keeps the digest of the unused token it replaces.
+        if (presented.matched === "previous") found.device.discardedTokenDigest = found.tokenDigest;
         found.tokenDigest = update.tokenDigest;
         found.absoluteExpiresAt = update.absoluteExpiresAt;
         found.lastSeenAt = update.lastSeenAt;

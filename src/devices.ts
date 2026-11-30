@@ -485,15 +485,29 @@ export function createDevices(
     return record;
   }
 
-  /** Asks the `admit` policy, if any. A result that is not a boolean throws `TypeError`. */
-  async function admits(request: Omit<DeviceAdmitRequest, "account">, accountId: string) {
+  /**
+   * Asks the `admit` policy, if any. A result that is not a boolean throws `TypeError`. A
+   * missing account row (deleted since the session was read) answers `no_account`.
+   */
+  async function admits(
+    request: Omit<DeviceAdmitRequest, "account">,
+    accountId: string,
+  ): Promise<boolean | "no_account"> {
     const hook = settings.admit;
     if (!hook) return true;
     const account = await ctx.store.accounts.findById(accountId);
-    if (!account) return false;
+    if (!account) return "no_account";
     const allowed: unknown = await hook({ ...request, account: toAccountView(account) });
     if (typeof allowed !== "boolean") throw new TypeError("devices.admit must return a boolean");
     return allowed;
+  }
+
+  /**
+   * A discarded token came back: a lost-response refresh replaced it while it was unused, so
+   * the device never had it unless two parties hold the previous token. Ends the session.
+   */
+  async function revokeForReuse(record: SessionRecord) {
+    if (record.revokedAt === null) await revokeOne(record, "refresh_reuse");
   }
 
   /** The current device session of a token, live, with its digest. */
@@ -501,6 +515,7 @@ export function createDevices(
     if (!isTokenShaped(token)) return null;
     const digest = await digestOf(token);
     const found = await store.findByAnyDigest(digest);
+    if (found?.matched === "discarded") await revokeForReuse(found.record);
     if (!found || found.matched !== "current") return null;
     const record = await checkLive(found.record);
     return record ? { record, digest } : null;
@@ -651,6 +666,7 @@ export function createDevices(
         },
         source.accountId,
       );
+      if (allowed === "no_account") return { status: "no_session" };
       if (!allowed) return { status: "refused_by_policy" };
 
       const token = `${settings.prefix}${randomToken()}`;
@@ -677,8 +693,12 @@ export function createDevices(
           previousTokenDigest: null,
           tokenUsedAt: null,
           refreshedAt: null,
+          discardedTokenDigest: null,
         },
       };
+      // The source must still be live in the same atomic step as the insert: a revoke-all
+      // that ran between the load and the insert revoked the source but could not see the new
+      // session. With `endSourceSession` that step also ends the source.
       const inserted = await store.insert(record, {
         maxLive: settings.maxPerAccount,
         at: now,
@@ -687,22 +707,15 @@ export function createDevices(
             ? null
             : addSeconds(now, -settings.idleTimeoutSeconds),
         exclusiveDeviceId: settings.exclusiveDeviceIds,
+        source: {
+          sessionId: source.id,
+          revokeReason: settings.endSourceSession ? "device_session_created" : null,
+        },
       });
       if (inserted.status === "account_inactive") return { status: "account_disabled" };
+      if (inserted.status === "source_revoked") return { status: "no_session" };
       if (inserted.status !== "inserted") return { status: inserted.status };
       const replaced = inserted.replaced;
-
-      // The source must still be live now, after the insert: a revoke-all that ran between
-      // the load and the insert revoked the source but could not see the new session. With
-      // `endSourceSession` the revoke of the source is the check.
-      const sourceLive = settings.endSourceSession
-        ? await ctx.store.sessions.revoke(source.id, now, "device_session_created")
-        : (await ctx.store.sessions.findById(source.id))?.revokedAt === null;
-      if (!sourceLive) {
-        await ctx.store.sessions.revoke(record.id, now, "source_revoked");
-        await emitRevoked(record.accountId, [...replaced, record.id], "source_revoked");
-        return { status: "no_session" };
-      }
 
       try {
         await ctx.emit({
@@ -723,8 +736,9 @@ export function createDevices(
         }
         throw new OperationRolledBackError(record.accountId, { cause: error, hookFailed: false });
       }
-      // After the writes: a refused event goes up, the device session stands (its token is
-      // never handed out, so it is unused until it expires).
+      // After the writes: a refused event goes up. The new session is revoked too, so no live
+      // session stands whose token was never handed out (it would count toward the cap and,
+      // with `exclusiveDeviceIds`, hold the device id).
       let failure: { error: unknown } | null = null;
       try {
         await emitRevoked(record.accountId, replaced, "replaced");
@@ -738,7 +752,12 @@ export function createDevices(
           failure ??= { error };
         }
       }
-      if (failure) throw failure.error;
+      if (failure) {
+        if (await ctx.store.sessions.revoke(record.id, clock.now(), "rolled_back")) {
+          await emitRevoked(record.accountId, [record.id], "rolled_back").catch(() => undefined);
+        }
+        throw failure.error;
+      }
       return { status: "created", token, session: view(record), replacedSessionIds: replaced };
     },
 
@@ -749,6 +768,10 @@ export function createDevices(
     async challenge(token) {
       if (!settings.refresh.enabled || !isTokenShaped(token)) return null;
       const found = await store.findByAnyDigest(await digestOf(token));
+      if (found?.matched === "discarded") {
+        await revokeForReuse(found.record);
+        return null;
+      }
       // The previous token only on the lost-response path: its successor was never used.
       if (!found || (found.matched === "previous" && found.record.device?.tokenUsedAt !== null)) {
         return null;
@@ -784,15 +807,27 @@ export function createDevices(
         return { status: "refused", reason: "no_session" };
       }
       if (found.record.revokedAt !== null) return { status: "refused", reason: "no_session" };
-      if (found.matched === "previous" && found.record.device.tokenUsedAt !== null) {
-        // The previous token after its successor was used: one of the two is in other hands.
-        // End the session, so neither works (RFC 9700 section 4.14.2).
+      // Each of these means that two parties hold tokens of this session, so the session ends
+      // and neither works (RFC 9700 section 4.14.2):
+      // - the previous token after its successor was used;
+      // - a discarded token: the device that lost the answer never had it;
+      // - without a bound key, the previous token again after a lost-response refresh: a
+      //   second retry would overwrite the discarded digest and hide the other party's token.
+      //   With a key only the key holder refreshes, so its retries may repeat.
+      const device = found.record.device;
+      if (
+        found.matched === "discarded" ||
+        (found.matched === "previous" &&
+          (device.tokenUsedAt !== null ||
+            (device.publicKey === null && (device.discardedTokenDigest ?? null) !== null)))
+      ) {
         await revokeOne(found.record, "refresh_reuse");
         return { status: "refused", reason: "reused" };
       }
+      const matched = found.matched;
       const record = await checkLive(found.record);
-      const device = record?.device;
-      if (!record || !device) return { status: "refused", reason: "no_session" };
+      if (!record?.device) return { status: "refused", reason: "no_session" };
+      const live = record.device;
       const now = clock.now();
       const end = chainEnd(record);
       // The session reaches the chain's end already: a refresh cannot extend it.
@@ -805,10 +840,11 @@ export function createDevices(
         {
           operation: "refresh",
           sourceSessionId: null,
-          device: { id: device.id, platform: device.platform, keyAlgorithm: device.keyAlgorithm },
+          device: { id: live.id, platform: live.platform, keyAlgorithm: live.keyAlgorithm },
         },
         record.accountId,
       );
+      if (allowed === "no_account") return { status: "refused", reason: "no_session" };
       if (!allowed) return { status: "refused", reason: "refused_by_policy" };
 
       const next = `${settings.prefix}${randomToken()}`;
@@ -822,15 +858,15 @@ export function createDevices(
         lastSeenAt: now,
         refreshedAt: now,
       };
-      const won = await store.refresh(record.id, { digest, matched: found.matched }, update);
+      const won = await store.refresh(record.id, { digest, matched }, update);
       // A concurrent refresh with the same token won: this token is no longer current.
       if (!won) return { status: "refused", reason: "no_session" };
       await ctx.emit({
         type: "device_session.refreshed",
         accountId: record.accountId,
         sessionId: record.id,
-        deviceId: device.id,
-        reason: found.matched === "current" ? "current" : "lost_response",
+        deviceId: live.id,
+        reason: matched === "current" ? "current" : "lost_response",
       });
       const refreshed: SessionRecord = {
         ...record,
@@ -838,10 +874,12 @@ export function createDevices(
         absoluteExpiresAt,
         lastSeenAt: now,
         device: {
-          ...device,
+          ...live,
           previousTokenDigest: digest,
           tokenUsedAt: null,
           refreshedAt: now,
+          discardedTokenDigest:
+            matched === "previous" ? record.tokenDigest : live.discardedTokenDigest,
         },
       };
       return { status: "refreshed", token: next, session: view(refreshed) };
@@ -860,7 +898,10 @@ export function createDevices(
       if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIST_LIMIT) {
         throw new InvalidArgumentError(`limit must be an integer from 1 to ${MAX_LIST_LIMIT}`);
       }
-      return (await store.listLive(accountId, clock.now(), limit)).map(view);
+      const now = clock.now();
+      const idleSince =
+        settings.idleTimeoutSeconds === null ? null : addSeconds(now, -settings.idleTimeoutSeconds);
+      return (await store.listLive(accountId, now, limit, idleSince)).map(view);
     },
 
     async revoke(input) {

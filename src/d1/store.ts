@@ -370,6 +370,7 @@ function toDeviceBinding(r: Row): DeviceBindingRecord {
     previousTokenDigest: textOrNull(r["previous_token_digest"]),
     tokenUsedAt: dateOrNull(r["token_used_at"]),
     refreshedAt: dateOrNull(r["refreshed_at"]),
+    discardedTokenDigest: textOrNull(r["discarded_token_digest"]),
   };
 }
 
@@ -466,7 +467,7 @@ const SESSION_INSERT_COLUMNS =
 const SESSION_COLUMNS =
   `${SESSION_INSERT_COLUMNS}, kind, device_id, device_name, device_platform, ` +
   "device_public_key, device_key_algorithm, chain_started_at, previous_token_digest, " +
-  "token_used_at, refreshed_at";
+  "token_used_at, refreshed_at, discarded_token_digest";
 const CREDENTIAL_COLUMNS =
   "id, account_id, public_key, counter, transports, device_type, backed_up, created_at, " +
   "last_used_at, activated_at";
@@ -837,12 +838,16 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
         // Live as the contract defines it: not revoked, not past the end, not idle (?4).
         const live = `kind = 'device' AND revoked_at IS NULL AND absolute_expires_at > ?3
           AND (?4 IS NULL OR last_seen_at > ?4)`;
-        // ?1 account, ?2 device id, ?3 at, ?4 idle cutoff, ?5 cap, ?6 exclusive (0 or 1).
+        // ?1 account, ?2 device id, ?3 at, ?4 idle cutoff, ?5 cap, ?6 exclusive (0 or 1),
+        // ?7 source session id or null.
         const guard = `(SELECT status FROM identkit_accounts WHERE id = ?1) = 'active'
           AND (SELECT count(*) FROM identkit_sessions
                WHERE account_id = ?1 AND device_id <> ?2 AND ${live}) < ?5
           AND (?6 = 0 OR NOT EXISTS (SELECT 1 FROM identkit_sessions
-               WHERE device_id = ?2 AND account_id <> ?1 AND ${live}))`;
+               WHERE device_id = ?2 AND account_id <> ?1 AND ${live}))
+          AND (?7 IS NULL OR EXISTS (SELECT 1 FROM identkit_sessions
+               WHERE id = ?7 AND revoked_at IS NULL))`;
+        const source = limit.source ?? null;
         const guardValues = [
           s.accountId,
           device.id,
@@ -850,6 +855,7 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
           msOrNull(limit.idleSince),
           limit.maxLive,
           limit.exclusiveDeviceId ? 1 : 0,
+          source?.sessionId ?? null,
         ];
         let replaced: unknown;
         let inserted: unknown;
@@ -857,7 +863,21 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
           // Atomic: one batch, which D1 runs as one transaction. Both writes carry the same
           // guard. The update changes only sessions of this account and device, which the
           // guard does not count, so the insert reads the same guard state. A unique
-          // violation (the id exists) rolls the whole batch back, the update included.
+          // violation (the id exists) rolls the whole batch back, the update included. The
+          // source revoke, if any, runs last and only if the new row exists, so a revoke of
+          // the source runs wholly before this batch (the guard fails) or after it.
+          const endSource = !source?.revokeReason
+            ? []
+            : [
+                db
+                  .prepare(
+                    `UPDATE identkit_sessions SET revoked_at = ?2, revoke_reason = ?3
+                       WHERE id = ?1 AND revoked_at IS NULL
+                         AND EXISTS (SELECT 1 FROM identkit_sessions
+                           WHERE id = ?4 AND token_digest = ?5)`,
+                  )
+                  .bind(source.sessionId, ms(limit.at), source.revokeReason, s.id, s.tokenDigest),
+              ];
           [replaced, inserted] = await db.batch([
             db
               .prepare(
@@ -870,8 +890,8 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
             db
               .prepare(
                 `INSERT INTO identkit_sessions (${SESSION_COLUMNS})
-                 SELECT ?7, ?1, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 'device', ?2,
-                   ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25
+                 SELECT ?8, ?1, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, 'device', ?2,
+                   ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27
                  WHERE ${guard}
                  RETURNING id`,
               )
@@ -896,7 +916,9 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
                 device.previousTokenDigest,
                 msOrNull(device.tokenUsedAt),
                 msOrNull(device.refreshedAt),
+                device.discardedTokenDigest,
               ),
+            ...endSource,
           ]);
         } catch (error) {
           if (isUniqueViolation(error)) {
@@ -914,13 +936,20 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
           s.accountId,
         );
         if (account?.["status"] !== "active") return { status: "account_inactive" };
+        if (source) {
+          const sourceLive = await one(
+            "SELECT id FROM identkit_sessions WHERE id = ?1 AND revoked_at IS NULL",
+            source.sessionId,
+          );
+          if (!sourceLive) return { status: "source_revoked" };
+        }
         const reason = await one(
           `SELECT
              (SELECT count(*) FROM identkit_sessions
               WHERE account_id = ?1 AND device_id <> ?2 AND ${live}) >= ?5 AS full,
              (?6 = 1 AND EXISTS (SELECT 1 FROM identkit_sessions
               WHERE device_id = ?2 AND account_id <> ?1 AND ${live})) AS taken`,
-          ...guardValues,
+          ...guardValues.slice(0, 6),
         );
         if (reason?.["full"] === 1) return { status: "limit_reached" };
         if (reason?.["taken"] === 1) return { status: "device_taken" };
@@ -930,24 +959,27 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
       async findByAnyDigest(digest) {
         const rows = await all(
           `SELECT ${SESSION_COLUMNS} FROM identkit_sessions
-           WHERE token_digest = ?1 OR previous_token_digest = ?1`,
+           WHERE token_digest = ?1 OR previous_token_digest = ?1 OR discarded_token_digest = ?1`,
           digest,
         );
         const current = rows.find((r) => r["token_digest"] === digest);
         if (current) return { record: toSession(current), matched: "current" };
-        const [previous] = rows;
-        return previous ? { record: toSession(previous), matched: "previous" } : null;
+        const previous = rows.find((r) => r["previous_token_digest"] === digest);
+        if (previous) return { record: toSession(previous), matched: "previous" };
+        const [discarded] = rows;
+        return discarded ? { record: toSession(discarded), matched: "discarded" } : null;
       },
-      async listLive(accountId, at, limit) {
+      async listLive(accountId, at, limit, idleSince) {
         const rows = await all(
           `SELECT ${SESSION_COLUMNS} FROM identkit_sessions
            WHERE account_id = ?1 AND kind = 'device' AND revoked_at IS NULL
-             AND absolute_expires_at > ?2
+             AND absolute_expires_at > ?2 AND (?4 IS NULL OR last_seen_at > ?4)
            ORDER BY created_at, id
            LIMIT ?3`,
           accountId,
           ms(at),
           limit,
+          msOrNull(idleSince),
         );
         return rows.map(toSession);
       },
@@ -968,14 +1000,19 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
       },
       async refresh(id, presented, u) {
         // Atomic: one UPDATE that matches only the live session that still holds the token.
-        const match =
-          presented.matched === "current"
-            ? "token_digest = ?2"
-            : "previous_token_digest = ?2 AND token_used_at IS NULL";
+        // A lost-response refresh keeps the digest of the unused token it replaces (the SET
+        // reads the row before the update).
+        const lostResponse = presented.matched === "previous";
+        const match = lostResponse
+          ? `previous_token_digest = ?2 AND token_used_at IS NULL
+             AND (discarded_token_digest IS NULL OR device_public_key IS NOT NULL)`
+          : "token_digest = ?2";
+        const discarded = lostResponse ? "token_digest" : "discarded_token_digest";
         const row = await one(
           `UPDATE identkit_sessions
            SET token_digest = ?3, previous_token_digest = ?4, absolute_expires_at = ?5,
-             last_seen_at = ?6, refreshed_at = ?7, token_used_at = NULL
+             last_seen_at = ?6, refreshed_at = ?7, token_used_at = NULL,
+             discarded_token_digest = ${discarded}
            WHERE id = ?1 AND kind = 'device' AND revoked_at IS NULL AND ${match}
            RETURNING id`,
           id,

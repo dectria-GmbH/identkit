@@ -8,8 +8,10 @@
 -- safe direction.
 -- kind and device_key_algorithm have no CHECK constraint, so a later value needs no constraint
 -- change; the store checks each value it reads. device_public_key holds a public JWK as JSON.
+-- discarded_token_digest holds the digest of the unused token that a lost-response refresh
+-- replaced; presenting that token later counts as reuse.
 -- The unique partial indexes match no existing row (every existing row has kind 'interactive'
--- and no previous digest), so building them cannot fail. Each index build reads the whole
+-- and no previous or discarded digest), so building them cannot fail. Each index build reads the whole
 -- table and blocks writes to it while it runs; run this migration at a quiet time.
 
 ALTER TABLE identkit_sessions
@@ -22,7 +24,8 @@ ALTER TABLE identkit_sessions
   ADD COLUMN chain_started_at timestamptz,
   ADD COLUMN previous_token_digest text,
   ADD COLUMN token_used_at timestamptz,
-  ADD COLUMN refreshed_at timestamptz;
+  ADD COLUMN refreshed_at timestamptz,
+  ADD COLUMN discarded_token_digest text;
 
 -- At most one unrevoked device session per account and device id; the guarded insert keeps
 -- it, and this index is the backstop.
@@ -34,6 +37,9 @@ CREATE INDEX identkit_sessions_device_id_idx
 
 CREATE UNIQUE INDEX identkit_sessions_previous_digest_idx
   ON identkit_sessions (previous_token_digest) WHERE previous_token_digest IS NOT NULL;
+
+CREATE UNIQUE INDEX identkit_sessions_discarded_digest_idx
+  ON identkit_sessions (discarded_token_digest) WHERE discarded_token_digest IS NOT NULL;
 
 ALTER TABLE identkit_challenges DROP CONSTRAINT identkit_challenges_purpose_check;
 

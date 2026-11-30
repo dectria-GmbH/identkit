@@ -346,3 +346,99 @@ describe("device session refresh", () => {
     }
   });
 });
+
+describe("device session refresh: discarded tokens (review r1 M1)", () => {
+  it("M1: a holder of the previous token takes the lost-response path; the device's token then revokes the session", async () => {
+    const { t, token: t1, session } = await deviceWithRefresh();
+    expect(await t.ik.devices.validate(t1)).not.toBeNull();
+    // The device refreshes ahead and keeps T2 unused.
+    const device = await refreshed(t, t1);
+    // A copy of T1 refreshes: the lost-response path discards T2.
+    const attacker = await refreshed(t, t1);
+    expect(t.audit.ofType("device_session.refreshed").at(-1)).toMatchObject({
+      reason: "lost_response",
+    });
+    expect(await t.ik.devices.validate(attacker.token)).not.toBeNull();
+    // The device comes back with T2: two holders, the session ends.
+    expect(await t.ik.devices.validate(device.token)).toBeNull();
+    expect(await t.ik.devices.validate(attacker.token)).toBeNull();
+    expect(t.audit.ofType("session.revoked").at(-1)).toMatchObject({
+      sessionId: session.id,
+      reason: "refresh_reuse",
+    });
+  });
+
+  it("M1: the discarded token at refresh answers reused, also after the other holder refreshed on", async () => {
+    const { t, token: t1, session } = await deviceWithRefresh();
+    expect(await t.ik.devices.validate(t1)).not.toBeNull();
+    const device = await refreshed(t, t1);
+    const attacker = await refreshed(t, t1);
+    expect(await t.ik.devices.validate(attacker.token)).not.toBeNull();
+    const onward = await refreshed(t, attacker.token);
+    expect(await t.ik.devices.validate(onward.token)).not.toBeNull();
+    expect(await t.ik.devices.refresh({ token: device.token })).toEqual({
+      status: "refused",
+      reason: "reused",
+    });
+    expect(await t.ik.devices.validate(onward.token)).toBeNull();
+    expect((await t.store.sessions.findById(session.id))?.revokeReason).toBe("refresh_reuse");
+  });
+
+  it("M1: without a key, a second lost-response refresh in a session is reuse", async () => {
+    const { t, token: t1 } = await deviceWithRefresh();
+    await refreshed(t, t1);
+    const retry = await refreshed(t, t1);
+    expect(await t.ik.devices.refresh({ token: t1 })).toEqual({
+      status: "refused",
+      reason: "reused",
+    });
+    expect(await t.ik.devices.validate(retry.token)).toBeNull();
+  });
+
+  it("M1: with a key, lost-response refreshes may repeat; a discarded token still revokes", async () => {
+    const key = await createSoftwareDeviceKey();
+    const { t, token: t1, session } = await deviceWithRefresh({}, key);
+    const proved = async (token: string) => {
+      const c = await t.ik.devices.challenge(token);
+      if (!c) throw new Error("no challenge");
+      const result = await t.ik.devices.refresh({
+        token,
+        proof: { challenge: c.challenge, signature: await key.prove(session.id, c.challenge) },
+      });
+      if (result.status !== "refreshed") throw new Error(result.reason);
+      return result.token;
+    };
+    const lost1 = await proved(t1);
+    const lost2 = await proved(t1);
+    const kept = await proved(t1);
+    expect(await t.ik.devices.validate(kept)).not.toBeNull();
+    expect(lost1).not.toBe(lost2);
+    // lost2 is the discarded token now: a challenge for it ends the session.
+    expect(await t.ik.devices.challenge(lost2)).toBeNull();
+    expect(await t.ik.devices.validate(kept)).toBeNull();
+    expect((await t.store.sessions.findById(session.id))?.revokeReason).toBe("refresh_reuse");
+  });
+
+  it("N5: a missing account row at admit answers no_session", async () => {
+    let asked = 0;
+    const { t, token } = await deviceWithRefresh({
+      admit: () => {
+        asked += 1;
+        return true;
+      },
+    });
+    const findById = t.store.accounts.findById.bind(t.store.accounts);
+    let reads = 0;
+    t.store.accounts.findById = async (id) => {
+      reads += 1;
+      // The live check reads the account; the read at admit finds no row.
+      return reads > 1 ? null : findById(id);
+    };
+    const before = asked;
+    expect(await t.ik.devices.refresh({ token })).toEqual({
+      status: "refused",
+      reason: "no_session",
+    });
+    expect(asked).toBe(before);
+  });
+});

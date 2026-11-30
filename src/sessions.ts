@@ -420,7 +420,7 @@ export function createSessions(
       ids = await store.sessions.revokeAllForAccount(accountId, at, "revoked_all", except);
     } else {
       // Interactive sessions first: a device session created from one of them after this
-      // point fails its own check of the source session (see `devices.create`), and one
+      // point fails the source check of its atomic insert (see `devices.create`), and one
       // created before is revoked by the second call.
       ids = await store.sessions.revokeAllForAccount(accountId, at, "revoked_all", except, {
         kinds: ["interactive"],

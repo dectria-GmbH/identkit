@@ -86,6 +86,7 @@ function deviceSession(
       previousTokenDigest: null,
       tokenUsedAt: null,
       refreshedAt: null,
+      discardedTokenDigest: null,
     },
     ...overrides,
   });
@@ -581,11 +582,11 @@ export function runStoreContract(
       for (const d of [other, expired]) await devices.insert(d, deviceInsert());
       await store.sessions.insert(session(a.id));
       const at = addSeconds(T0, 20);
-      expect((await devices.listLive(a.id, at, 10)).map((r) => r.id)).toEqual([
+      expect((await devices.listLive(a.id, at, 10, null)).map((r) => r.id)).toEqual([
         second.id,
         other.id,
       ]);
-      expect((await devices.listLive(a.id, at, 1)).map((r) => r.id)).toEqual([second.id]);
+      expect((await devices.listLive(a.id, at, 1, null)).map((r) => r.id)).toEqual([second.id]);
 
       // An id that exists: nothing changes, the device's session stays.
       const sameId = deviceSession(a.id, deviceId, { id: second.id });
@@ -699,7 +700,7 @@ export function runStoreContract(
         ),
       );
       expect(same.every((r) => r.status === "inserted")).toBe(true);
-      expect(await devices.listLive(a.id, T0, 100)).toHaveLength(1);
+      expect(await devices.listLive(a.id, T0, 100, null)).toHaveLength(1);
 
       const b = account();
       await store.accounts.insert(b);
@@ -710,7 +711,7 @@ export function runStoreContract(
       );
       expect(many.filter((r) => r.status === "inserted")).toHaveLength(10);
       expect(many.filter((r) => r.status === "limit_reached")).toHaveLength(10);
-      expect(await devices.listLive(b.id, T0, 100)).toHaveLength(10);
+      expect(await devices.listLive(b.id, T0, 100, null)).toHaveLength(10);
 
       // Exclusive inserts of one device id by many accounts: one account holds it.
       const shared = uid("device");
@@ -826,6 +827,169 @@ export function runStoreContract(
           update(`${t3Digest}-again`, `${t3Digest}-next`),
         ),
       ).toBe(false);
+    });
+
+    it("device sessions: a lost-response refresh keeps the discarded digest; without a key a second one is refused", async () => {
+      const store = await factory();
+      const devices = store.deviceSessions;
+      if (!devices) throw new Error("store has no deviceSessions");
+      const a = account();
+      await store.accounts.insert(a);
+      const t1 = addSeconds(T0, 60);
+      const update = (tokenDigest: string, previousTokenDigest: string) => ({
+        tokenDigest,
+        previousTokenDigest,
+        absoluteExpiresAt: addSeconds(t1, 72 * 3600),
+        lastSeenAt: t1,
+        refreshedAt: t1,
+      });
+      for (const publicKey of [null, '{"kty":"OKP","crv":"Ed25519","x":"AA"}']) {
+        const base = deviceSession(a.id, uid("device"));
+        const d: SessionRecord = {
+          ...base,
+          device: base.device ? { ...base.device, publicKey } : null,
+        };
+        await devices.insert(d, deviceInsert());
+        const first = `${d.tokenDigest}-1`;
+        const lost = `${d.tokenDigest}-2`;
+        const second = `${d.tokenDigest}-3`;
+        expect(
+          await devices.refresh(
+            d.id,
+            { digest: d.tokenDigest, matched: "current" },
+            update(first, d.tokenDigest),
+          ),
+        ).toBe(true);
+        expect((await store.sessions.findById(d.id))?.device?.discardedTokenDigest).toBeNull();
+        // The answer of `first` was lost: the previous token refreshes, `first` is discarded.
+        expect(
+          await devices.refresh(
+            d.id,
+            { digest: d.tokenDigest, matched: "previous" },
+            update(lost, d.tokenDigest),
+          ),
+        ).toBe(true);
+        expect((await store.sessions.findById(d.id))?.device?.discardedTokenDigest).toBe(first);
+        expect(await devices.findByAnyDigest(first)).toEqual({
+          record: expect.objectContaining({ id: d.id }),
+          matched: "discarded",
+        });
+        expect(await devices.findByAnyDigest(lost)).toEqual({
+          record: expect.objectContaining({ id: d.id }),
+          matched: "current",
+        });
+        // A second lost-response refresh: refused without a key, allowed (and overwriting)
+        // with one.
+        const again = await devices.refresh(
+          d.id,
+          { digest: d.tokenDigest, matched: "previous" },
+          update(second, d.tokenDigest),
+        );
+        const current = publicKey === null ? lost : second;
+        expect(again).toBe(publicKey !== null);
+        expect((await store.sessions.findById(d.id))?.tokenDigest).toBe(current);
+        expect((await store.sessions.findById(d.id))?.device?.discardedTokenDigest).toBe(
+          publicKey === null ? first : lost,
+        );
+        // A refresh with the current token keeps the discarded digest.
+        expect(
+          await devices.refresh(
+            d.id,
+            { digest: current, matched: "current" },
+            update(`${current}-next`, current),
+          ),
+        ).toBe(true);
+        const after = await store.sessions.findById(d.id);
+        expect(after?.device?.discardedTokenDigest).toBe(publicKey === null ? first : lost);
+        expect(after?.device?.previousTokenDigest).toBe(current);
+      }
+    });
+
+    it("device sessions: insert checks the source session in the same step and can end it", async () => {
+      const store = await factory();
+      const devices = store.deviceSessions;
+      if (!devices) throw new Error("store has no deviceSessions");
+      const a = account();
+      await store.accounts.insert(a);
+      const deviceId = uid("device");
+      const earlier = deviceSession(a.id, deviceId);
+      expect((await devices.insert(earlier, deviceInsert())).status).toBe("inserted");
+
+      // A revoked source: nothing changes, the device's earlier session stays.
+      const revokedSource = session(a.id);
+      await store.sessions.insert(revokedSource);
+      await store.sessions.revoke(revokedSource.id, T0, "test");
+      const refused = deviceSession(a.id, deviceId);
+      expect(
+        await devices.insert(refused, {
+          ...deviceInsert(),
+          source: { sessionId: revokedSource.id, revokeReason: "device_session_created" },
+        }),
+      ).toEqual({ status: "source_revoked" });
+      expect(
+        await devices.insert(deviceSession(a.id, deviceId), {
+          ...deviceInsert(),
+          source: { sessionId: uid("missing"), revokeReason: null },
+        }),
+      ).toEqual({ status: "source_revoked" });
+      expect(await store.sessions.findById(refused.id)).toBeNull();
+      expect((await store.sessions.findById(earlier.id))?.revokedAt).toBeNull();
+      expect((await store.sessions.findById(revokedSource.id))?.revokeReason).toBe("test");
+
+      // A live source without a reason stays; with a reason it ends in the same step.
+      const kept = session(a.id);
+      await store.sessions.insert(kept);
+      const second = deviceSession(a.id, deviceId);
+      expect(
+        await devices.insert(second, {
+          ...deviceInsert(),
+          source: { sessionId: kept.id, revokeReason: null },
+        }),
+      ).toEqual({ status: "inserted", replaced: [earlier.id] });
+      expect((await store.sessions.findById(kept.id))?.revokedAt).toBeNull();
+      const third = deviceSession(a.id, deviceId);
+      expect(
+        await devices.insert(third, {
+          ...deviceInsert(),
+          source: { sessionId: kept.id, revokeReason: "device_session_created" },
+        }),
+      ).toEqual({ status: "inserted", replaced: [second.id] });
+      const ended = await store.sessions.findById(kept.id);
+      expect(ended?.revokedAt).toEqual(T0);
+      expect(ended?.revokeReason).toBe("device_session_created");
+
+      // A refused insert (the cap) leaves a live source as it was.
+      const live = session(a.id);
+      await store.sessions.insert(live);
+      expect(
+        await devices.insert(deviceSession(a.id, uid("device")), {
+          ...deviceInsert({ maxLive: 1 }),
+          source: { sessionId: live.id, revokeReason: "device_session_created" },
+        }),
+      ).toEqual({ status: "limit_reached" });
+      expect((await store.sessions.findById(live.id))?.revokedAt).toBeNull();
+    });
+
+    it("device sessions: listLive leaves out sessions idle since idleSince", async () => {
+      const store = await factory();
+      const devices = store.deviceSessions;
+      if (!devices) throw new Error("store has no deviceSessions");
+      const a = account();
+      await store.accounts.insert(a);
+      const idle = deviceSession(a.id, uid("device"), { lastSeenAt: T0 });
+      const active = deviceSession(a.id, uid("device"), {
+        createdAt: addSeconds(T0, 1),
+        lastSeenAt: addSeconds(T0, 50),
+      });
+      for (const d of [idle, active]) await devices.insert(d, deviceInsert());
+      const at = addSeconds(T0, 60);
+      expect((await devices.listLive(a.id, at, 10, null)).map((r) => r.id)).toEqual([
+        idle.id,
+        active.id,
+      ]);
+      expect((await devices.listLive(a.id, at, 10, addSeconds(T0, 10))).map((r) => r.id)).toEqual([
+        active.id,
+      ]);
     });
 
     it("credentials: unique id, counter compare-and-set, delete scoped to the account", async () => {
