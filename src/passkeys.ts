@@ -489,10 +489,10 @@ export function createPasskeys(
       // sessions are revoked and the registration stands.
       let revoked: Revocation;
       try {
-        revoked = await internals.revokeAllDeferringHook(
-          account.id,
-          resolved.sessionId ? { exceptSessionId: resolved.sessionId } : undefined,
-        );
+        revoked = await internals.revokeAllDeferringHook(account.id, {
+          ...(resolved.sessionId ? { exceptSessionId: resolved.sessionId } : {}),
+          credentialChange: true,
+        });
       } catch (error) {
         throw await rollBack(error);
       }
@@ -632,6 +632,7 @@ export function createPasskeys(
         () =>
           internals.revokeAllDeferringHook(loaded.record.accountId, {
             exceptSessionId: loaded.record.id,
+            credentialChange: true,
           }),
         removed ? removedEvent : null,
       );

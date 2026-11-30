@@ -566,6 +566,7 @@ export function createTotp(
       try {
         revoked = await internals.revokeAllDeferringHook(factor.accountId, {
           exceptSessionId: record.id,
+          credentialChange: true,
         });
       } catch (error) {
         throw await rollBack(error);
@@ -659,7 +660,10 @@ export function createTotp(
       // revocation. A sink error on the revoked sessions' events is not retried; it goes up
       // after the hook, through `finishThenRunHook`.
       const revokeOthers = async () =>
-        internals.revokeAllDeferringHook(record.accountId, { exceptSessionId: record.id });
+        internals.revokeAllDeferringHook(record.accountId, {
+          exceptSessionId: record.id,
+          credentialChange: true,
+        });
       let revoked: Revocation;
       try {
         revoked = await revokeOthers().catch(revokeOthers);

@@ -39,8 +39,8 @@ export interface Sessions {
   /** Administrative: takes a bare id. Do not pass client input without your own check. */
   revokeById(sessionId: string, reason?: string): Promise<boolean>;
   /**
-   * Administrative: revokes all sessions of an account, for example on sign-out everywhere.
-   * Takes a bare id. Do not pass client input without your own check. Calls the option
+   * Administrative: revokes all sessions of an account, device sessions included, for example
+   * on sign-out everywhere. `exceptSessionId` may name a device session. Takes a bare id. Do not pass client input without your own check. Calls the option
    * `onAllSessionsRevoked` after the revocation and its audit events, also when no session was
    * live and also when the audit sink throws (its error then goes up after the hook). If the hook
    * throws, this call throws `AllSessionsRevokedHookError` and the sessions stay revoked. The
@@ -82,7 +82,7 @@ export interface SessionInternals {
    */
   revokeAllDeferringHook(
     accountId: string,
-    options?: { exceptSessionId?: string },
+    options?: { exceptSessionId?: string; credentialChange?: boolean },
   ): Promise<Revocation>;
 }
 
@@ -174,8 +174,16 @@ export interface AllSessionsRevokedEvent {
   accountId: string;
   /** The session that stayed live, or null if every session of the account ended. */
   exceptSessionId: string | null;
-  /** Sessions this call revoked. Empty if none was live, for example on a retry. */
+  /**
+   * Sessions this call revoked, device sessions included. Empty if none was live, for example
+   * on a retry.
+   */
   revokedSessionIds: string[];
+  /**
+   * The device sessions among `revokedSessionIds`. A store of an earlier release without device
+   * sessions reports none here.
+   */
+  revokedDeviceSessionIds: string[];
 }
 
 /** Called after every `sessions.revokeAll`, also when it is called from another service. */
@@ -184,6 +192,14 @@ export type AllSessionsRevokedHook = (event: AllSessionsRevokedEvent) => void | 
 export function createSessions(
   ctx: Context,
   onAllSessionsRevoked: AllSessionsRevokedHook | null = null,
+  settings: {
+    /**
+     * Whether a revoke-all after a credential change (a passkey or TOTP factor added or
+     * removed, an OIDC link removed) also ends device sessions. The `devices` option
+     * `endOnCredentialChange`; true without it.
+     */
+    endDevicesOnCredentialChange: boolean;
+  } = { endDevicesOnCredentialChange: true },
 ): { sessions: Sessions; internals: SessionInternals } {
   const { config, store, hasher, clock } = ctx;
 
@@ -225,6 +241,9 @@ export function createSessions(
     state: SessionState,
   ): Promise<SessionRecord | null> {
     if (!record || record.revokedAt !== null || record.state !== state) return null;
+    // A device session is never an interactive one: the second fence after the token shape,
+    // which refuses a device token before any read. `devices.validate` has its own checks.
+    if ((record.kind ?? "interactive") !== "interactive") return null;
     const now = clock.now();
     const expired =
       now.getTime() >= record.absoluteExpiresAt.getTime() ||
@@ -389,20 +408,43 @@ export function createSessions(
 
   async function revokeAllDeferringHook(
     accountId: string,
-    options?: { exceptSessionId?: string },
+    options?: { exceptSessionId?: string; credentialChange?: boolean },
   ): Promise<Revocation> {
-    const ids = await store.sessions.revokeAllForAccount(
-      accountId,
-      clock.now(),
-      "revoked_all",
-      options?.exceptSessionId,
-    );
-    const exceptSessionId = options?.exceptSessionId ?? null;
+    const at = clock.now();
+    const except = options?.exceptSessionId;
+    let ids: string[];
+    let deviceIds: string[] = [];
+    if (!store.deviceSessions) {
+      // A store without device sessions: one call without a kind filter, so a store that has
+      // device rows anyway ends them too.
+      ids = await store.sessions.revokeAllForAccount(accountId, at, "revoked_all", except);
+    } else {
+      // Interactive sessions first: a device session created from one of them after this
+      // point fails its own check of the source session (see `devices.create`), and one
+      // created before is revoked by the second call.
+      ids = await store.sessions.revokeAllForAccount(accountId, at, "revoked_all", except, {
+        kinds: ["interactive"],
+      });
+      const keepDevices =
+        options?.credentialChange === true && !settings.endDevicesOnCredentialChange;
+      if (!keepDevices) {
+        deviceIds = await store.sessions.revokeAllForAccount(accountId, at, "revoked_all", except, {
+          kinds: ["device"],
+        });
+        ids = [...ids, ...deviceIds];
+      }
+    }
+    const exceptSessionId = except ?? null;
     // Called also when no session was live, so a repeated `revokeAll` re-runs the hook.
     const runHook: RunHook = async (hookOptions) => {
       if (!onAllSessionsRevoked) return;
       try {
-        await onAllSessionsRevoked({ accountId, exceptSessionId, revokedSessionIds: [...ids] });
+        await onAllSessionsRevoked({
+          accountId,
+          exceptSessionId,
+          revokedSessionIds: [...ids],
+          revokedDeviceSessionIds: [...deviceIds],
+        });
       } catch (error) {
         throw new AllSessionsRevokedHookError(accountId, exceptSessionId, {
           cause: error,
