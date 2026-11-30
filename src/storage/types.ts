@@ -742,9 +742,9 @@ export interface IdentkitStore {
      * Compare-and-set of a refresh: matches the unrevoked device session `id` whose current
      * digest is `presented.digest` (`matched: "current"`), or whose previous digest is it while
      * the current token is unused and, for a session without a public key, no token was
-     * discarded yet (`matched: "previous"`, a lost-response refresh). Writes `update` and sets `tokenUsedAt` to null. A lost-response
-     * refresh also sets `discardedTokenDigest` to the current digest it replaces. Of concurrent
-     * refreshes with one token exactly one returns true.
+     * discarded yet (`matched: "previous"`, a lost-response refresh). Writes `update` and sets
+     * `tokenUsedAt` to null. A lost-response refresh also sets `discardedTokenDigest` to the
+     * current digest it replaces. Of concurrent refreshes with one token exactly one returns true.
      */
     refresh(
       id: string,

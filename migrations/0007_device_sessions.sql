@@ -11,8 +11,8 @@
 -- discarded_token_digest holds the digest of the unused token that a lost-response refresh
 -- replaced; presenting that token later counts as reuse.
 -- The unique partial indexes match no existing row (every existing row has kind 'interactive'
--- and no previous or discarded digest), so building them cannot fail. Each index build reads the whole
--- table and blocks writes to it while it runs; run this migration at a quiet time.
+-- and no previous or discarded digest), so building them cannot fail. Each index build reads
+-- the whole table and blocks writes to it while it runs; run this migration at a quiet time.
 
 ALTER TABLE identkit_sessions
   ADD COLUMN kind text NOT NULL DEFAULT 'interactive',
