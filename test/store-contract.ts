@@ -1756,6 +1756,11 @@ export function runStoreContract(
       const store = await factory();
       const agents = store.agents;
       if (!agents) throw new Error("store has no agents");
+      // A database store is shared by the cases of this file: purge the rows of earlier cases
+      // first, so the counts below see only this case's rows.
+      while ((await agents.purge({ before: addSeconds(T0, 10_000 * 86_400), limit: 1000 })) > 0) {
+        // Repeat until nothing is left.
+      }
       const a = account();
       await store.accounts.insert(a);
       const limit = { maxActive: 10, at: T0 };
