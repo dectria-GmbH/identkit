@@ -1,4 +1,4 @@
-import { fromBase64Url, utf8, type WebCryptoKey } from "./bytes.js";
+import { fromBase64Url, isCanonicalBase64Url, utf8, type WebCryptoKey } from "./bytes.js";
 import { InvalidArgumentError } from "./errors.js";
 
 /**
@@ -105,9 +105,14 @@ const isBase64Url = (value: unknown): value is string =>
 /** Bytes of an Ed25519 public key and of each P-256 coordinate (RFC 8037, RFC 7518 6.2.1). */
 const COORDINATE_BYTES = 32;
 
-/** True for base64url text of exactly `COORDINATE_BYTES` bytes. */
+/**
+ * True for canonical base64url text of exactly `COORDINATE_BYTES` bytes, so one key has one
+ * spelling in the JWKS and in the verification-key cache.
+ */
 const isCoordinate = (value: unknown): value is string =>
-  typeof value === "string" && fromBase64Url(value)?.byteLength === COORDINATE_BYTES;
+  typeof value === "string" &&
+  isCanonicalBase64Url(value) &&
+  fromBase64Url(value)?.byteLength === COORDINATE_BYTES;
 
 /**
  * The public JWK of a key with only the public members, in a fixed order. Throws if `jwk` is not

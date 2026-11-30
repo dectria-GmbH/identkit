@@ -908,12 +908,13 @@ describe("jwt: review r1", () => {
     }
   });
 
-  it("N4: a claim member named __proto__ throws, at any depth", async () => {
+  it("N4: a claim member named __proto__ throws, at any depth, also in an array", async () => {
     const t = jwtSetup();
     const user = await t.signIn();
     for (const claims of [
       JSON.parse('{"__proto__":{"sub":"x"}}') as object,
       JSON.parse('{"a":{"__proto__":{"admin":true}}}') as object,
+      JSON.parse('{"a":[{"__proto__":{"admin":true}}]}') as object,
     ]) {
       await expect(t.issued(user.token, "sync", { claims })).rejects.toThrow(/__proto__/);
     }
@@ -1065,5 +1066,100 @@ describe("jwt: review r1", () => {
       source: { kind: "session", token: done.token },
     });
     expect(issued.status).toBe("issued");
+  });
+});
+
+describe("jwt: review r2", () => {
+  const audiences = {
+    sync: { ttlSeconds: 300, maxTtlSeconds: 3600 },
+    wide: { maxTtlSeconds: 3600, sources: ["subject" as const] },
+    narrow: { ttlSeconds: 30, maxTtlSeconds: 30, sources: ["subject" as const] },
+  };
+
+  it("R2-L1: issue signs the audience it checked, also if a claims function changes the input", async () => {
+    const t = jwtSetup({ ...baseJwt(), audiences });
+    const user = await t.signIn();
+    const input: Parameters<typeof t.ik.jwt.issue>[0] = {
+      audience: "sync",
+      source: { kind: "session", token: user.token },
+      ttlSeconds: 3600,
+      claims: () => {
+        input.audience = "narrow";
+        input.ttlSeconds = 1;
+        return {};
+      },
+    };
+    const result = await t.ik.jwt.issue(input);
+    if (result.status !== "issued") throw new Error(result.reason);
+    expect(parts(result.token).payload["aud"]).toBe("sync");
+    expect(t.events.filter((e) => e.type === "jwt.issued").at(-1)?.audience).toBe("sync");
+    expect(await t.ik.jwt.verify(result.token, { audience: "narrow" })).toEqual({
+      status: "refused",
+      reason: "wrong_audience",
+    });
+    expect((await t.ik.jwt.verify(result.token, { audience: "sync" })).status).toBe("valid");
+  });
+
+  it("R2-L1: sign reads the audience once, so a getter cannot swap it after the check", async () => {
+    const t = jwtSetup({ ...baseJwt(), audiences });
+    const user = await t.signIn();
+    let reads = 0;
+    const input = {
+      get audience() {
+        reads += 1;
+        return reads === 1 ? "wide" : "narrow";
+      },
+      subject: { accountId: user.account.id },
+      ttlSeconds: 3600,
+    };
+    const result = await t.ik.jwt.sign(input);
+    if (result.status !== "issued") throw new Error(result.reason);
+    const { payload } = parts(result.token);
+    expect(payload["aud"]).toBe("wide");
+    expect(Number(payload["exp"]) - Number(payload["iat"])).toBe(3600);
+    expect(reads).toBe(1);
+    await expect(
+      t.ik.jwt.sign({ audience: 42 as never, subject: { accountId: user.account.id } }),
+    ).rejects.toThrow(InvalidArgumentError);
+  });
+
+  it("R2-N1: sign reads expiresNotAfter once, with Date's own getTime", async () => {
+    const t = jwtSetup();
+    const user = await t.signIn();
+    const end = t.clock.now().getTime() + 120_000;
+    class Shifty extends Date {
+      override getTime() {
+        return Number.NaN;
+      }
+    }
+    const result = await t.ik.jwt.sign({
+      audience: "service",
+      subject: { accountId: user.account.id },
+      expiresNotAfter: new Shifty(end),
+    });
+    if (result.status !== "issued") throw new Error(result.reason);
+    expect(parts(result.token).payload["exp"]).toBe(end / 1000);
+  });
+
+  it("R2-N3: a kid that no key can have costs no signer call", async () => {
+    const inner = signerA();
+    let calls = 0;
+    const signer: JwtSigner = {
+      activeKey: () => inner.activeKey(),
+      sign: (kid, data) => inner.sign(kid, data),
+      publicKeys: () => {
+        calls += 1;
+        return inner.publicKeys();
+      },
+    };
+    const t = jwtSetup(baseJwt(signer));
+    for (const kid of ["a b", "", "x".repeat(65)]) {
+      const token = `${b64({ alg: "EdDSA", typ: "JWT", kid })}.${b64({})}.${Buffer.alloc(64).toString("base64url")}`;
+      expect(await t.ik.jwt.verify(token, { audience: "sync" })).toEqual({
+        status: "refused",
+        reason: "unknown_key",
+      });
+    }
+    expect(calls).toBe(0);
   });
 });

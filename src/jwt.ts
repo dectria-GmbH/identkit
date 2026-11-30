@@ -353,10 +353,13 @@ export function createJwt(ctx: Context, sessions: SessionInternals, options: Jwt
   // Our own tokens: header, reserved claims and custom claims, base64url, and the signature.
   const maxTokenLength = Math.ceil(((settings.maxClaimsBytes + 4096) * 4) / 3) + 1024;
 
-  function ruleFor(audience: unknown): AudienceRule {
+  /** The rule of a configured audience, with its name. Throws for anything else. */
+  function ruleFor(audience: unknown): AudienceRule & { name: string } {
     const rule = typeof audience === "string" ? audiences.get(audience) : undefined;
-    if (!rule) throw new InvalidArgumentError("audience must be one of the configured audiences");
-    return rule;
+    if (typeof audience !== "string" || !rule) {
+      throw new InvalidArgumentError("audience must be one of the configured audiences");
+    }
+    return { ...rule, name: audience };
   }
 
   function ttlFor(rule: AudienceRule, ttl: unknown): number {
@@ -505,10 +508,12 @@ export function createJwt(ctx: Context, sessions: SessionInternals, options: Jwt
   async function verificationKey(
     kid: string,
   ): Promise<{ alg: JwtAlgorithm; key: WebCryptoKey } | null> {
+    // A kid that no key can have costs no signer call.
+    if (!KEY_ID.test(kid)) return null;
     const listed = await listedKeys();
     const named = listed.filter((entry) => isRecord(entry) && entry["kid"] === kid);
     const entry: unknown = named[0];
-    if (named.length !== 1 || !isRecord(entry) || !KEY_ID.test(kid)) return null;
+    if (named.length !== 1 || !isRecord(entry)) return null;
     const alg = entry["alg"];
     if (alg !== "EdDSA" && alg !== "ES256") return null;
     try {
@@ -560,8 +565,13 @@ export function createJwt(ctx: Context, sessions: SessionInternals, options: Jwt
       if (typeof input !== "object" || input === null) {
         throw new InvalidArgumentError("issue needs an input object");
       }
-      const rule = ruleFor(input.audience);
+      // Each input field is read once, before any consumer code runs: a claims function or a
+      // getter cannot change what was checked after the check.
+      const audience: unknown = input.audience;
       const source: unknown = input.source;
+      const ttlInput: unknown = input.ttlSeconds;
+      const claimsInput = input.claims;
+      const rule = ruleFor(audience);
       const kind = isRecord(source) ? source["kind"] : undefined;
       const token = isRecord(source) ? source["token"] : undefined;
       if (
@@ -572,9 +582,9 @@ export function createJwt(ctx: Context, sessions: SessionInternals, options: Jwt
           'source must be { kind: "session" | "device" | "agent", token }',
         );
       }
-      const ttlSeconds = ttlFor(rule, input.ttlSeconds);
-      const claimsInput = input.claims;
-      const staticClaims = typeof claimsInput === "function" ? null : checkClaims(claimsInput);
+      const ttlSeconds = ttlFor(rule, ttlInput);
+      const claimsFunction = typeof claimsInput === "function" ? claimsInput : null;
+      const staticClaims = claimsFunction ? null : checkClaims(claimsInput);
       if (!rule.sources.includes(kind)) return { status: "refused", reason: "source_not_allowed" };
       // Built in later releases; until then the kind is refused loudly, never minted.
       if (kind === "device") throw new NotConfiguredError("devices");
@@ -593,12 +603,11 @@ export function createJwt(ctx: Context, sessions: SessionInternals, options: Jwt
         agent: null,
         expiresAt: new Date(notAfterMs),
       };
-      const claims =
-        typeof claimsInput === "function"
-          ? checkClaims(await claimsInput(sourceView))
-          : (staticClaims ?? {});
+      const claims = claimsFunction
+        ? checkClaims(await claimsFunction(sourceView))
+        : (staticClaims ?? {});
       return mint({
-        audience: input.audience,
+        audience: rule.name,
         rule,
         accountId: view.accountId,
         sessionId: view.id,
@@ -614,11 +623,16 @@ export function createJwt(ctx: Context, sessions: SessionInternals, options: Jwt
       if (typeof input !== "object" || input === null) {
         throw new InvalidArgumentError("sign needs an input object");
       }
-      const rule = ruleFor(input.audience);
-      if (!rule.sources.includes("subject")) {
-        throw new NotConfiguredError(`jwt.audiences["${input.audience}"].sources "subject"`);
-      }
+      // Each input field is read once (see issue).
+      const audience: unknown = input.audience;
       const subject: unknown = input.subject;
+      const ttlInput: unknown = input.ttlSeconds;
+      const notAfter: unknown = input.expiresNotAfter;
+      const claimsInput: unknown = input.claims;
+      const rule = ruleFor(audience);
+      if (!rule.sources.includes("subject")) {
+        throw new NotConfiguredError(`jwt.audiences["${rule.name}"].sources "subject"`);
+      }
       if (!isRecord(subject)) throw new InvalidArgumentError("subject must be an object");
       const accountId = requireSubjectId(subject["accountId"], "subject.accountId");
       const sessionId =
@@ -629,24 +643,25 @@ export function createJwt(ctx: Context, sessions: SessionInternals, options: Jwt
         subject["agentId"] === undefined
           ? null
           : requireSubjectId(subject["agentId"], "subject.agentId");
-      const ttlSeconds = ttlFor(rule, input.ttlSeconds);
+      const ttlSeconds = ttlFor(rule, ttlInput);
       let notAfterMs = Number.POSITIVE_INFINITY;
-      if (input.expiresNotAfter !== undefined) {
-        const notAfter: unknown = input.expiresNotAfter;
-        if (!(notAfter instanceof Date) || !Number.isFinite(notAfter.getTime())) {
+      if (notAfter !== undefined) {
+        // Read once, with Date's own getTime: a subclass cannot answer differently later.
+        const ms = notAfter instanceof Date ? Date.prototype.getTime.call(notAfter) : Number.NaN;
+        if (!Number.isFinite(ms)) {
           throw new InvalidArgumentError("expiresNotAfter must be a valid Date");
         }
-        if (notAfter.getTime() <= clock.now().getTime()) {
+        if (ms <= clock.now().getTime()) {
           throw new InvalidArgumentError("expiresNotAfter must be in the future");
         }
-        notAfterMs = notAfter.getTime();
+        notAfterMs = ms;
       }
-      const claims = checkClaims(input.claims);
+      const claims = checkClaims(claimsInput);
       const account = await ctx.store.accounts.findById(accountId);
       if (!account) return { status: "refused", reason: "no_source" };
       if (account.status !== "active") return { status: "refused", reason: "account_disabled" };
       return mint({
-        audience: input.audience,
+        audience: rule.name,
         rule,
         accountId,
         sessionId,

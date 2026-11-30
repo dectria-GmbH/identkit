@@ -198,9 +198,15 @@ describe("createWebCryptoJwtSigner", () => {
     const ec = keyPair("ES256");
     const short = "AAAA";
     const long = Buffer.alloc(33).toString("base64url");
+    // The same 32 bytes with a set unused bit: not the canonical spelling.
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const x = ed.publicJwk.x as string;
+    const respelled = `${x.slice(0, -1)}${alphabet.charAt(alphabet.indexOf(x.charAt(42)) ^ 1)}`;
+    expect(Buffer.from(respelled, "base64url").equals(Buffer.from(x, "base64url"))).toBe(true);
     for (const publicKey of [
       { ...ed.publicJwk, x: short },
       { ...ed.publicJwk, x: long },
+      { ...ed.publicJwk, x: respelled },
     ]) {
       expect(() =>
         createWebCryptoJwtSigner({
