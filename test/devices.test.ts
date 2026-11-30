@@ -731,6 +731,8 @@ describe("device sessions: review r1 fixes (L1, L2, L4, N5)", () => {
       devices: { endSourceSession: false, idleTimeoutSeconds: 3600 },
     });
     const idle = await created(t, { sessionToken: user.token, deviceId: "idle" });
+    // list orders by creation time, then id: one second apart keeps the order fixed.
+    t.clock.advanceSeconds(1);
     const active = await created(t, { sessionToken: user.token, deviceId: "active" });
     expect((await t.ik.devices.list(user.account.id)).map((s) => s.id)).toEqual([
       idle.session.id,
