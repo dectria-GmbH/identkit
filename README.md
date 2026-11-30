@@ -111,7 +111,7 @@ const session = await identkit.sessions.validate(tokenFromCookie);
   `verify({ sessionToken, payloadHash, levels?, response })` or
   `verify({ sessionToken, payloadHash, levels?, approvalId, code })`.
 - `accounts`: `create({ email })`, `get(id)`, `findByEmail(email)`, `disable(id)` (also revokes
-  the account's sessions and API tokens and ends its OAuth grants), `unlock(id)`,
+  the account's sessions, device sessions included, and API tokens and ends its OAuth grants), `unlock(id)`,
   `unlockAddress(email)`.
 - `identityVerification`: `start({ accountId, returnUrl })`, `handleCallback(payload)`,
   `refresh(verificationId)`, `get(verificationId)`.
@@ -130,6 +130,10 @@ const session = await identkit.sessions.validate(tokenFromCookie);
 - `jwt`: `issue({ audience, source, ttlSeconds?, claims? })`,
   `sign({ audience, subject, expiresNotAfter?, ttlSeconds?, claims? })`,
   `verify(token, { audience, checkSource? })`, `jwks()`. See "JWT issuance".
+- `devices`: `create({ sessionToken, deviceId, name?, platform?, publicKey?, id? })`,
+  `validate(token)`, `challenge(token)`, `refresh({ token, proof? })`, `signOut(token)`,
+  `list(accountId, { limit? })`, `revoke({ accountId, sessionId, by })`,
+  `revokeAll(accountId, { exceptSessionId? })`. See "Device sessions".
 
 Administrative calls take bare ids and trust their caller. Expose them only to privileged code,
 or check ownership yourself before you pass client input: all of `accounts`,
@@ -140,7 +144,7 @@ or check ownership yourself before you pass client input: all of `accounts`,
 `identityVerification.get`, `oidc.importLink`, `oidc.listLinks`, `oidc.removeLink`, every
 `apiTokens` call except `verify`, and `oauth.listGrants`, `oauth.revokeGrant`, `oauth.revokeAll`,
 `oauth.getClient`, `oauth.deleteClient`, `oauth.importClient`, `oauth.importGrant`,
-`oauth.purge` and `jwt.sign`.
+`oauth.purge`, `jwt.sign`, and `devices.list`, `devices.revoke` and `devices.revokeAll`.
 
 Standalone functions: `checkApprovalEvidence({ evidence, verifier | hasher })`, `hashPayload(payload)`,
 `hashPayloadAsync(payload)`, `approvalChallenge(nonce, payloadHash, accountId)`,
@@ -148,7 +152,8 @@ Standalone functions: `checkApprovalEvidence({ evidence, verifier | hasher })`, 
 `createAesGcmSealer({ keys, activeKeyId })`, `applyThrottle(state, at, rule)`, `lockDuration(rule, lockCount)` and the type `ThrottleState` (for custom stores),
 `microsoftProvider(options)`, `googleProvider(options)`, `oidcProvider(options)`,
 `createJwksCache()`, `parseBearerToken(header)`, `apiTokenOptionsSchema`, `oauthOptionsSchema`,
-`createWebCryptoJwtSigner(options)`, `jwtOptionsSchema` and the constants
+`createWebCryptoJwtSigner(options)`, `jwtOptionsSchema`, `deviceOptionsSchema`,
+`deviceProofInput(sessionId, challenge)` and the constants `DEVICE_PROOF_CONTEXT`,
 `MICROSOFT_CONSUMER_TENANT_ID`, `JWT_ALGORITHMS` and `RESERVED_JWT_CLAIMS`. Constant `TOTP_INTEROPERABLE_PARAMETERS`
 (`{ algorithm: "SHA1", digits: 6 }`).
 
@@ -176,8 +181,8 @@ Subpath `identkit/testing`: `createFakeClock`, `createRecordingMailSender`,
 `createRecordingAuditSink`, `createFakeIdentityVerificationAdapter`,
 `createSoftwareAuthenticator`, `createTestSealer`, `generateTotpCode`, `generateTotpCodeAsync`,
 `createFakeOidcProvider`, `createOAuthTestClient` (registers a client and drives the
-authorization step, the exchange, refresh and revocation like an MCP client) and
-`createPkcePair`.
+authorization step, the exchange, refresh and revocation like an MCP client),
+`createPkcePair` and `createSoftwareDeviceKey(alg?)` (a device key pair for proofs of possession).
 These are for tests and demos only.
 
 Passkey options and responses use the WebAuthn JSON forms, so a browser can pass them to
@@ -1550,6 +1555,175 @@ session every 300 seconds is 288 events per session and day. For `sign`, `sessio
 your caller passed, which may be an id of your own system; `method: "subject"` tells those events
 apart from identkit sessions in an audit query by session id.
 
+## Device sessions
+
+`identkit.devices` gives an app on a phone or another device its own long-lived bearer
+credential: a device session. It is created from a fresh interactive session (a browser or app
+sign-in), lives for a fixed time, is checked against the store on every request, and can
+optionally be refreshed without a new sign-in, with a proof of possession of a device key.
+
+```ts
+const identkit = createIdentkit({
+  ...options,
+  devices: { lifetimeSeconds: 259_200, refresh: { enabled: true } },
+});
+
+// POST /auth/device: the app sends the session token of a fresh sign-in.
+const created = await identkit.devices.create({
+  sessionToken,
+  deviceId: "f3b1c2d4-device", // your id of the device
+  name: "Field phone",
+  platform: "ios",
+  publicKey, // optional: a P-256 public JWK from the device's secure hardware
+});
+if (created.status !== "created") return new Response(null, { status: 403 });
+// created.token: the device stores it; identkit keeps only its keyed hash.
+
+// Every request from the device:
+const device = await identkit.devices.validate(bearerToken);
+if (!device) return new Response(null, { status: 401 });
+```
+
+Without the option `devices`, every `identkit.devices` call throws `NotConfiguredError`.
+`createIdentkit` throws `InvalidArgumentError` for an invalid option or a `prefix` that overlaps
+`apiTokens.prefix` or an OAuth prefix, and `NotConfiguredError` for a store without
+`deviceSessions`.
+
+Calls:
+
+- `create({ sessionToken, deviceId, name?, platform?, publicKey?, id? })` needs a live interactive
+  session that signed in or stepped up within `maxSourceAgeSeconds`, so a stolen old browser
+  session cannot mint a long-lived device credential (`source_not_fresh`). A device id holds one
+  live session per account: a new create replaces the earlier one (`replacedSessionIds`). The
+  account holds at most `maxPerAccount` live device sessions of other devices
+  (`limit_reached`). With `endSourceSession` (the default) the interactive session ends, so the
+  device has one live credential. `id` is your own id for the session, for example to log a
+  decision before the effect (`id_taken` if it exists). Other answers: `no_session`,
+  `account_disabled`, `device_taken` (with `exclusiveDeviceIds`), `key_required` (with
+  `requireKey`), `key_invalid` and `refused_by_policy` (`admit`). `deviceId` and `id` are 1 to
+  128 visible ASCII characters; `name` follows the API token name rule (at most 64 characters, no
+  control, format or separator characters); `platform` is 1 to 32 of `[a-z0-9_-]`. Other values
+  throw `InvalidArgumentError`.
+- `validate(token)` per request: one read of the session and one of the account. It returns null
+  for an unknown, previous, revoked or expired token and for a disabled account (the session is
+  then revoked), so a revoke takes effect at the device's next server contact. It writes the
+  token's first use (needed by the refresh rules) and `lastSeenAt` at most once per
+  `lastSeenIntervalSeconds`.
+- `challenge(token)` and `refresh({ token, proof? })`: see "Refresh and proof of possession".
+- `signOut(token)`: sign-out on the device itself.
+- Administrative, bare ids: `list(accountId, { limit? })` (live device sessions, oldest first, 1
+  to 1000, default 100), `revoke({ accountId, sessionId, by })` (`by` is `principal` or
+  `administrator`; an account can end only its own) and `revokeAll(accountId,
+{ exceptSessionId? })` (device sessions only; interactive sessions stay; it does not run
+  `onAllSessionsRevoked`).
+
+A device token is `<prefix>` plus 43 base64url characters. Every interactive path
+(`sessions.validate`, `requireStepUp`, `rotate`, `revoke`, `stepUp.*`, `approvals.*`, passkey and
+TOTP calls) refuses it by its shape before any read, and refuses a stored device session by its
+kind. A device session cannot step up or approve in this release; run approvals from an
+interactive session.
+
+Offline work: identkit has no part in accepting what a device recorded offline. Accept it at
+reconnect while `validate` answers non-null. A revoke during the offline period refuses those
+records at reconnect; that is the intended effect of a revoke.
+
+### Refresh and proof of possession
+
+Refresh is off by default: a device session ends at its fixed end, and only a new sign-in creates
+another. With `refresh.enabled`, `refresh({ token })` returns a new token and a new fixed end:
+now plus `lifetimeSeconds`, but never past the chain's first creation plus
+`refresh.maxChainSeconds` (`chain_ended` once the session reaches that end; only a new sign-in
+helps). The session id stays.
+
+Proof of possession: a device that passed `publicKey` at `create` must prove it holds the private
+key at every refresh. It asks `challenge(token)` for a single-use challenge (valid
+`challengeSeconds`, bound to the session), signs the UTF-8 bytes of
+`identkit/device-proof/v1\0<sessionId>\0<challenge>` with its key, and sends
+`refresh({ token, proof: { challenge, signature } })` with the signature in base64url (ECDSA
+`r || s` for `ES256`, raw Ed25519 for `EdDSA`). `deviceProofInput(sessionId, challenge)` returns
+these bytes. Without a proof the answer is `proof_required`; an unknown, used, expired or foreign
+challenge or a wrong signature is `proof_failed`. A challenge is used by every attempt, also a
+failed one. `createSoftwareDeviceKey()` from `identkit/testing` makes a key pair for tests. A
+proof per request (DPoP, RFC 9449) is not built.
+
+Lost response and reuse. The session keeps the digest of the token before the current one, and
+the time the current token was first used:
+
+- Lost response: a device on a bad network can lose the answer of a refresh. While the new token
+  was never used, the previous token refreshes again (and gets a challenge); the unused new token
+  dies. No time window is needed.
+- Reuse: the previous token at `refresh` after the current token was used means one of them is in
+  other hands: identkit revokes the session (`reused`, reason `refresh_reuse`), so neither token
+  works (the logic of RFC 9700 section 4.14.2). A token of an earlier generation refreshes nothing
+  and ends nothing. `validate` with the previous token answers null and ends nothing, so the
+  lost-response path stays open.
+- Residual window: a thief who takes a refreshed token before the device used it can win the
+  race once. A bound key closes it: the thief has no private key.
+- Of parallel refreshes with one token, exactly one wins; the others get `no_session`.
+
+Options (configurable). Which values come from a standard and which are design choices:
+
+| Option                    | Default        | Bounds                                                                                                                   | Source                                                          |
+| ------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
+| `prefix`                  | `ikds_`        | a letter, then `[A-Za-z0-9_]`, at most 32; no overlap with other prefixes                                                | design choice                                                   |
+| `lifetimeSeconds`         | 259200 (72 h)  | 3600 to 2592000 (30 days)                                                                                                | design choice                                                   |
+| `idleTimeoutSeconds`      | `null` (none)  | null, or 3600 to `lifetimeSeconds`                                                                                       | design choice: offline devices need none                        |
+| `maxSourceAgeSeconds`     | 600            | 60 to 86400; age of the source's sign-in or last step-up                                                                 | design choice                                                   |
+| `endSourceSession`        | `true`         | boolean                                                                                                                  | design choice: one live credential per device                   |
+| `maxPerAccount`           | 10             | 1 to 1000 live device sessions                                                                                           | design choice                                                   |
+| `exclusiveDeviceIds`      | `false`        | `true`: `create` refuses a device id that another account holds live                                                     | design choice                                                   |
+| `keyAlgorithms`           | `["ES256"]`    | non-empty subset of `ES256`, `EdDSA`                                                                                     | design choice: P-256 is the curve of phone secure hardware      |
+| `requireKey`              | `false`        | boolean                                                                                                                  | design choice                                                   |
+| `endOnCredentialChange`   | `true`         | boolean; see below                                                                                                       | design choice: other sessions end after an authenticator change |
+| `refresh.enabled`         | `false`        | boolean                                                                                                                  | design choice                                                   |
+| `refresh.maxChainSeconds` | 2592000 (30 d) | `lifetimeSeconds` to 7776000 (90 days)                                                                                   | design choice                                                   |
+| `challengeSeconds`        | 120            | 30 to 600                                                                                                                | design choice                                                   |
+| `lastSeenIntervalSeconds` | 300            | 0 to 3600                                                                                                                | design choice                                                   |
+| `admit`                   | none           | `({ operation, account, sourceSessionId, device }) => boolean`, at `create` and `refresh`; anything but a boolean throws | design choice                                                   |
+| `onStoreError`            | none           | receives a failed `lastSeenAt` write                                                                                     | design choice                                                   |
+
+Credential changes and other revocations:
+
+- `sessions.revokeAll` (sign-out everywhere) ends device sessions too; `exceptSessionId` may name
+  a device session (sign out everywhere else, from the phone). `onAllSessionsRevoked` receives
+  the device sessions in `revokedSessionIds` and, as a subset, in `revokedDeviceSessionIds`.
+- `accounts.disable`, `passkeys.revoke`, `totp.revoke` and the cleanup disables end them always.
+- A passkey or TOTP factor added or removed, or an OIDC link removed, ends the other sessions of
+  the account. With `endOnCredentialChange: true` (the default) that includes device sessions;
+  with `false` they stay, so field devices stay signed in when the person adds a passkey in the
+  office. That choice is your policy.
+- `devices.revokeAll` ends device sessions only and does not run the hook.
+
+Failure behaviour:
+
+- Store errors propagate (fail closed). The first-use write of a token is not best effort: if it
+  fails, `validate` throws, because a missed write would let the previous token refresh once more.
+  A later `lastSeenAt` write that fails goes to `onStoreError`, and `validate` answers.
+- `device_session.created` is strict with rollback: if the sink refuses it, the new session is
+  revoked (`rolled_back`) and `create` throws `OperationRolledBackError`. With
+  `endSourceSession`, the interactive session is ended by then and stays ended.
+- If the source session ends between its check and the insert (a sign-out everywhere at that
+  moment), the new device session is revoked (`source_revoked`) and `create` answers
+  `no_session`.
+- `device_session.refreshed` is strict after the write: a refused event throws, the device keeps
+  its previous token, and the lost-response rule lets it refresh again.
+
+Deploy: apply PostgreSQL migration 0007 or D1 migration 0005 before this release. The previous
+release runs on the new schema. A code rollback to it leaves device sessions unusable (their
+prefixed tokens fail its shape check), never usable as interactive sessions; they come back when
+you deploy this release again. On PostgreSQL, 0007 builds three partial indexes on
+`identkit_sessions`; each build reads the table and blocks writes to it while it runs.
+
+Audit: `device_session.created` (`deviceId`, `method`: the key algorithm or `none`),
+`device_session.refreshed` (`reason`: `current` or `lost_response`) and
+`device_session.proof_failed` (`reason`: `missing`, `malformed`, `unknown_challenge`,
+`wrong_session`, `expired_challenge` or `bad_signature`), each with `accountId`, `sessionId` and
+`deviceId`. Ends are `session.revoked` with the reasons `replaced`, `device_session_created`,
+`source_revoked`, `rolled_back`, `revoked_by_principal`, `revoked_by_administrator`,
+`revoked_all_devices`, `signed_out` and `refresh_reuse`, plus the existing ones; an expired device
+session records `session.expired` with `deviceId`. Device events never carry a token, a challenge,
+a signature, the public key, the name or the platform.
+
 ## Identity verification port
 
 Implement `IdentityVerificationAdapter` for a vendor: `start`, `parseCallback` (authenticate the
@@ -1587,6 +1761,10 @@ server (MCP clients)". The types `AuditEventType` and `AuditEvent` (new fields `
 and `agentId`; never the token, its signature or its custom claims. It is strict unless the
 option `jwt.auditIssued` is `best_effort` (see "JWT issuance"). The types `AuditEventType` and
 `AuditEvent` (new fields `audience`, `keyId`, `jwtId` and `agentId`) grow with it.
+
+Device session events carry `deviceId`, never a token, a challenge, a signature, the device's
+public key, its name or its platform: `device_session.created`, `device_session.refreshed` and
+`device_session.proof_failed` (see "Device sessions"). `AuditEvent` gains the field `deviceId`.
 
 ## Cookies
 
@@ -1673,6 +1851,25 @@ client whose `source` is `import` must write its tombstone atomically with the d
 `rollBackImport` leaves out the rolled-back row itself), and `insertClient` and `importGrant` must
 refuse an id that a tombstone names, also against a concurrent delete. TypeScript cannot check
 this: a store that ignores the time `at` still compiles.
+
+Migration `0007_device_sessions.sql` (D1: `0005_device_sessions.sql`) adds the columns `kind`
+(default `interactive`), `device_id`, `device_name`, `device_platform`, `device_public_key`,
+`device_key_algorithm`, `chain_started_at`, `previous_token_digest`, `token_used_at` and
+`refreshed_at` to `identkit_sessions`, three partial indexes, and (PostgreSQL only) the challenge
+purpose `device_proof`. It changes nothing else, so the previous release runs on the new schema;
+see "Device sessions" for what a code rollback does. On PostgreSQL the indexes on
+`(account_id, device_id)` of live device sessions and on `previous_token_digest` are unique; on
+D1 they are plain, because the D1 store inserts a device session only in a batch that first
+revokes the earlier session of the same device. Upgrade note: migrate first, then deploy.
+
+A custom store needs the member `deviceSessions` (`insert`, `findByAnyDigest`, `listLive`,
+`markSeen`, `refresh`) to use device sessions, and its `sessions` methods must read and keep
+`kind` and `device` and honour the `kinds` filter of `revokeAllForAccount`. It is optional in the
+type; `createIdentkit` throws `NotConfiguredError("store.deviceSessions")` if the option `devices`
+is set without it. `insert` checks the account, the cap and the optional exclusive device id and
+replaces the device's earlier session in one atomic step; `markSeen` and `refresh` are
+compare-and-set on the current token. A store without the member gets one revoke-all without a
+kind filter, so it ends every kind.
 
 A custom store needs the member `apiTokens` (`insert`, `findByDigests`, `listByAccount`,
 `markUsed`, `revoke`, `revokeAllForAccount`, `delete`) to use personal API tokens. It is
@@ -1900,7 +2097,10 @@ After a change in `migrations-d1/`, run `pnpm generate:d1-migrations`. A test fa
   documents. Sign-in through an external provider is built (see "External sign-in (OpenID
   Connect)").
 - Delegated access to provider APIs (refresh tokens for Microsoft Graph or Google APIs), SMS codes
-  and delegated agent identities. API token scopes are opaque strings, so a later grant for an
+  and delegated agent identities.
+- For device sessions: a proof of possession per request (DPoP, RFC 9449), step-up and approvals
+  from a device session, and a rule that binds a device id to its first account for good (only the
+  opt-in `exclusiveDeviceIds` check of live sessions is built). API token scopes are opaque strings, so a later grant for an
   agent can narrow them.
 - Replacing a legacy API token digest with the HMAC on use.
 - For sign-in through an external provider: OpenID Connect discovery, `private_key_jwt` client
