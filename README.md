@@ -1653,34 +1653,39 @@ challenge or a wrong signature is `proof_failed`. A challenge is used by every a
 failed one. `createSoftwareDeviceKey()` from `identkit/testing` makes a key pair for tests. A
 proof per request (DPoP, RFC 9449) is not built.
 
-Lost response and reuse. The session keeps the digest of the token before the current one, the
-time the current token was first used, and the digest of a token that a lost-response refresh
-discarded:
+Lost response and reuse. The session keeps the digest of the token before the current one
+(the previous token), the time the current token was first used, and the digest of every token it
+gave up at a refresh (retired tokens), for its whole life:
 
 - Lost response: a device on a bad network can lose the answer of a refresh. While the new token
   was never used, the previous token refreshes again (and gets a challenge). The unused new token
-  stops working, and the session keeps its digest as the discarded token. No time window is
-  needed.
+  stops working and is retired. No time window is needed, and a device may lose any number of
+  answers, with or without a bound key.
+- Retired tokens: a refresh with the current token retires the token before it (the previous
+  token moves back one step), and a lost-response refresh retires the unused token it replaces.
 - Reuse: each of these means that two parties hold tokens of the session, so identkit revokes it
-  (`reused` at `refresh`, null at `validate` and `challenge`, reason `refresh_reuse`) and neither
-  token works (the logic of RFC 9700 section 4.14.2):
-  - the previous token at `refresh` after the current token was used;
-  - the discarded token at `refresh`, `validate` or `challenge`: a device that really lost the
-    answer never had it;
-  - without a bound key, the previous token at `refresh` after a lost-response refresh in the same
-    session. A second retry would replace the discarded digest and hide the other party's token,
-    so a session without a key survives one lost answer; after a second one the device signs in
-    again. With a key only the key holder can refresh, so its lost-response retries may repeat.
-- A token of an earlier generation refreshes nothing and ends nothing. `validate` with the
-  previous token answers null and ends nothing, so the lost-response path stays open.
-- Residual window: a party with a copy of the previous token can refresh on the lost-response path
-  and use the new token until the device comes back. The device's next request with its own
-  (now discarded) token ends the session. A device that refreshes ahead and then stays offline
-  keeps that window open until it reconnects. A bound key closes it: the other party has no
-  private key and cannot refresh. With `refresh.enabled`, set `requireKey: true`.
-- Of parallel refreshes with one token, exactly one wins; the others get `no_session` and revoke
-  nothing (the next call with that token decides). A client runs one refresh at a time: an
-  answer it receives and drops counts as a discarded token.
+  (`reused` at `refresh`, null at `validate` and `challenge`, false at `signOut`, reason
+  `refresh_reuse`) and no token of the session works (the logic of RFC 9700 section 4.14.2):
+  - a retired token at `refresh`, `validate`, `challenge` or `signOut`, however many refreshes
+    came after it. A party with a copy of a token cannot refresh it out of sight: the device's
+    own token is retired, and its next request ends the session;
+  - the previous token at `refresh` after the current token was used.
+- The previous token at `validate` answers null and ends nothing, and at `signOut` it ends
+  nothing either, so the lost-response path stays open.
+- A client switches to a new token for every request as soon as it has it, and never sends an
+  older token again: a request with a retired token (a queued request from two refreshes ago, for
+  example) ends the session.
+- Residual window: a party with a copy of the current or the previous token can refresh and use
+  the new token until the device comes back. The device's next request with its own (now
+  retired or previous-and-used) token ends the session. A device that refreshes ahead and then
+  stays offline keeps that window open until it reconnects; a device that gives up and never
+  sends its token again does not end it at all. A bound key closes the window: the other party
+  has no private key and cannot refresh. With `refresh.enabled`, set `requireKey: true`.
+- Of parallel refreshes with one token, exactly one wins. A loser reads the session again: if
+  the winner retired the loser's token (a lost-response refresh by another holder of the previous
+  token), the session ends and the loser gets `reused`; else the loser gets `no_session` and ends
+  nothing. A client runs one refresh at a time: an answer it receives and drops is a retired
+  token.
 
 Options (configurable). Which values come from a standard and which are design choices:
 
@@ -1721,24 +1726,31 @@ Failure behaviour:
   fails, `validate` throws, because a missed write would let the previous token refresh once more.
   A later `lastSeenAt` write that fails goes to `onStoreError`, and `validate` answers.
 - `device_session.created` is strict with rollback: if the sink refuses it, the new session is
-  revoked (`rolled_back`) and `create` throws `OperationRolledBackError`. With
-  `endSourceSession`, the interactive session is ended by then and stays ended.
+  revoked (`rolled_back`) and `create` throws `OperationRolledBackError`. The rollback covers the
+  new session only. The device's earlier session, which the insert revoked (`replaced`), stays
+  ended, and with `endSourceSession` so does the interactive session. A refused event therefore
+  fails closed: the device has no live session and the person signs in again.
 - The store checks the source session in the same atomic step as the insert (and, with
   `endSourceSession`, ends it there). If the source ended between its read and the insert (a
   sign-out everywhere at that moment), `create` answers `no_session` and writes nothing; the
   device's earlier session stays.
 - After the writes, `session.revoked` for the replaced and the source session is strict: if the
   sink refuses it, the new device session is revoked too (`rolled_back`) and `create` throws the
-  sink's error. The replaced and the source session stay ended.
+  sink's error. The replaced and the source session stay ended, as above.
+- The rollback revoke of the new session gets a second attempt if the store fails. If that fails
+  too, the store's error goes up instead, and the new session stands until its fixed end or the
+  next `create` for the device. Nobody can use it: its token was never returned. It counts toward
+  `maxPerAccount` and, with `exclusiveDeviceIds`, holds the device id.
 - `device_session.refreshed` is strict after the write: a refused event throws, the device keeps
-  its previous token, and the lost-response rule lets it refresh again (without a key, that uses
-  the session's one lost answer).
+  its previous token, and the lost-response rule lets it refresh again.
 
 Deploy: apply PostgreSQL migration 0007 or D1 migration 0005 before this release. The previous
 release runs on the new schema. A code rollback to it leaves device sessions unusable (their
 prefixed tokens fail its shape check), never usable as interactive sessions; they come back when
-you deploy this release again. On PostgreSQL, 0007 builds four partial indexes on
-`identkit_sessions`; each build reads the table and blocks writes to it while it runs.
+you deploy this release again. On PostgreSQL, 0007 builds three partial indexes on
+`identkit_sessions`; each build reads the table and blocks writes to it while it runs. Both
+migrations add the table `identkit_device_retired_digests` for retired tokens; its rows go with
+their session row (foreign key with `ON DELETE CASCADE`).
 
 Audit: `device_session.created` (`deviceId`, `method`: the key algorithm or `none`),
 `device_session.refreshed` (`reason`: `current` or `lost_response`) and
@@ -1881,8 +1893,11 @@ this: a store that ignores the time `at` still compiles.
 Migration `0007_device_sessions.sql` (D1: `0005_device_sessions.sql`) adds the columns `kind`
 (default `interactive`), `device_id`, `device_name`, `device_platform`, `device_public_key`,
 `device_key_algorithm`, `chain_started_at`, `previous_token_digest`, `token_used_at` and
-`refreshed_at` to `identkit_sessions`, three partial indexes, and (PostgreSQL only) the challenge
-purpose `device_proof`. It changes nothing else, so the previous release runs on the new schema;
+`refreshed_at` to `identkit_sessions`, three partial indexes, the table
+`identkit_device_retired_digests` (`digest` as primary key, `session_id` with a foreign key to the
+session and `ON DELETE CASCADE`, `retired_at`, and an index on `session_id`), and (PostgreSQL only)
+the challenge purpose `device_proof`. It changes nothing else, so the previous release runs on
+the new schema;
 see "Device sessions" for what a code rollback does. On PostgreSQL the indexes on
 `(account_id, device_id)` of live device sessions and on `previous_token_digest` are unique; on
 D1 they are plain, because the D1 store inserts a device session only in a batch that first
@@ -1893,9 +1908,11 @@ A custom store needs the member `deviceSessions` (`insert`, `findByAnyDigest`, `
 `kind` and `device` and honour the `kinds` filter of `revokeAllForAccount`. It is optional in the
 type; `createIdentkit` throws `NotConfiguredError("store.deviceSessions")` if the option `devices`
 is set without it. `insert` checks the account, the cap and the optional exclusive device id and
-replaces the device's earlier session in one atomic step; `markSeen` and `refresh` are
-compare-and-set on the current token. A store without the member gets one revoke-all without a
-kind filter, so it ends every kind.
+replaces the device's earlier session in one atomic step; `markSeen` is compare-and-set on the
+current token. `refresh` is compare-and-set on the current and previous digests as read and, in
+the same atomic step, retires one digest, which `findByAnyDigest` must find (`retired`) for the
+life of the session. A store without the member gets one revoke-all without a kind filter, so it
+ends every kind.
 
 A custom store needs the member `apiTokens` (`insert`, `findByDigests`, `listByAccount`,
 `markUsed`, `revoke`, `revokeAllForAccount`, `delete`) to use personal API tokens. It is
