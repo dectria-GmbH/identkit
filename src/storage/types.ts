@@ -326,6 +326,57 @@ export interface ApiTokenLookup {
  */
 export type InsertApiTokenResult = "inserted" | "limit_reached" | "digest_taken";
 
+/**
+ * How the stored digest of an agent token was made: as for API tokens, `hmac-sha256` (purpose
+ * `agent-token`) for every token identkit creates, `sha256` only for imported tokens.
+ */
+export type AgentDigestAlgorithm = "hmac-sha256" | "sha256";
+
+/** `created`: by `agents.create`. `import`: by `agents.import`. */
+export type AgentSource = "created" | "import";
+
+/**
+ * A delegated agent: an identity that acts for its account (the principal) with its own token.
+ * The store holds only the token's digest. The id stays when the token rotates.
+ */
+export interface AgentRecord {
+  id: string;
+  /** The principal. */
+  accountId: string;
+  /** A label the principal chose, at most 64 characters. */
+  name: string;
+  /** Opaque scope strings, stored and returned as given. */
+  scopes: string[];
+  /** An opaque reference of the application (for example its grant id), or null. */
+  ref: string | null;
+  /** Lowercase hex digest of the whole current token. Unique. */
+  digest: string;
+  digestAlgorithm: AgentDigestAlgorithm;
+  source: AgentSource;
+  /** The session that created the agent; null for an import. */
+  createdBySessionId: string | null;
+  createdAt: Date;
+  expiresAt: Date;
+  /** Updated at most once per `lastUsedIntervalSeconds`. */
+  lastUsedAt: Date | null;
+  revokedAt: Date | null;
+  revokeReason: string | null;
+}
+
+/** An agent found by digest, with the status of its account from the same read. */
+export interface AgentLookup {
+  record: AgentRecord;
+  accountStatus: AccountStatus;
+}
+
+/**
+ * `limit_reached`: the account has `maxActive` live agents (not revoked, `expiresAt` after `at`).
+ * `account_inactive`: the account is missing or not active. `id_taken`: an agent with this id
+ * exists. `digest_taken`: an agent with this digest exists. Each leaves every row as it was.
+ */
+export type InsertAgentResult =
+  "inserted" | "limit_reached" | "account_inactive" | "id_taken" | "digest_taken";
+
 export type LinkPersonResult =
   "linked" | "already_linked" | "person_linked_elsewhere" | "account_has_other_person";
 
@@ -760,6 +811,61 @@ export interface IdentkitStore {
       read: DeviceSessionRefreshMatch,
       update: DeviceSessionRefresh,
     ): Promise<boolean>;
+  };
+  /**
+   * Delegated agents. Optional, so a store written for an earlier release still fits the type;
+   * `createIdentkit` throws `NotConfiguredError` if the `agents` option is set and the store has
+   * no `agents`. The built-in stores implement it. An account delete removes its agents.
+   */
+  agents?: {
+    /**
+     * Atomically inserts the agent if its account is active and holds fewer than
+     * `limit.maxActive` live agents at `limit.at` (live: not revoked, `expiresAt` after `at`).
+     * Concurrent inserts for one account never leave more than `limit.maxActive` live agents.
+     * Every result but `inserted` leaves every row as it was.
+     */
+    insert(agent: AgentRecord, limit: { maxActive: number; at: Date }): Promise<InsertAgentResult>;
+    /**
+     * The agents whose digest is one of `digests`, revoked and expired ones included, each with
+     * the status of its account, read in one query. identkit passes at most two digests.
+     */
+    findByDigests(digests: readonly string[]): Promise<AgentLookup[]>;
+    findById(id: string): Promise<AgentRecord | null>;
+    /**
+     * The agents of the account, oldest first (by `createdAt`, then id), at most `limit`. Only
+     * live ones (not revoked, `expiresAt` after `at`), or with `includeEnded` all of them.
+     */
+    listByAccount(
+      accountId: string,
+      options: { at: Date; includeEnded: boolean; limit: number },
+    ): Promise<AgentRecord[]>;
+    /**
+     * Atomically sets `lastUsedAt` to `at` if the agent is not revoked and its `lastUsedAt` is
+     * null or at most `notAfter`. Returns false otherwise, so of concurrent calls one writes.
+     */
+    markUsed(id: string, at: Date, notAfter: Date): Promise<boolean>;
+    /**
+     * Compare-and-set of the token: if the unrevoked agent `id` of the account has the digest
+     * `oldDigest`, writes `next`. Of concurrent calls with one `oldDigest` exactly one returns
+     * true.
+     */
+    replaceDigest(
+      id: string,
+      accountId: string,
+      oldDigest: string,
+      next: { digest: string; digestAlgorithm: AgentDigestAlgorithm },
+    ): Promise<boolean>;
+    /** Revokes the agent of the account. Returns true if this call revoked it. */
+    revoke(id: string, accountId: string, at: Date, reason: string): Promise<boolean>;
+    /** Revokes every agent of the account that is not revoked yet. Returns their ids. */
+    revokeAllForAccount(accountId: string, at: Date, reason: string): Promise<string[]>;
+    /** Deletes the agent of the account, for a rollback. Returns false if it is gone. */
+    delete(id: string, accountId: string): Promise<boolean>;
+    /**
+     * Deletes at most `limit` ended agents: revoked at or before `before`, or expired at or
+     * before it. Returns how many it deleted.
+     */
+    purge(options: { before: Date; limit: number }): Promise<number>;
   };
   /**
    * Personal API tokens. Optional, so a store written for an earlier release still fits the

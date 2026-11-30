@@ -3,6 +3,7 @@ import { knownAuthMethods } from "../storage/auth-methods.js";
 import { applyThrottle, type ThrottleState } from "../storage/throttle-logic.js";
 import type {
   AccountRecord,
+  AgentRecord,
   ApiTokenRecord,
   ChallengeRecord,
   CredentialRecord,
@@ -186,6 +187,30 @@ const toApiToken = (r: Row): ApiTokenRecord => ({
 const API_TOKEN_COLUMNS =
   "id, account_id, name, scopes, digest, digest_algorithm, source, created_at, expires_at, " +
   "last_used_at, revoked_at, revoke_reason";
+
+const AGENT_ALGORITHMS = ["hmac-sha256", "sha256"] as const;
+const AGENT_SOURCES = ["created", "import"] as const;
+
+const toAgent = (r: Row): AgentRecord => ({
+  id: text(r["id"]),
+  accountId: text(r["account_id"]),
+  name: text(r["name"]),
+  scopes: stringList(r["scopes"]),
+  ref: textOrNull(r["ref"]),
+  digest: text(r["token_digest"]),
+  digestAlgorithm: oneOf(r["digest_algorithm"], AGENT_ALGORITHMS),
+  source: oneOf(r["source"], AGENT_SOURCES),
+  createdBySessionId: textOrNull(r["created_by_session_id"]),
+  createdAt: date(r["created_at"]),
+  expiresAt: date(r["expires_at"]),
+  lastUsedAt: dateOrNull(r["last_used_at"]),
+  revokedAt: dateOrNull(r["revoked_at"]),
+  revokeReason: textOrNull(r["revoke_reason"]),
+});
+
+const AGENT_COLUMNS =
+  "id, account_id, name, scopes, ref, token_digest, digest_algorithm, source, " +
+  "created_by_session_id, created_at, expires_at, last_used_at, revoked_at, revoke_reason";
 
 const OAUTH_ALGORITHMS = ["hmac-sha256", "sha256"] as const;
 const OAUTH_AUTH_METHODS = ["none", "client_secret_basic", "client_secret_post"] as const;
@@ -1529,6 +1554,157 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
           accountId,
         );
         return row !== null;
+      },
+    },
+
+    agents: {
+      async insert(a, limit) {
+        // Atomic: one INSERT ... SELECT. Its WHERE checks the account status and counts the
+        // live agents of the account in the same statement, so concurrent inserts never exceed
+        // the limit, and the primary key and the unique digest make a second insert a no-op.
+        // The reads after a miss only name the reason.
+        const row = await one(
+          `INSERT INTO identkit_agents (${AGENT_COLUMNS})
+           SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14
+           WHERE (SELECT status FROM identkit_accounts WHERE id = ?2) = 'active'
+             AND (
+               SELECT count(*) FROM identkit_agents
+               WHERE account_id = ?2 AND revoked_at IS NULL AND expires_at > ?15
+             ) < ?16
+           ON CONFLICT DO NOTHING
+           RETURNING id`,
+          a.id,
+          a.accountId,
+          a.name,
+          JSON.stringify(a.scopes),
+          a.ref,
+          a.digest,
+          a.digestAlgorithm,
+          a.source,
+          a.createdBySessionId,
+          ms(a.createdAt),
+          ms(a.expiresAt),
+          msOrNull(a.lastUsedAt),
+          msOrNull(a.revokedAt),
+          a.revokeReason,
+          ms(limit.at),
+          limit.maxActive,
+        );
+        if (row) return "inserted";
+        const account = await one(
+          "SELECT status FROM identkit_accounts WHERE id = ?1",
+          a.accountId,
+        );
+        if (account?.["status"] !== "active") return "account_inactive";
+        if (await one("SELECT id FROM identkit_agents WHERE id = ?1", a.id)) return "id_taken";
+        const taken = await one("SELECT id FROM identkit_agents WHERE token_digest = ?1", a.digest);
+        return taken ? "digest_taken" : "limit_reached";
+      },
+      async findByDigests(digests) {
+        if (digests.length === 0) return [];
+        // One query: the agent and the status of its account.
+        const placeholders = digests.map((_, i) => `?${i + 1}`).join(", ");
+        const columns = AGENT_COLUMNS.split(", ")
+          .map((c) => `g.${c}`)
+          .join(", ");
+        const rows = await all(
+          `SELECT ${columns}, a.status AS account_status
+           FROM identkit_agents g JOIN identkit_accounts a ON a.id = g.account_id
+           WHERE g.token_digest IN (${placeholders})`,
+          ...digests,
+        );
+        return rows.map((r) => ({
+          record: toAgent(r),
+          accountStatus: oneOf(r["account_status"], ACCOUNT_STATUSES),
+        }));
+      },
+      async findById(id) {
+        const row = await one(`SELECT ${AGENT_COLUMNS} FROM identkit_agents WHERE id = ?1`, id);
+        return row ? toAgent(row) : null;
+      },
+      async listByAccount(accountId, { at, includeEnded, limit }) {
+        const rows = await all(
+          `SELECT ${AGENT_COLUMNS} FROM identkit_agents
+           WHERE account_id = ?1 AND (?2 = 1 OR (revoked_at IS NULL AND expires_at > ?3))
+           ORDER BY created_at, id LIMIT ?4`,
+          accountId,
+          includeEnded ? 1 : 0,
+          ms(at),
+          limit,
+        );
+        return rows.map(toAgent);
+      },
+      async markUsed(id, at, notAfter) {
+        // Atomic: one UPDATE that matches only while the last use is old enough.
+        const row = await one(
+          `UPDATE identkit_agents SET last_used_at = ?2
+           WHERE id = ?1 AND revoked_at IS NULL AND (last_used_at IS NULL OR last_used_at <= ?3)
+           RETURNING id`,
+          id,
+          ms(at),
+          ms(notAfter),
+        );
+        return row !== null;
+      },
+      async replaceDigest(id, accountId, oldDigest, next) {
+        // Compare-and-set in one UPDATE: of concurrent calls with one old digest, one matches.
+        const row = await one(
+          `UPDATE identkit_agents SET token_digest = ?4, digest_algorithm = ?5
+           WHERE id = ?1 AND account_id = ?2 AND token_digest = ?3 AND revoked_at IS NULL
+           RETURNING id`,
+          id,
+          accountId,
+          oldDigest,
+          next.digest,
+          next.digestAlgorithm,
+        );
+        return row !== null;
+      },
+      async revoke(id, accountId, at, reason) {
+        // Atomic: one UPDATE that matches only an agent that is not revoked yet.
+        const row = await one(
+          `UPDATE identkit_agents SET revoked_at = ?3, revoke_reason = ?4
+           WHERE id = ?1 AND account_id = ?2 AND revoked_at IS NULL
+           RETURNING id`,
+          id,
+          accountId,
+          ms(at),
+          reason,
+        );
+        return row !== null;
+      },
+      async revokeAllForAccount(accountId, at, reason) {
+        // Atomic: one UPDATE. It runs wholly before or wholly after a concurrent insert.
+        const rows = await all(
+          `UPDATE identkit_agents SET revoked_at = ?2, revoke_reason = ?3
+           WHERE account_id = ?1 AND revoked_at IS NULL
+           RETURNING id`,
+          accountId,
+          ms(at),
+          reason,
+        );
+        return rows.map((r) => text(r["id"]));
+      },
+      async delete(id, accountId) {
+        const row = await one(
+          "DELETE FROM identkit_agents WHERE id = ?1 AND account_id = ?2 RETURNING id",
+          id,
+          accountId,
+        );
+        return row !== null;
+      },
+      async purge({ before, limit }) {
+        // Bounded: one DELETE of at most `limit` ids that match the rule.
+        const rows = await all(
+          `DELETE FROM identkit_agents WHERE id IN (
+             SELECT id FROM identkit_agents
+             WHERE revoked_at <= ?1 OR expires_at <= ?1 LIMIT ?2
+           )
+           RETURNING id`,
+          ms(before),
+          limit,
+        );
+        return rows.length;
       },
     },
 

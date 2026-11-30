@@ -10,6 +10,7 @@ import { knownAuthMethods } from "../storage/auth-methods.js";
 import { applyThrottle } from "../storage/throttle-logic.js";
 import type {
   AccountRecord,
+  AgentRecord,
   ApiTokenRecord,
   ChallengeRecord,
   CredentialRecord,
@@ -341,6 +342,26 @@ const toApiToken = (r: Row<"identkit_api_tokens">): ApiTokenRecord => ({
   digest: r.digest,
   digestAlgorithm: oneOf(r.digest_algorithm, API_TOKEN_ALGORITHMS),
   source: oneOf(r.source, API_TOKEN_SOURCES),
+  createdAt: r.created_at,
+  expiresAt: r.expires_at,
+  lastUsedAt: r.last_used_at,
+  revokedAt: r.revoked_at,
+  revokeReason: r.revoke_reason,
+});
+
+const AGENT_ALGORITHMS = ["hmac-sha256", "sha256"] as const;
+const AGENT_SOURCES = ["created", "import"] as const;
+
+const toAgent = (r: Row<"identkit_agents">): AgentRecord => ({
+  id: r.id,
+  accountId: r.account_id,
+  name: r.name,
+  scopes: [...r.scopes],
+  ref: r.ref,
+  digest: r.token_digest,
+  digestAlgorithm: oneOf(r.digest_algorithm, AGENT_ALGORITHMS),
+  source: oneOf(r.source, AGENT_SOURCES),
+  createdBySessionId: r.created_by_session_id,
   createdAt: r.created_at,
   expiresAt: r.expires_at,
   lastUsedAt: r.last_used_at,
@@ -1578,6 +1599,187 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
           .returning("id")
           .executeTakeFirst();
         return row !== undefined;
+      },
+    },
+    agents: {
+      async insert(a, limit) {
+        // READ COMMITTED whatever the database default, for the reason given at `oidcLinks`.
+        return db
+          .transaction()
+          .setIsolationLevel("read committed")
+          .execute(async (trx) => {
+            // The account row lock serializes agent inserts for one account, so the count and
+            // the insert cannot interleave with another insert's (FOR NO KEY UPDATE, as at
+            // `apiTokens.insert`). It also holds the status: a disable waits for the commit.
+            const account = await trx
+              .selectFrom("identkit_accounts")
+              .select("status")
+              .where("id", "=", a.accountId)
+              .forNoKeyUpdate()
+              .executeTakeFirst();
+            if (!account || account.status !== "active") return "account_inactive";
+            const sameId = await trx
+              .selectFrom("identkit_agents")
+              .select("id")
+              .where("id", "=", a.id)
+              .executeTakeFirst();
+            if (sameId) return "id_taken";
+            const sameDigest = await trx
+              .selectFrom("identkit_agents")
+              .select("id")
+              .where("token_digest", "=", a.digest)
+              .executeTakeFirst();
+            if (sameDigest) return "digest_taken";
+            const { live } = await trx
+              .selectFrom("identkit_agents")
+              .select((eb) => eb.fn.countAll<string>().as("live"))
+              .where("account_id", "=", a.accountId)
+              .where("revoked_at", "is", null)
+              .where("expires_at", ">", limit.at)
+              .executeTakeFirstOrThrow();
+            if (Number(live) >= limit.maxActive) return "limit_reached";
+            // An insert of the same id or digest under another account holds another lock:
+            // the unique constraints decide, and the loser answers by what it lost on.
+            const row = await trx
+              .insertInto("identkit_agents")
+              .values({
+                id: a.id,
+                account_id: a.accountId,
+                name: a.name,
+                scopes: a.scopes,
+                ref: a.ref,
+                token_digest: a.digest,
+                digest_algorithm: a.digestAlgorithm,
+                source: a.source,
+                created_by_session_id: a.createdBySessionId,
+                created_at: a.createdAt,
+                expires_at: a.expiresAt,
+                last_used_at: a.lastUsedAt,
+                revoked_at: a.revokedAt,
+                revoke_reason: a.revokeReason,
+              })
+              .onConflict((oc) => oc.doNothing())
+              .returning("id")
+              .executeTakeFirst();
+            if (row) return "inserted";
+            const taken = await trx
+              .selectFrom("identkit_agents")
+              .select("id")
+              .where("id", "=", a.id)
+              .executeTakeFirst();
+            return taken ? "id_taken" : "digest_taken";
+          });
+      },
+      async findByDigests(digests) {
+        if (digests.length === 0) return [];
+        // One query: the agent and the status of its account.
+        const rows = await db
+          .selectFrom("identkit_agents as g")
+          .innerJoin("identkit_accounts as a", "a.id", "g.account_id")
+          .selectAll("g")
+          .select("a.status as account_status")
+          .where("g.token_digest", "in", [...digests])
+          .execute();
+        return rows.map((r) => ({
+          record: toAgent(r),
+          accountStatus: oneOf(r.account_status, ACCOUNT_STATUSES),
+        }));
+      },
+      async findById(id) {
+        const row = await db
+          .selectFrom("identkit_agents")
+          .selectAll()
+          .where("id", "=", id)
+          .executeTakeFirst();
+        return row ? toAgent(row) : null;
+      },
+      async listByAccount(accountId, { at, includeEnded, limit }) {
+        let query = db
+          .selectFrom("identkit_agents")
+          .selectAll()
+          .where("account_id", "=", accountId);
+        if (!includeEnded) {
+          query = query.where("revoked_at", "is", null).where("expires_at", ">", at);
+        }
+        const rows = await query.orderBy("created_at").orderBy("id").limit(limit).execute();
+        return rows.map(toAgent);
+      },
+      async markUsed(id, at, notAfter) {
+        try {
+          const row = await db
+            .updateTable("identkit_agents")
+            .set({ last_used_at: at })
+            .where("id", "=", id)
+            .where("revoked_at", "is", null)
+            .where((eb) =>
+              eb.or([eb("last_used_at", "is", null), eb("last_used_at", "<=", notAfter)]),
+            )
+            .returning("id")
+            .executeTakeFirst();
+          return row !== undefined;
+        } catch (error) {
+          // As at `apiTokens.markUsed`: losing a race under a stricter isolation level is the
+          // intended outcome, no write and no event.
+          if (isLostRace(error)) return false;
+          throw error;
+        }
+      },
+      async replaceDigest(id, accountId, oldDigest, next) {
+        // Compare-and-set in one UPDATE: of concurrent calls with one old digest, the first
+        // changes the row and the others match nothing after their wait on the row lock.
+        const row = await db
+          .updateTable("identkit_agents")
+          .set({ token_digest: next.digest, digest_algorithm: next.digestAlgorithm })
+          .where("id", "=", id)
+          .where("account_id", "=", accountId)
+          .where("token_digest", "=", oldDigest)
+          .where("revoked_at", "is", null)
+          .returning("id")
+          .executeTakeFirst();
+        return row !== undefined;
+      },
+      async revoke(id, accountId, at, reason) {
+        const row = await db
+          .updateTable("identkit_agents")
+          .set({ revoked_at: at, revoke_reason: reason })
+          .where("id", "=", id)
+          .where("account_id", "=", accountId)
+          .where("revoked_at", "is", null)
+          .returning("id")
+          .executeTakeFirst();
+        return row !== undefined;
+      },
+      async revokeAllForAccount(accountId, at, reason) {
+        const rows = await db
+          .updateTable("identkit_agents")
+          .set({ revoked_at: at, revoke_reason: reason })
+          .where("account_id", "=", accountId)
+          .where("revoked_at", "is", null)
+          .returning("id")
+          .execute();
+        return rows.map((r) => r.id);
+      },
+      async delete(id, accountId) {
+        const row = await db
+          .deleteFrom("identkit_agents")
+          .where("id", "=", id)
+          .where("account_id", "=", accountId)
+          .returning("id")
+          .executeTakeFirst();
+        return row !== undefined;
+      },
+      async purge({ before, limit }) {
+        // Bounded: the ids first, then one DELETE that checks the rule again.
+        const ended = (eb: ExpressionBuilder<IdentkitDatabase, "identkit_agents">) =>
+          eb.or([eb("revoked_at", "<=", before), eb("expires_at", "<=", before)]);
+        const result = await db
+          .deleteFrom("identkit_agents")
+          .where("id", "in", (eb) =>
+            eb.selectFrom("identkit_agents").select("id").where(ended).limit(limit),
+          )
+          .where(ended)
+          .executeTakeFirst();
+        return Number(result.numDeletedRows);
       },
     },
     oauth: {

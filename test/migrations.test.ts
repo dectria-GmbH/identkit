@@ -119,4 +119,15 @@ describe("migrations", () => {
       expect.stringMatching(/WHERE previous_token_digest IS NOT NULL$/),
     ]);
   });
+
+  it("splits the agent migration into its statements, a new table only", () => {
+    const text = readFileSync(join(MIGRATIONS_DIR, "0008_agents.sql"), "utf8");
+    const statements = splitStatements(text);
+    expect(statements.map((s) => s.split(/\s+/).slice(0, 3).join(" "))).toEqual([
+      "CREATE TABLE identkit_agents",
+      "CREATE INDEX identkit_agents_account_idx",
+      "CREATE INDEX identkit_agents_account_live_idx",
+    ]);
+    expect(text).not.toMatch(/\b(DROP|RENAME|ALTER)\b/i);
+  });
 });

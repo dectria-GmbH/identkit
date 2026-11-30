@@ -3,6 +3,7 @@ import { knownAuthMethods } from "./auth-methods.js";
 import { applyThrottle, type ThrottleState } from "./throttle-logic.js";
 import type {
   AccountRecord,
+  AgentRecord,
   ApiTokenRecord,
   ChallengeRecord,
   CredentialRecord,
@@ -62,6 +63,7 @@ export function createMemoryStore(): IdentkitStore {
   const verifications = new Map<string, VerificationRecord>();
   const oidcLinks = new Map<string, OidcLinkRecord>();
   const apiTokens = new Map<string, ApiTokenRecord>();
+  const agents = new Map<string, AgentRecord>();
   const oauthClients = new Map<string, OAuthClientRecord>();
   const oauthGrants = new Map<string, OAuthGrantRecord>();
   const oauthAccessTokens = new Map<string, OAuthAccessTokenRecord>();
@@ -727,6 +729,123 @@ export function createMemoryStore(): IdentkitStore {
         if (!found || found.accountId !== accountId) return Promise.resolve(false);
         apiTokens.delete(id);
         return Promise.resolve(true);
+      },
+    },
+    agents: {
+      insert(agent, limit) {
+        const account = accounts.get(agent.accountId);
+        if (!account || account.status !== "active") return Promise.resolve("account_inactive");
+        const all = [...agents.values()];
+        if (agents.has(agent.id)) return Promise.resolve("id_taken");
+        if (all.some((a) => a.digest === agent.digest)) return Promise.resolve("digest_taken");
+        const live = all.filter(
+          (a) =>
+            a.accountId === agent.accountId &&
+            a.revokedAt === null &&
+            a.expiresAt.getTime() > limit.at.getTime(),
+        );
+        if (live.length >= limit.maxActive) return Promise.resolve("limit_reached");
+        agents.set(agent.id, copy(agent));
+        return Promise.resolve("inserted");
+      },
+      findByDigests(digests) {
+        const found = [...agents.values()].flatMap((record) => {
+          const account = accounts.get(record.accountId);
+          if (!digests.includes(record.digest) || !account) return [];
+          return [{ record: copy(record), accountStatus: account.status }];
+        });
+        return Promise.resolve(found);
+      },
+      findById(id) {
+        const found = agents.get(id);
+        return Promise.resolve(found ? copy(found) : null);
+      },
+      listByAccount(accountId, options) {
+        return Promise.resolve(
+          [...agents.values()]
+            .filter(
+              (a) =>
+                a.accountId === accountId &&
+                (options.includeEnded ||
+                  (a.revokedAt === null && a.expiresAt.getTime() > options.at.getTime())),
+            )
+            .toSorted(
+              (a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1),
+            )
+            .slice(0, options.limit)
+            .map(copy),
+        );
+      },
+      markUsed(id, at, notAfter) {
+        const found = agents.get(id);
+        if (
+          !found ||
+          found.revokedAt !== null ||
+          (found.lastUsedAt !== null && found.lastUsedAt.getTime() > notAfter.getTime())
+        ) {
+          return Promise.resolve(false);
+        }
+        found.lastUsedAt = at;
+        return Promise.resolve(true);
+      },
+      replaceDigest(id, accountId, oldDigest, next) {
+        const found = agents.get(id);
+        if (
+          !found ||
+          found.accountId !== accountId ||
+          found.revokedAt !== null ||
+          found.digest !== oldDigest
+        ) {
+          return Promise.resolve(false);
+        }
+        for (const other of agents.values()) {
+          if (other.id !== id && other.digest === next.digest) {
+            return Promise.reject(new Error("duplicate agent digest"));
+          }
+        }
+        found.digest = next.digest;
+        found.digestAlgorithm = next.digestAlgorithm;
+        return Promise.resolve(true);
+      },
+      revoke(id, accountId, at, reason) {
+        const found = agents.get(id);
+        if (!found || found.accountId !== accountId || found.revokedAt !== null) {
+          return Promise.resolve(false);
+        }
+        found.revokedAt = at;
+        found.revokeReason = reason;
+        return Promise.resolve(true);
+      },
+      revokeAllForAccount(accountId, at, reason) {
+        const revoked: string[] = [];
+        for (const agent of agents.values()) {
+          if (agent.accountId === accountId && agent.revokedAt === null) {
+            agent.revokedAt = at;
+            agent.revokeReason = reason;
+            revoked.push(agent.id);
+          }
+        }
+        return Promise.resolve(revoked);
+      },
+      delete(id, accountId) {
+        const found = agents.get(id);
+        if (!found || found.accountId !== accountId) return Promise.resolve(false);
+        agents.delete(id);
+        return Promise.resolve(true);
+      },
+      purge({ before, limit }) {
+        let deleted = 0;
+        for (const agent of agents.values()) {
+          if (deleted >= limit) break;
+          const ended =
+            (agent.revokedAt !== null && agent.revokedAt.getTime() <= before.getTime()) ||
+            agent.expiresAt.getTime() <= before.getTime();
+          if (ended) {
+            agents.delete(agent.id);
+            deleted += 1;
+          }
+        }
+        return Promise.resolve(deleted);
       },
     },
     oauth: {

@@ -265,6 +265,7 @@ describe.skipIf(!url)("postgresql", () => {
       "0005_api_tokens.sql",
       "0006_oauth.sql",
       "0007_device_sessions.sql",
+      "0008_agents.sql",
     ]);
     expect(await migrateIdentkit(db)).toEqual([]);
     store = createPostgresStore(db);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addSeconds } from "../src/clock.js";
 import type {
+  AgentRecord,
   ApiTokenRecord,
   IdentkitStore,
   OAuthAccessTokenRecord,
@@ -152,6 +153,26 @@ function apiToken(accountId: string, overrides: Partial<ApiTokenRecord> = {}): A
     digest: uid("digest"),
     digestAlgorithm: "hmac-sha256",
     source: "created",
+    createdAt: T0,
+    expiresAt: addSeconds(T0, 30 * 86_400),
+    lastUsedAt: null,
+    revokedAt: null,
+    revokeReason: null,
+    ...overrides,
+  };
+}
+
+function agentRecord(accountId: string, overrides: Partial<AgentRecord> = {}): AgentRecord {
+  return {
+    id: uid("agent"),
+    accountId,
+    name: "sync helper",
+    scopes: ["jobs:read", "jobs:write"],
+    ref: null,
+    digest: uid("agent-digest"),
+    digestAlgorithm: "hmac-sha256",
+    source: "created",
+    createdBySessionId: uid("ses"),
     createdAt: T0,
     expiresAt: addSeconds(T0, 30 * 86_400),
     lastUsedAt: null,
@@ -1552,6 +1573,209 @@ export function runStoreContract(
       const after = addSeconds(due, 7200);
       expect(await tokens.markUsed(t.id, after, addSeconds(after, -3600))).toBe(false);
       expect(await tokens.markUsed(uid("none"), after, after)).toBe(false);
+    });
+
+    it("agents: insert results, lookups with the account status, bounded list, revoke, delete", async () => {
+      const store = await factory();
+      const agents = store.agents;
+      if (!agents) throw new Error("store has no agents");
+      const a = account();
+      const b = account();
+      await store.accounts.insert(a);
+      await store.accounts.insert(b);
+      const limit = { maxActive: 5, at: T0 };
+      const first = agentRecord(a.id, { scopes: ["z:last", "a:first"], ref: "grant-1" });
+      expect(await agents.insert(first, limit)).toBe("inserted");
+      expect(await agents.insert(agentRecord(b.id, { id: first.id }), limit)).toBe("id_taken");
+      expect(await agents.insert(agentRecord(b.id, { digest: first.digest }), limit)).toBe(
+        "digest_taken",
+      );
+      expect(await agents.insert(agentRecord(uid("none")), limit)).toBe("account_inactive");
+      const legacy = agentRecord(a.id, {
+        id: `agent:${uid("x")}`,
+        digestAlgorithm: "sha256",
+        source: "import",
+        createdBySessionId: null,
+        createdAt: addSeconds(T0, 1),
+        lastUsedAt: addSeconds(T0, 1),
+      });
+      expect(await agents.insert(legacy, limit)).toBe("inserted");
+
+      // Scopes keep their order; one read returns both digests with the account status.
+      expect(await agents.findByDigests([first.digest])).toEqual([
+        { record: first, accountStatus: "active" },
+      ]);
+      const both = await agents.findByDigests([first.digest, legacy.digest]);
+      expect(both.map((l) => l.record.id).toSorted()).toEqual([first.id, legacy.id].toSorted());
+      expect(both.find((l) => l.record.id === legacy.id)?.record).toEqual(legacy);
+      expect(await agents.findByDigests([uid("none")])).toEqual([]);
+      expect(await agents.findByDigests([])).toEqual([]);
+      expect(await agents.findById(legacy.id)).toEqual(legacy);
+      expect(await agents.findById(uid("none"))).toBeNull();
+      const live = { at: T0, includeEnded: false, limit: 10 };
+      expect((await agents.listByAccount(a.id, live)).map((g) => g.id)).toEqual([
+        first.id,
+        legacy.id,
+      ]);
+      expect((await agents.listByAccount(a.id, { ...live, limit: 1 })).map((g) => g.id)).toEqual([
+        first.id,
+      ]);
+      expect(await agents.listByAccount(b.id, live)).toEqual([]);
+
+      await store.accounts.setStatus(a.id, "disabled");
+      expect((await agents.findByDigests([first.digest]))[0]?.accountStatus).toBe("disabled");
+      expect(await agents.insert(agentRecord(a.id), limit)).toBe("account_inactive");
+      await store.accounts.setStatus(a.id, "active");
+
+      // Revocation is scoped to the account and happens once; a revoked agent is still found.
+      expect(await agents.revoke(first.id, b.id, T0, "revoked_by_principal")).toBe(false);
+      expect(await agents.revoke(first.id, a.id, addSeconds(T0, 5), "revoked_by_principal")).toBe(
+        true,
+      );
+      expect(await agents.revoke(first.id, a.id, T0, "revoked_by_principal")).toBe(false);
+      const revoked = await agents.findById(first.id);
+      expect(revoked?.revokedAt).toEqual(addSeconds(T0, 5));
+      expect(revoked?.revokeReason).toBe("revoked_by_principal");
+      expect((await agents.listByAccount(a.id, live)).map((g) => g.id)).toEqual([legacy.id]);
+      expect(
+        (await agents.listByAccount(a.id, { ...live, includeEnded: true })).map((g) => g.id),
+      ).toEqual([first.id, legacy.id]);
+      // An agent past its expiry is not live, and lists only with includeEnded.
+      const late = { ...live, at: addSeconds(T0, 31 * 86_400) };
+      expect(await agents.listByAccount(a.id, late)).toEqual([]);
+
+      const third = agentRecord(a.id, { createdAt: addSeconds(T0, 2) });
+      await agents.insert(third, limit);
+      expect((await agents.revokeAllForAccount(a.id, T0, "revoked_all")).toSorted()).toEqual(
+        [legacy.id, third.id].toSorted(),
+      );
+      expect(await agents.revokeAllForAccount(a.id, T0, "revoked_all")).toEqual([]);
+      expect(await agents.listByAccount(a.id, live)).toEqual([]);
+
+      expect(await agents.delete(third.id, b.id)).toBe(false);
+      expect(await agents.delete(third.id, a.id)).toBe(true);
+      expect(await agents.delete(third.id, a.id)).toBe(false);
+      expect(await agents.findByDigests([third.digest])).toEqual([]);
+      // A deleted id and digest can be inserted again.
+      expect(await agents.insert(agentRecord(b.id, { digest: third.digest }), limit)).toBe(
+        "inserted",
+      );
+      expect(await agents.insert(agentRecord(b.id, { id: third.id }), limit)).toBe("inserted");
+    });
+
+    it("agents: the live limit holds under concurrency; revoked and expired do not count", async () => {
+      const store = await factory();
+      const agents = store.agents;
+      if (!agents) throw new Error("store has no agents");
+      const a = account();
+      await store.accounts.insert(a);
+      const limit = { maxActive: 20, at: T0 };
+      const results = await Promise.all(
+        Array.from({ length: 30 }, () => agents.insert(agentRecord(a.id), limit)),
+      );
+      expect(results.filter((r) => r === "inserted")).toHaveLength(20);
+      expect(results.filter((r) => r === "limit_reached")).toHaveLength(10);
+      const live = { at: T0, includeEnded: false, limit: 100 };
+      expect(await agents.listByAccount(a.id, live)).toHaveLength(20);
+
+      const [oldest] = await agents.listByAccount(a.id, live);
+      if (!oldest) throw new Error("no agent");
+      await agents.revoke(oldest.id, a.id, T0, "revoked_by_principal");
+      expect(await agents.insert(agentRecord(a.id), limit)).toBe("inserted");
+      expect(await agents.insert(agentRecord(a.id), limit)).toBe("limit_reached");
+      // At the expiry of an agent, it no longer counts.
+      const later = { maxActive: 20, at: addSeconds(T0, 30 * 86_400) };
+      const parallel = await Promise.all(
+        Array.from({ length: 25 }, () =>
+          agents.insert(agentRecord(a.id, { expiresAt: addSeconds(T0, 60 * 86_400) }), later),
+        ),
+      );
+      expect(parallel.filter((r) => r === "inserted")).toHaveLength(20);
+    });
+
+    it("agents: markUsed once per interval; replaceDigest is compare-and-set, live agents only", async () => {
+      const store = await factory();
+      const agents = store.agents;
+      if (!agents) throw new Error("store has no agents");
+      const a = account();
+      const b = account();
+      await store.accounts.insert(a);
+      await store.accounts.insert(b);
+      const g = agentRecord(a.id);
+      await agents.insert(g, { maxActive: 5, at: T0 });
+      const at = addSeconds(T0, 10);
+      const writes = await Promise.all(
+        Array.from({ length: 6 }, () => agents.markUsed(g.id, at, addSeconds(at, -3600))),
+      );
+      expect(writes.filter(Boolean)).toHaveLength(1);
+      expect((await agents.findById(g.id))?.lastUsedAt).toEqual(at);
+      const soon = addSeconds(at, 3599);
+      expect(await agents.markUsed(g.id, soon, addSeconds(soon, -3600))).toBe(false);
+
+      const nexts = Array.from({ length: 10 }, () => uid("next"));
+      const swaps = await Promise.all(
+        nexts.map((digest) =>
+          agents.replaceDigest(g.id, a.id, g.digest, { digest, digestAlgorithm: "hmac-sha256" }),
+        ),
+      );
+      expect(swaps.filter(Boolean)).toHaveLength(1);
+      const winner = nexts[swaps.indexOf(true)];
+      if (!winner) throw new Error("no winner");
+      expect((await agents.findById(g.id))?.digest).toBe(winner);
+      expect(await agents.findByDigests([g.digest])).toEqual([]);
+      expect(
+        await agents.replaceDigest(g.id, b.id, winner, {
+          digest: uid("x"),
+          digestAlgorithm: "hmac-sha256",
+        }),
+      ).toBe(false);
+      // The algorithm moves with the digest (a rotation of an imported legacy digest).
+      expect(
+        await agents.replaceDigest(g.id, a.id, winner, {
+          digest: g.digest,
+          digestAlgorithm: "sha256",
+        }),
+      ).toBe(true);
+      expect(await agents.findById(g.id)).toMatchObject({
+        digest: g.digest,
+        digestAlgorithm: "sha256",
+      });
+      await agents.revoke(g.id, a.id, at, "revoked_by_principal");
+      expect(
+        await agents.replaceDigest(g.id, a.id, g.digest, {
+          digest: uid("x"),
+          digestAlgorithm: "hmac-sha256",
+        }),
+      ).toBe(false);
+      const after = addSeconds(at, 7200);
+      expect(await agents.markUsed(g.id, after, addSeconds(after, -3600))).toBe(false);
+      expect(await agents.markUsed(uid("none"), after, after)).toBe(false);
+    });
+
+    it("agents: purge deletes only ended agents, at most limit per call", async () => {
+      const store = await factory();
+      const agents = store.agents;
+      if (!agents) throw new Error("store has no agents");
+      const a = account();
+      await store.accounts.insert(a);
+      const limit = { maxActive: 10, at: T0 };
+      const liveOne = agentRecord(a.id, { expiresAt: addSeconds(T0, 100 * 86_400) });
+      const expired = [1, 2, 3].map((i) =>
+        agentRecord(a.id, { expiresAt: addSeconds(T0, i * 86_400) }),
+      );
+      const revokedLate = agentRecord(a.id, { expiresAt: addSeconds(T0, 100 * 86_400) });
+      const revokedEarly = agentRecord(a.id, { expiresAt: addSeconds(T0, 100 * 86_400) });
+      for (const g of [liveOne, ...expired, revokedLate, revokedEarly]) {
+        expect(await agents.insert(g, limit)).toBe("inserted");
+      }
+      await agents.revoke(revokedEarly.id, a.id, addSeconds(T0, 86_400), "revoked_by_principal");
+      await agents.revoke(revokedLate.id, a.id, addSeconds(T0, 50 * 86_400), "revoked_all");
+      const before = addSeconds(T0, 10 * 86_400);
+      expect(await agents.purge({ before, limit: 2 })).toBe(2);
+      expect(await agents.purge({ before, limit: 10 })).toBe(2);
+      expect(await agents.purge({ before, limit: 10 })).toBe(0);
+      const left = await agents.listByAccount(a.id, { at: T0, includeEnded: true, limit: 10 });
+      expect(left.map((g) => g.id).toSorted()).toEqual([liveOne.id, revokedLate.id].toSorted());
     });
 
     it("oauth clients: unique id, lists keep order, last use once per interval, secret compare-and-set", async () => {

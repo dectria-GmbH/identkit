@@ -152,6 +152,22 @@ export interface IdentkitDatabase {
     revoked_at: Date | null;
     revoke_reason: string | null;
   };
+  identkit_agents: {
+    id: string;
+    account_id: string;
+    name: string;
+    scopes: string[];
+    ref: string | null;
+    token_digest: string;
+    digest_algorithm: string;
+    source: string;
+    created_by_session_id: string | null;
+    created_at: Date;
+    expires_at: Date;
+    last_used_at: Date | null;
+    revoked_at: Date | null;
+    revoke_reason: string | null;
+  };
   identkit_oauth_clients: {
     id: string;
     secret_digest: string | null;
