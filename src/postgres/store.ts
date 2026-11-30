@@ -13,6 +13,7 @@ import type {
   ApiTokenRecord,
   ChallengeRecord,
   CredentialRecord,
+  DeviceBindingRecord,
   EnrollmentTokenRecord,
   IdentkitStore,
   OAuthAccessTokenRecord,
@@ -202,7 +203,33 @@ const toFlow = (r: Row<"identkit_otp_flows">): OtpFlowRecord => ({
   supersededAt: r.superseded_at,
 });
 
+const SESSION_KINDS = ["interactive", "device"] as const;
+const DEVICE_KEY_ALGORITHMS = ["ES256", "EdDSA"] as const;
+
+function toDeviceBinding(r: Row<"identkit_sessions">): DeviceBindingRecord {
+  if (r.device_id === null || r.chain_started_at === null) {
+    throw new Error("unexpected value in database: device session without device id");
+  }
+  return {
+    id: r.device_id,
+    name: r.device_name,
+    platform: r.device_platform,
+    publicKey: r.device_public_key,
+    keyAlgorithm: oneOfOrNull(r.device_key_algorithm, DEVICE_KEY_ALGORITHMS),
+    chainStartedAt: r.chain_started_at,
+    previousTokenDigest: r.previous_token_digest,
+    tokenUsedAt: r.token_used_at,
+    refreshedAt: r.refreshed_at,
+  };
+}
+
 const toSession = (r: Row<"identkit_sessions">): SessionRecord => ({
+  ...toSessionBase(r),
+  kind: oneOf(r.kind, SESSION_KINDS),
+  device: r.kind === "device" ? toDeviceBinding(r) : null,
+});
+
+const toSessionBase = (r: Row<"identkit_sessions">): SessionRecord => ({
   id: r.id,
   accountId: r.account_id,
   tokenDigest: r.token_digest,
@@ -243,6 +270,7 @@ const toChallenge = (r: Row<"identkit_challenges">): ChallengeRecord => ({
     "step_up",
     "approval",
     "approval_code",
+    "device_proof",
   ]),
   accountId: r.account_id,
   sessionId: r.session_id,
@@ -734,15 +762,207 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
           .executeTakeFirst();
         return row !== undefined;
       },
-      async revokeAllForAccount(accountId, at, reason, exceptId) {
+      async revokeAllForAccount(accountId, at, reason, exceptId, options) {
         let query = db
           .updateTable("identkit_sessions")
           .set({ revoked_at: at, revoke_reason: reason })
           .where("account_id", "=", accountId)
           .where("revoked_at", "is", null);
         if (exceptId !== undefined) query = query.where("id", "!=", exceptId);
+        const kinds = options?.kinds;
+        if (kinds !== undefined) {
+          if (kinds.length === 0) return [];
+          query = query.where("kind", "in", [...kinds]);
+        }
         const rows = await query.returning("id").execute();
         return rows.map((r) => r.id);
+      },
+    },
+
+    deviceSessions: {
+      async insert(s, options) {
+        const device = s.device;
+        if (s.kind !== "device" || !device) {
+          throw new Error("deviceSessions.insert needs a device session");
+        }
+        // Live as the contract defines it: not revoked, not past the end, not idle.
+        const live = (eb: ExpressionBuilder<IdentkitDatabase, "identkit_sessions">) =>
+          eb.and([
+            eb("kind", "=", "device"),
+            eb("revoked_at", "is", null),
+            eb("absolute_expires_at", ">", options.at),
+            ...(options.idleSince === null ? [] : [eb("last_seen_at", ">", options.idleSince)]),
+          ]);
+        try {
+          // READ COMMITTED whatever the database default, for the reason given at `oidcLinks`.
+          return await db
+            .transaction()
+            .setIsolationLevel("read committed")
+            .execute(async (trx) => {
+              // The account row lock serializes device session inserts for one account, so the
+              // count, the replacement and the insert cannot interleave with another one's.
+              // FOR NO KEY UPDATE, as at `apiTokens.insert`.
+              const account = await trx
+                .selectFrom("identkit_accounts")
+                .select("status")
+                .where("id", "=", s.accountId)
+                .forNoKeyUpdate()
+                .executeTakeFirst();
+              if (!account || account.status !== "active") {
+                return { status: "account_inactive" } as const;
+              }
+              const { others } = await trx
+                .selectFrom("identkit_sessions")
+                .select((eb) => eb.fn.countAll<string>().as("others"))
+                .where("account_id", "=", s.accountId)
+                .where("device_id", "!=", device.id)
+                .where(live)
+                .executeTakeFirstOrThrow();
+              if (Number(others) >= options.maxLive) return { status: "limit_reached" } as const;
+              if (options.exclusiveDeviceId) {
+                // Inserts for one device id under different accounts hold different account
+                // locks; this transaction lock on the device id serializes them.
+                await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`identkit_device:${device.id}`}, 0))`.execute(
+                  trx,
+                );
+                const taken = await trx
+                  .selectFrom("identkit_sessions")
+                  .select("id")
+                  .where("device_id", "=", device.id)
+                  .where("account_id", "!=", s.accountId)
+                  .where(live)
+                  .executeTakeFirst();
+                if (taken) return { status: "device_taken" } as const;
+              }
+              const sameId = await trx
+                .selectFrom("identkit_sessions")
+                .select("id")
+                .where("id", "=", s.id)
+                .executeTakeFirst();
+              if (sameId) return { status: "id_taken" } as const;
+              const replaced = await trx
+                .updateTable("identkit_sessions")
+                .set({ revoked_at: options.at, revoke_reason: "replaced" })
+                .where("account_id", "=", s.accountId)
+                .where("device_id", "=", device.id)
+                .where("kind", "=", "device")
+                .where("revoked_at", "is", null)
+                .returning("id")
+                .execute();
+              await trx
+                .insertInto("identkit_sessions")
+                .values({
+                  id: s.id,
+                  account_id: s.accountId,
+                  token_digest: s.tokenDigest,
+                  state: s.state,
+                  auth_methods: s.authMethods,
+                  created_at: s.createdAt,
+                  last_seen_at: s.lastSeenAt,
+                  absolute_expires_at: s.absoluteExpiresAt,
+                  step_up_method: s.stepUp?.method ?? null,
+                  step_up_at: s.stepUp?.at ?? null,
+                  revoked_at: s.revokedAt,
+                  revoke_reason: s.revokeReason,
+                  kind: "device",
+                  device_id: device.id,
+                  device_name: device.name,
+                  device_platform: device.platform,
+                  device_public_key: device.publicKey,
+                  device_key_algorithm: device.keyAlgorithm,
+                  chain_started_at: device.chainStartedAt,
+                  previous_token_digest: device.previousTokenDigest,
+                  token_used_at: device.tokenUsedAt,
+                  refreshed_at: device.refreshedAt,
+                })
+                .execute();
+              return { status: "inserted", replaced: replaced.map((r) => r.id) } as const;
+            });
+        } catch (error) {
+          // An insert of the same id by a concurrent transaction (of another account) that
+          // committed first. The transaction rolled back, so the replacement did not happen.
+          if (isUniqueViolation(error)) {
+            const sameId = await db
+              .selectFrom("identkit_sessions")
+              .select("id")
+              .where("id", "=", s.id)
+              .executeTakeFirst();
+            if (sameId) return { status: "id_taken" };
+          }
+          throw error;
+        }
+      },
+      async findByAnyDigest(digest) {
+        const rows = await db
+          .selectFrom("identkit_sessions")
+          .selectAll()
+          .where((eb) =>
+            eb.or([eb("token_digest", "=", digest), eb("previous_token_digest", "=", digest)]),
+          )
+          .execute();
+        const current = rows.find((r) => r.token_digest === digest);
+        if (current) return { record: toSession(current), matched: "current" };
+        const [previous] = rows;
+        return previous ? { record: toSession(previous), matched: "previous" } : null;
+      },
+      async listLive(accountId, at, limit) {
+        const rows = await db
+          .selectFrom("identkit_sessions")
+          .selectAll()
+          .where("account_id", "=", accountId)
+          .where("kind", "=", "device")
+          .where("revoked_at", "is", null)
+          .where("absolute_expires_at", ">", at)
+          .orderBy("created_at")
+          .orderBy("id")
+          .limit(limit)
+          .execute();
+        return rows.map(toSession);
+      },
+      async markSeen(id, tokenDigest, at, notAfter) {
+        // Atomic: one UPDATE that matches only the live session with this token.
+        const row = await db
+          .updateTable("identkit_sessions")
+          .set((eb) => ({
+            token_used_at: eb.fn.coalesce("token_used_at", eb.val(at)),
+            last_seen_at: eb
+              .case()
+              .when("last_seen_at", "<=", notAfter)
+              .then(at)
+              .else(eb.ref("last_seen_at"))
+              .end(),
+          }))
+          .where("id", "=", id)
+          .where("token_digest", "=", tokenDigest)
+          .where("kind", "=", "device")
+          .where("revoked_at", "is", null)
+          .returning("id")
+          .executeTakeFirst();
+        return row !== undefined;
+      },
+      async refresh(id, presented, u) {
+        // Atomic: one UPDATE that matches only the live session that still holds the token.
+        let query = db
+          .updateTable("identkit_sessions")
+          .set({
+            token_digest: u.tokenDigest,
+            previous_token_digest: u.previousTokenDigest,
+            absolute_expires_at: u.absoluteExpiresAt,
+            last_seen_at: u.lastSeenAt,
+            refreshed_at: u.refreshedAt,
+            token_used_at: null,
+          })
+          .where("id", "=", id)
+          .where("kind", "=", "device")
+          .where("revoked_at", "is", null);
+        query =
+          presented.matched === "current"
+            ? query.where("token_digest", "=", presented.digest)
+            : query
+                .where("previous_token_digest", "=", presented.digest)
+                .where("token_used_at", "is", null);
+        const row = await query.returning("id").executeTakeFirst();
+        return row !== undefined;
       },
     },
 

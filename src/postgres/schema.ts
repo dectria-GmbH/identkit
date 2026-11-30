@@ -1,3 +1,5 @@
+import type { Generated } from "kysely";
+
 /** Kysely table types for the identkit schema in `migrations/`. */
 export interface IdentkitDatabase {
   identkit_accounts: {
@@ -49,6 +51,17 @@ export interface IdentkitDatabase {
     step_up_at: Date | null;
     revoked_at: Date | null;
     revoke_reason: string | null;
+    /** Migration 0007. Optional on insert: the column default is `interactive`. */
+    kind: Generated<string>;
+    device_id: Generated<string | null>;
+    device_name: Generated<string | null>;
+    device_platform: Generated<string | null>;
+    device_public_key: Generated<string | null>;
+    device_key_algorithm: Generated<string | null>;
+    chain_started_at: Generated<Date | null>;
+    previous_token_digest: Generated<string | null>;
+    token_used_at: Generated<Date | null>;
+    refreshed_at: Generated<Date | null>;
   };
   identkit_credentials: {
     id: string;

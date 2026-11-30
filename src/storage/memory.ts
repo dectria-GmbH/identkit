@@ -288,13 +288,15 @@ export function createMemoryStore(): IdentkitStore {
         found.revokeReason = reason;
         return Promise.resolve(true);
       },
-      revokeAllForAccount(accountId, at, reason, exceptId) {
+      revokeAllForAccount(accountId, at, reason, exceptId, options) {
+        const kinds = options?.kinds;
         const revoked: string[] = [];
         for (const session of sessions.values()) {
           if (
             session.accountId === accountId &&
             session.revokedAt === null &&
-            session.id !== exceptId
+            session.id !== exceptId &&
+            (kinds === undefined || kinds.includes(session.kind ?? "interactive"))
           ) {
             session.revokedAt = at;
             session.revokeReason = reason;
@@ -302,6 +304,115 @@ export function createMemoryStore(): IdentkitStore {
           }
         }
         return Promise.resolve(revoked);
+      },
+    },
+    deviceSessions: {
+      insert(session, options) {
+        const device = session.device;
+        if (session.kind !== "device" || !device) {
+          return Promise.reject(new Error("deviceSessions.insert needs a device session"));
+        }
+        const account = accounts.get(session.accountId);
+        if (!account || account.status !== "active") {
+          return Promise.resolve({ status: "account_inactive" });
+        }
+        const all = [...sessions.values()];
+        const live = (s: SessionRecord) =>
+          s.kind === "device" &&
+          s.revokedAt === null &&
+          s.absoluteExpiresAt.getTime() > options.at.getTime() &&
+          (options.idleSince === null || s.lastSeenAt.getTime() > options.idleSince.getTime());
+        const others = all.filter(
+          (s) => s.accountId === session.accountId && s.device?.id !== device.id && live(s),
+        );
+        if (others.length >= options.maxLive) return Promise.resolve({ status: "limit_reached" });
+        if (
+          options.exclusiveDeviceId &&
+          all.some(
+            (s) => s.accountId !== session.accountId && s.device?.id === device.id && live(s),
+          )
+        ) {
+          return Promise.resolve({ status: "device_taken" });
+        }
+        if (sessions.has(session.id)) return Promise.resolve({ status: "id_taken" });
+        const replaced: string[] = [];
+        for (const s of all) {
+          if (
+            s.accountId === session.accountId &&
+            s.kind === "device" &&
+            s.device?.id === device.id &&
+            s.revokedAt === null
+          ) {
+            s.revokedAt = options.at;
+            s.revokeReason = "replaced";
+            replaced.push(s.id);
+          }
+        }
+        sessions.set(session.id, copy(session));
+        return Promise.resolve({ status: "inserted", replaced });
+      },
+      findByAnyDigest(digest) {
+        for (const session of sessions.values()) {
+          if (session.tokenDigest === digest) {
+            return Promise.resolve({ record: readSession(session), matched: "current" });
+          }
+        }
+        for (const session of sessions.values()) {
+          if (session.device?.previousTokenDigest === digest) {
+            return Promise.resolve({ record: readSession(session), matched: "previous" });
+          }
+        }
+        return Promise.resolve(null);
+      },
+      listLive(accountId, at, limit) {
+        return Promise.resolve(
+          [...sessions.values()]
+            .filter(
+              (s) =>
+                s.accountId === accountId &&
+                s.kind === "device" &&
+                s.revokedAt === null &&
+                s.absoluteExpiresAt.getTime() > at.getTime(),
+            )
+            .toSorted(
+              (a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1),
+            )
+            .slice(0, limit)
+            .map(readSession),
+        );
+      },
+      markSeen(id, tokenDigest, at, notAfter) {
+        const found = sessions.get(id);
+        if (
+          !found?.device ||
+          found.kind !== "device" ||
+          found.revokedAt !== null ||
+          found.tokenDigest !== tokenDigest
+        ) {
+          return Promise.resolve(false);
+        }
+        found.device.tokenUsedAt ??= at;
+        if (found.lastSeenAt.getTime() <= notAfter.getTime()) found.lastSeenAt = at;
+        return Promise.resolve(true);
+      },
+      refresh(id, presented, update) {
+        const found = sessions.get(id);
+        if (!found?.device || found.kind !== "device" || found.revokedAt !== null) {
+          return Promise.resolve(false);
+        }
+        const matches =
+          presented.matched === "current"
+            ? found.tokenDigest === presented.digest
+            : found.device.previousTokenDigest === presented.digest &&
+              found.device.tokenUsedAt === null;
+        if (!matches) return Promise.resolve(false);
+        found.tokenDigest = update.tokenDigest;
+        found.absoluteExpiresAt = update.absoluteExpiresAt;
+        found.lastSeenAt = update.lastSeenAt;
+        found.device.previousTokenDigest = update.previousTokenDigest;
+        found.device.refreshedAt = update.refreshedAt;
+        found.device.tokenUsedAt = null;
+        return Promise.resolve(true);
       },
     },
     credentials: {

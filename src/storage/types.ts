@@ -63,6 +63,33 @@ export interface StepUpRecord {
   at: Date;
 }
 
+/**
+ * `interactive`: a browser or app session from a sign-in. `device`: a device session from
+ * `devices.create`, with its own token prefix and a fixed absolute end.
+ */
+export type SessionKind = "interactive" | "device";
+
+/** Algorithm of the public key that a device session is bound to. */
+export type DeviceKeyAlgorithm = "ES256" | "EdDSA";
+
+/** The device part of a device session. Null for an interactive session. */
+export interface DeviceBindingRecord {
+  /** The consumer's device id, 1 to 128 visible ASCII characters. */
+  id: string;
+  name: string | null;
+  platform: string | null;
+  /** The public JWK as JSON, or null if the session has no bound key. */
+  publicKey: string | null;
+  keyAlgorithm: DeviceKeyAlgorithm | null;
+  /** When the first session of the refresh chain was created. Refreshes never pass its limit. */
+  chainStartedAt: Date;
+  /** Digest of the token before the current one, after a refresh; else null. */
+  previousTokenDigest: string | null;
+  /** When the current token was first used by `devices.validate`; null while it is unused. */
+  tokenUsedAt: Date | null;
+  refreshedAt: Date | null;
+}
+
 export interface SessionRecord {
   id: string;
   accountId: string;
@@ -75,6 +102,39 @@ export interface SessionRecord {
   stepUp: StepUpRecord | null;
   revokedAt: Date | null;
   revokeReason: string | null;
+  /** Missing reads as `interactive`, so a record of an earlier release keeps its meaning. */
+  kind?: SessionKind;
+  /** Set for a device session, else missing or null. */
+  device?: DeviceBindingRecord | null;
+}
+
+/** The fields that a device session refresh writes. `tokenUsedAt` becomes null. */
+export interface DeviceSessionRefresh {
+  tokenDigest: string;
+  previousTokenDigest: string;
+  absoluteExpiresAt: Date;
+  lastSeenAt: Date;
+  refreshedAt: Date;
+}
+
+/**
+ * `replaced`: the earlier sessions of the same account and device that the insert revoked.
+ * `limit_reached`: the account holds `maxLive` or more live device sessions of other devices.
+ * `account_inactive`: the account is missing or not active. `device_taken`: with
+ * `exclusiveDeviceId`, another account holds a live session for the device id. `id_taken`: a
+ * session with this id exists.
+ */
+export type InsertDeviceSessionResult =
+  | { status: "inserted"; replaced: string[] }
+  | { status: "limit_reached" }
+  | { status: "account_inactive" }
+  | { status: "device_taken" }
+  | { status: "id_taken" };
+
+/** A device session found by digest, and which of its two digests matched. */
+export interface DeviceSessionLookup {
+  record: SessionRecord;
+  matched: "current" | "previous";
 }
 
 export interface SessionUpdate {
@@ -105,8 +165,15 @@ export interface CredentialRecord {
 }
 
 /** `approval_code`: a pending approval that waits for a TOTP code, not a WebAuthn challenge. */
+/** `device_proof`: a challenge that a device signs with its bound key to refresh its session. */
 export type ChallengePurpose =
-  "registration" | "sign_in" | "second_factor" | "step_up" | "approval" | "approval_code";
+  | "registration"
+  | "sign_in"
+  | "second_factor"
+  | "step_up"
+  | "approval"
+  | "approval_code"
+  | "device_proof";
 
 export interface ChallengeRecord {
   id: string;
@@ -485,12 +552,18 @@ export interface IdentkitStore {
     ): Promise<boolean>;
     /** Returns true if this call revoked the session. */
     revoke(id: string, at: Date, reason: string): Promise<boolean>;
-    /** Revokes all live sessions of the account except `exceptId`. Returns their ids. */
+    /**
+     * Revokes all live sessions of the account except `exceptId`. Returns their ids. With
+     * `options.kinds`, only sessions of those kinds (a row without a kind is `interactive`). A
+     * store of an earlier release ignores the option and revokes every kind, which is the safe
+     * direction; a store with `deviceSessions` must honour it.
+     */
     revokeAllForAccount(
       accountId: string,
       at: Date,
       reason: string,
       exceptId?: string,
+      options?: { kinds?: readonly SessionKind[] },
     ): Promise<string[]>;
   };
   credentials: {
@@ -602,6 +675,50 @@ export interface IdentkitStore {
     listByAccount(accountId: string): Promise<OidcLinkRecord[]>;
     /** Deletes the link of the account. Returns false if there is none with this id. */
     delete(id: string, accountId: string): Promise<boolean>;
+  };
+  /**
+   * Device sessions: rows of the session table with kind `device`. Optional, so a store written
+   * for an earlier release still fits the type; `createIdentkit` throws `NotConfiguredError` if
+   * the `devices` option is set and the store has no `deviceSessions`. The built-in stores
+   * implement it. `sessions.findById`, `findByTokenDigest` and `revoke` return and revoke device
+   * sessions too, with `kind` and `device`.
+   */
+  deviceSessions?: {
+    /**
+     * Atomically: if the account is active, and holds fewer than `options.maxLive` live device
+     * sessions of other devices, and (with `exclusiveDeviceId`) no other account holds a live
+     * session for the device id, revokes every unrevoked session of the account and device id
+     * (reason `replaced`) and inserts the session. Live means not revoked, `absoluteExpiresAt`
+     * after `at`, and, with `idleSince`, `lastSeenAt` after it. Concurrent inserts never exceed
+     * the cap and never leave two unrevoked sessions for one account and device. `id_taken`
+     * leaves every row as it was.
+     */
+    insert(
+      session: SessionRecord,
+      options: { maxLive: number; at: Date; idleSince: Date | null; exclusiveDeviceId: boolean },
+    ): Promise<InsertDeviceSessionResult>;
+    /** One read: the device session whose current or previous token digest is `digest`. */
+    findByAnyDigest(digest: string): Promise<DeviceSessionLookup | null>;
+    /** Live device sessions of the account (as at `insert`, without idle), oldest first. */
+    listLive(accountId: string, at: Date, limit: number): Promise<SessionRecord[]>;
+    /**
+     * Atomically, on the unrevoked device session `id` whose current token digest is
+     * `tokenDigest`: sets `tokenUsedAt` to `at` if it is null, and `lastSeenAt` to `at` if it is
+     * at most `notAfter`. Returns false if no such session exists (revoked, or the token
+     * changed), so a caller can fail closed.
+     */
+    markSeen(id: string, tokenDigest: string, at: Date, notAfter: Date): Promise<boolean>;
+    /**
+     * Compare-and-set of a refresh: matches the unrevoked device session `id` whose current
+     * digest is `presented.digest` (`matched: "current"`), or whose previous digest is it while
+     * the current token is unused (`matched: "previous"`). Writes `update` and sets
+     * `tokenUsedAt` to null. Of concurrent refreshes with one token exactly one returns true.
+     */
+    refresh(
+      id: string,
+      presented: { digest: string; matched: "current" | "previous" },
+      update: DeviceSessionRefresh,
+    ): Promise<boolean>;
   };
   /**
    * Personal API tokens. Optional, so a store written for an earlier release still fits the

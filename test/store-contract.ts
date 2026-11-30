@@ -66,6 +66,41 @@ function session(accountId: string, overrides: Partial<SessionRecord> = {}): Ses
   };
 }
 
+function deviceSession(
+  accountId: string,
+  deviceId: string,
+  overrides: Partial<SessionRecord> = {},
+): SessionRecord {
+  return session(accountId, {
+    id: uid("dev"),
+    stepUp: null,
+    absoluteExpiresAt: addSeconds(T0, 72 * 3600),
+    kind: "device",
+    device: {
+      id: deviceId,
+      name: "Field phone",
+      platform: "ios",
+      publicKey: null,
+      keyAlgorithm: null,
+      chainStartedAt: T0,
+      previousTokenDigest: null,
+      tokenUsedAt: null,
+      refreshedAt: null,
+    },
+    ...overrides,
+  });
+}
+
+const deviceInsert = (
+  overrides: Partial<{ maxLive: number; exclusiveDeviceId: boolean }> = {},
+) => ({
+  maxLive: 10,
+  at: T0,
+  idleSince: null,
+  exclusiveDeviceId: false,
+  ...overrides,
+});
+
 function totpFactor(
   accountId: string,
   overrides: Partial<TotpFactorRecord> = {},
@@ -469,6 +504,328 @@ export function runStoreContract(
       expect(await store.sessions.revokeAllForAccount(a.id, T0, "test", s2.id)).toEqual([s1.id]);
       expect((await store.sessions.findById(s2.id))?.revokedAt).toBeNull();
       expect((await store.sessions.findById(s3.id))?.revokedAt).toBeNull();
+    });
+
+    it("sessions: a session without a kind reads as interactive; revokeAllForAccount narrows by kind", async () => {
+      const store = await factory();
+      const devices = store.deviceSessions;
+      if (!devices) throw new Error("store has no deviceSessions");
+      const a = account();
+      await store.accounts.insert(a);
+      const s1 = session(a.id);
+      const s2 = session(a.id);
+      await store.sessions.insert(s1);
+      await store.sessions.insert(s2);
+      const d1 = deviceSession(a.id, uid("device"));
+      const d2 = deviceSession(a.id, uid("device"));
+      for (const d of [d1, d2]) {
+        expect((await devices.insert(d, deviceInsert())).status).toBe("inserted");
+      }
+      const read = await store.sessions.findById(s1.id);
+      expect(read?.kind ?? "interactive").toBe("interactive");
+      expect(read?.device ?? null).toBeNull();
+      const readDevice = await store.sessions.findByTokenDigest(d1.tokenDigest);
+      expect(readDevice?.kind).toBe("device");
+      expect(readDevice?.device).toEqual(d1.device);
+
+      expect(
+        await store.sessions.revokeAllForAccount(a.id, T0, "test", undefined, {
+          kinds: ["interactive"],
+        }),
+      ).toEqual(expect.arrayContaining([s1.id, s2.id]));
+      expect((await store.sessions.findById(d1.id))?.revokedAt).toBeNull();
+      expect(
+        (
+          await store.sessions.revokeAllForAccount(a.id, T0, "test", d2.id, { kinds: ["device"] })
+        ).toSorted(),
+      ).toEqual([d1.id]);
+      expect((await store.sessions.findById(d2.id))?.revokedAt).toBeNull();
+      expect(
+        await store.sessions.revokeAllForAccount(a.id, T0, "test", undefined, { kinds: [] }),
+      ).toEqual([]);
+      expect(await store.sessions.revokeAllForAccount(a.id, T0, "test")).toEqual([d2.id]);
+    });
+
+    it("device sessions: insert replaces the device's session, lookups by either digest, bounded list", async () => {
+      const store = await factory();
+      const devices = store.deviceSessions;
+      if (!devices) throw new Error("store has no deviceSessions");
+      const a = account();
+      await store.accounts.insert(a);
+      const deviceId = uid("device");
+      const first = deviceSession(a.id, deviceId, { createdAt: T0 });
+      expect(await devices.insert(first, deviceInsert())).toEqual({
+        status: "inserted",
+        replaced: [],
+      });
+      const second = deviceSession(a.id, deviceId, { createdAt: addSeconds(T0, 1) });
+      expect(await devices.insert(second, deviceInsert())).toEqual({
+        status: "inserted",
+        replaced: [first.id],
+      });
+      const replaced = await store.sessions.findById(first.id);
+      expect(replaced?.revokedAt).toEqual(T0);
+      expect(replaced?.revokeReason).toBe("replaced");
+
+      expect(await devices.findByAnyDigest(second.tokenDigest)).toEqual({
+        record: expect.objectContaining({ id: second.id, kind: "device" }),
+        matched: "current",
+      });
+      expect(await devices.findByAnyDigest(uid("unknown"))).toBeNull();
+
+      const other = deviceSession(a.id, uid("device"), { createdAt: addSeconds(T0, 2) });
+      const expired = deviceSession(a.id, uid("device"), {
+        createdAt: addSeconds(T0, 3),
+        absoluteExpiresAt: addSeconds(T0, 10),
+      });
+      for (const d of [other, expired]) await devices.insert(d, deviceInsert());
+      await store.sessions.insert(session(a.id));
+      const at = addSeconds(T0, 20);
+      expect((await devices.listLive(a.id, at, 10)).map((r) => r.id)).toEqual([
+        second.id,
+        other.id,
+      ]);
+      expect((await devices.listLive(a.id, at, 1)).map((r) => r.id)).toEqual([second.id]);
+
+      // An id that exists: nothing changes, the device's session stays.
+      const sameId = deviceSession(a.id, deviceId, { id: second.id });
+      expect(await devices.insert(sameId, deviceInsert())).toEqual({ status: "id_taken" });
+      expect((await store.sessions.findById(second.id))?.revokedAt).toBeNull();
+      expect((await store.sessions.findById(second.id))?.tokenDigest).toBe(second.tokenDigest);
+      const interactiveId = session(a.id);
+      await store.sessions.insert(interactiveId);
+      expect(
+        await devices.insert(
+          deviceSession(a.id, deviceId, { id: interactiveId.id }),
+          deviceInsert(),
+        ),
+      ).toEqual({ status: "id_taken" });
+      expect((await store.sessions.findById(second.id))?.revokedAt).toBeNull();
+
+      await store.accounts.setStatus(a.id, "disabled");
+      expect(await devices.insert(deviceSession(a.id, uid("device")), deviceInsert())).toEqual({
+        status: "account_inactive",
+      });
+      expect(
+        await devices.insert(deviceSession(uid("missing"), uid("device")), deviceInsert()),
+      ).toEqual({ status: "account_inactive" });
+    });
+
+    it("device sessions: the cap counts live sessions of other devices; exclusive ids are opt-in", async () => {
+      const store = await factory();
+      const devices = store.deviceSessions;
+      if (!devices) throw new Error("store has no deviceSessions");
+      const a = account();
+      const b = account();
+      await store.accounts.insert(a);
+      await store.accounts.insert(b);
+      const kept = deviceSession(a.id, uid("device"), { lastSeenAt: addSeconds(T0, 5) });
+      const ended = deviceSession(a.id, uid("device"), { absoluteExpiresAt: addSeconds(T0, 5) });
+      const idle = deviceSession(a.id, uid("device"), { lastSeenAt: T0 });
+      const revoked = deviceSession(a.id, uid("device"));
+      for (const d of [kept, ended, idle, revoked]) {
+        expect((await devices.insert(d, deviceInsert())).status).toBe("inserted");
+      }
+      await store.sessions.revoke(revoked.id, T0, "test");
+      await store.sessions.insert(session(a.id));
+      const at = addSeconds(T0, 10);
+      // Live now: kept and idle (no idle rule). With max 2 a third device is refused.
+      expect(
+        await devices.insert(deviceSession(a.id, uid("device")), {
+          ...deviceInsert({ maxLive: 2 }),
+          at,
+        }),
+      ).toEqual({ status: "limit_reached" });
+      // The same device replaces its own session also at the cap.
+      expect(
+        (
+          await devices.insert(
+            deviceSession(a.id, kept.device?.id ?? "", { lastSeenAt: addSeconds(T0, 5) }),
+            {
+              ...deviceInsert({ maxLive: 2 }),
+              at,
+            },
+          )
+        ).status,
+      ).toBe("inserted");
+      // With an idle rule, the idle session no longer counts.
+      expect(
+        (
+          await devices.insert(deviceSession(a.id, uid("device")), {
+            ...deviceInsert({ maxLive: 2 }),
+            at,
+            idleSince: addSeconds(T0, 1),
+          })
+        ).status,
+      ).toBe("inserted");
+
+      // Exclusive device ids: another account's live session refuses, an ended one does not.
+      const shared = uid("device");
+      await devices.insert(deviceSession(a.id, shared), deviceInsert());
+      expect(
+        await devices.insert(
+          deviceSession(b.id, shared),
+          deviceInsert({ exclusiveDeviceId: true }),
+        ),
+      ).toEqual({ status: "device_taken" });
+      expect((await devices.insert(deviceSession(b.id, shared), deviceInsert())).status).toBe(
+        "inserted",
+      );
+      const late = uid("device");
+      await devices.insert(
+        deviceSession(a.id, late, { absoluteExpiresAt: addSeconds(T0, 5) }),
+        deviceInsert(),
+      );
+      expect(
+        (
+          await devices.insert(deviceSession(b.id, late), {
+            ...deviceInsert({ exclusiveDeviceId: true }),
+            at,
+          })
+        ).status,
+      ).toBe("inserted");
+    });
+
+    it("device sessions: parallel inserts leave one live session per device and never pass the cap", async () => {
+      const store = await factory();
+      const devices = store.deviceSessions;
+      if (!devices) throw new Error("store has no deviceSessions");
+      const a = account();
+      await store.accounts.insert(a);
+      const deviceId = uid("device");
+      const same = await Promise.all(
+        Array.from({ length: 20 }, () =>
+          devices.insert(deviceSession(a.id, deviceId), deviceInsert()),
+        ),
+      );
+      expect(same.every((r) => r.status === "inserted")).toBe(true);
+      expect(await devices.listLive(a.id, T0, 100)).toHaveLength(1);
+
+      const b = account();
+      await store.accounts.insert(b);
+      const many = await Promise.all(
+        Array.from({ length: 20 }, () =>
+          devices.insert(deviceSession(b.id, uid("device")), deviceInsert({ maxLive: 10 })),
+        ),
+      );
+      expect(many.filter((r) => r.status === "inserted")).toHaveLength(10);
+      expect(many.filter((r) => r.status === "limit_reached")).toHaveLength(10);
+      expect(await devices.listLive(b.id, T0, 100)).toHaveLength(10);
+
+      // Exclusive inserts of one device id by many accounts: one account holds it.
+      const shared = uid("device");
+      const owners = await Promise.all(
+        Array.from({ length: 6 }, async () => {
+          const owner = account();
+          await store.accounts.insert(owner);
+          return devices.insert(
+            deviceSession(owner.id, shared),
+            deviceInsert({ exclusiveDeviceId: true }),
+          );
+        }),
+      );
+      expect(owners.filter((r) => r.status === "inserted")).toHaveLength(1);
+      expect(owners.filter((r) => r.status === "device_taken")).toHaveLength(5);
+    });
+
+    it("device sessions: markSeen sets the first use once and lastSeenAt per interval, only for the live token", async () => {
+      const store = await factory();
+      const devices = store.deviceSessions;
+      if (!devices) throw new Error("store has no deviceSessions");
+      const a = account();
+      await store.accounts.insert(a);
+      const d = deviceSession(a.id, uid("device"));
+      await devices.insert(d, deviceInsert());
+      const t1 = addSeconds(T0, 10);
+      expect(await devices.markSeen(d.id, d.tokenDigest, t1, addSeconds(t1, -300))).toBe(true);
+      let row = await store.sessions.findById(d.id);
+      expect(row?.device?.tokenUsedAt).toEqual(t1);
+      // lastSeenAt (T0) is after the cutoff t1 - 300 s, so it stays.
+      expect(row?.lastSeenAt).toEqual(T0);
+      const t2 = addSeconds(T0, 400);
+      expect(await devices.markSeen(d.id, d.tokenDigest, t2, addSeconds(t2, -300))).toBe(true);
+      row = await store.sessions.findById(d.id);
+      expect(row?.device?.tokenUsedAt).toEqual(t1);
+      expect(row?.lastSeenAt).toEqual(t2);
+      expect(await devices.markSeen(d.id, uid("other"), t2, t2)).toBe(false);
+      await store.sessions.revoke(d.id, t2, "test");
+      expect(await devices.markSeen(d.id, d.tokenDigest, t2, t2)).toBe(false);
+      const interactive = session(a.id);
+      await store.sessions.insert(interactive);
+      expect(await devices.markSeen(interactive.id, interactive.tokenDigest, t2, t2)).toBe(false);
+    });
+
+    it("device sessions: refresh is compare-and-set on the current token, or on the previous one while the current is unused", async () => {
+      const store = await factory();
+      const devices = store.deviceSessions;
+      if (!devices) throw new Error("store has no deviceSessions");
+      const a = account();
+      await store.accounts.insert(a);
+      const d = deviceSession(a.id, uid("device"));
+      await devices.insert(d, deviceInsert());
+      const t1 = addSeconds(T0, 60);
+      const update = (tokenDigest: string, previousTokenDigest: string) => ({
+        tokenDigest,
+        previousTokenDigest,
+        absoluteExpiresAt: addSeconds(t1, 72 * 3600),
+        lastSeenAt: t1,
+        refreshedAt: t1,
+      });
+      const winners = await Promise.all(
+        Array.from({ length: 10 }, (_, i) =>
+          devices.refresh(
+            d.id,
+            { digest: d.tokenDigest, matched: "current" },
+            update(`${d.tokenDigest}-next-${i}`, d.tokenDigest),
+          ),
+        ),
+      );
+      expect(winners.filter(Boolean)).toHaveLength(1);
+      const afterFirst = await store.sessions.findById(d.id);
+      const t2Digest = afterFirst?.tokenDigest ?? "";
+      expect(afterFirst?.device?.previousTokenDigest).toBe(d.tokenDigest);
+      expect(afterFirst?.device?.refreshedAt).toEqual(t1);
+      expect(afterFirst?.absoluteExpiresAt).toEqual(addSeconds(t1, 72 * 3600));
+      expect(await devices.findByAnyDigest(d.tokenDigest)).toEqual({
+        record: expect.objectContaining({ id: d.id }),
+        matched: "previous",
+      });
+
+      // Lost response: the previous token refreshes while the current one is unused.
+      const t3Digest = `${d.tokenDigest}-lost`;
+      expect(
+        await devices.refresh(
+          d.id,
+          { digest: d.tokenDigest, matched: "previous" },
+          update(t3Digest, d.tokenDigest),
+        ),
+      ).toBe(true);
+      expect(await devices.findByAnyDigest(t2Digest)).toBeNull();
+      // Once the current token was used, the previous one no longer refreshes.
+      expect(await devices.markSeen(d.id, t3Digest, t1, T0)).toBe(true);
+      expect(
+        await devices.refresh(
+          d.id,
+          { digest: d.tokenDigest, matched: "previous" },
+          update(`${d.tokenDigest}-late`, d.tokenDigest),
+        ),
+      ).toBe(false);
+      expect(
+        await devices.refresh(
+          d.id,
+          { digest: t3Digest, matched: "current" },
+          update(`${t3Digest}-next`, t3Digest),
+        ),
+      ).toBe(true);
+      expect((await store.sessions.findById(d.id))?.device?.tokenUsedAt).toBeNull();
+      await store.sessions.revoke(d.id, t1, "test");
+      expect(
+        await devices.refresh(
+          d.id,
+          { digest: `${t3Digest}-next`, matched: "current" },
+          update(`${t3Digest}-again`, `${t3Digest}-next`),
+        ),
+      ).toBe(false);
     });
 
     it("credentials: unique id, counter compare-and-set, delete scoped to the account", async () => {
