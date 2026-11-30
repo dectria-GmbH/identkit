@@ -239,7 +239,7 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
   const devices = deviceSettings ? createDevices(ctx, internals, deviceSettings) : null;
   const agents = agentSettings ? createAgents(ctx, sessions, agentSettings) : null;
   const jwt = options.jwt
-    ? createJwt(ctx, internals, options.jwt, devices?.internals ?? null)
+    ? createJwt(ctx, internals, options.jwt, devices?.internals ?? null, agents?.internals ?? null)
     : null;
 
   return {
@@ -256,6 +256,6 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
     oauth: oauth ?? unconfiguredOAuth(),
     jwt: jwt ?? unconfiguredJwt(),
     devices: devices?.devices ?? unconfiguredDevices(),
-    agents: agents ?? unconfiguredAgents(),
+    agents: agents?.agents ?? unconfiguredAgents(),
   };
 }

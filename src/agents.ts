@@ -318,6 +318,14 @@ export interface Agents {
   purge(input?: { limit?: number }): Promise<{ deleted: number }>;
 }
 
+/** The internal parts that `jwt.issue` and `jwt.verify` use. */
+export interface AgentInternals {
+  /** Like `validate` (and a use, as there), with the stored record; null when refused. */
+  load(token: string): Promise<{ record: AgentRecord; scopes: string[] } | null>;
+  /** A live agent (not revoked, not expired, account active) by id, without a write. */
+  loadById(agentId: string): Promise<AgentRecord | null>;
+}
+
 type AgentStore = NonNullable<IdentkitStore["agents"]>;
 
 const notConfigured = () => Promise.reject(new NotConfiguredError("agents"));
@@ -434,7 +442,11 @@ function boundedLimit(value: unknown, fallback: number, max: number): number {
   return value;
 }
 
-export function createAgents(ctx: Context, sessions: Sessions, settings: AgentSettings): Agents {
+export function createAgents(
+  ctx: Context,
+  sessions: Sessions,
+  settings: AgentSettings,
+): { agents: Agents; internals: AgentInternals } {
   const maybeStore = ctx.store.agents;
   if (!maybeStore) throw new NotConfiguredError("store.agents");
   const store: AgentStore = maybeStore;
@@ -869,5 +881,21 @@ export function createAgents(ctx: Context, sessions: Sessions, settings: AgentSe
     },
   };
 
-  return agents;
+  const internals: AgentInternals = {
+    async load(token) {
+      const checked = await check(token);
+      if (checked.status === "refused") return null;
+      await markUsed(checked.record);
+      return { record: checked.record, scopes: checked.scopes };
+    },
+    async loadById(agentId) {
+      const record = await store.findById(agentId);
+      if (!record || record.revokedAt !== null) return null;
+      if (clock.now().getTime() >= record.expiresAt.getTime()) return null;
+      const account = await ctx.store.accounts.findById(record.accountId);
+      return account && account.status === "active" ? record : null;
+    },
+  };
+
+  return { agents, internals };
 }

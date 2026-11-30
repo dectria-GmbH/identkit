@@ -1417,13 +1417,16 @@ Calls:
   device session token (see "Device sessions"), checked as `devices.validate` checks it, and
   needs the option `devices` (without it `issue` throws `NotConfiguredError`). It refuses
   `no_source` (unknown, revoked or expired source; a source of a disabled account counts as
-  revoked) and `source_not_allowed` (the audience does not list the kind in `sources`). The kind
-  `agent` is part of the type for a later release; if the audience lists it, `issue` throws
-  `NotConfiguredError` and mints nothing. Reading an interactive session does not count as
+  revoked) and `source_not_allowed` (the audience does not list the kind in `sources`). `"agent"`
+  is an agent token (see "Delegated agents"), checked as `agents.validate` checks it (a refused
+  agent is `no_source`), and needs the option `agents` (without it `issue` throws
+  `NotConfiguredError` and mints nothing). An agent token mints `sub` (the principal) and
+  `act: { sub: <agent id> }`, without `sid`. Reading an interactive session does not count as
   activity: it does not extend the idle timeout; a device token counts as used, as at
-  `devices.validate`. `claims` may be a function; it runs after the source check and receives a
+  `devices.validate`, and an agent token as at `agents.validate`. `claims` may be a function; it runs after the source check and receives a
   copy of the source (`kind`, `accountId`, `sessionId`, `device` with `id` and `platform` for a
-  device source, `expiresAt`), so a claim can name only the source's own session or device. A
+  device source, `agent` with `id`, the scopes still in `allowedScopes` and `ref` for an agent
+  source, `expiresAt`), so a claim can name only the source's own session or device. A
   change to that copy does not change the token's `exp`. If the function awaits I/O, a revoke
   during that wait still gets a token; that is the same exposure as a revoke one second after
   `issue`.
@@ -1441,8 +1444,8 @@ The token:
 
 - Header: `alg` (`EdDSA` or `ES256`), `typ` (the audience's, default `JWT`) and `kid`.
 - Claims: `iss`, `sub` (the account id), `aud` (the audience), `iat`, `exp`, `jti` (16 random
-  bytes), `sid` (the session or device session id) and, from `sign` with an `agentId`, `act: { sub }` (RFC 8693,
-  section 4.1). Your custom claims come first; a custom claim named `iss`, `sub`, `aud`, `exp`,
+  bytes), `sid` (the session or device session id) and, for an agent source or from `sign` with
+  an `agentId`, `act: { sub }` (RFC 8693, section 4.1). Your custom claims come first; a custom claim named `iss`, `sub`, `aud`, `exp`,
   `nbf`, `iat`, `jti`, `sid`, `act` or `cnf` throws `InvalidArgumentError`, and so does a member
   named `__proto__` at any depth.
 - `jti` is the token's identity: key a deny list, a replay cache or a log on `jti`, not on the
@@ -1549,12 +1552,14 @@ token without `sid`, the account named by `sub`) and refuses `source_ended` if i
 live; that costs a store read per call. `checkSource` reads `sid` as an identkit session or device
 session id: a
 token from `sign` with a `sessionId` of your own system always refuses with it. A token with
-`act` throws `NotConfiguredError` under `checkSource`, because delegated agents are not built.
+`act` also needs the agent named by `act.sub` to be live (not revoked, not expired, account
+active) and to act for `sub`; this needs the option `agents` (without it, `NotConfiguredError`),
+and an `agentId` of your own system from `sign` always refuses.
 
 ### Audit
 
 `jwt.issued` is recorded for every token from `issue` and `sign`, with `accountId`, `sessionId`
-(if any), `agentId` (if any), `audience`, `keyId`, `jwtId` and `method` (`session`, `device` or
+(if any), `agentId` (if any), `audience`, `keyId`, `jwtId` and `method` (`session`, `device`, `agent` or
 `subject`).
 It never carries the token, its signature or the custom claims. By default it is strict: the
 event goes to the sink before the token is returned, and if the sink refuses it, the call throws

@@ -1,0 +1,163 @@
+import { describe, expect, it } from "vitest";
+import { createWebCryptoJwtSigner } from "../src/index.js";
+import { setup } from "./helpers.js";
+import { keyPair } from "./jwt-helpers.js";
+
+const ed = keyPair("EdDSA");
+
+const payloadOf = (token: string) =>
+  JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString()) as Record<
+    string,
+    unknown
+  >;
+
+async function agentJwt(expiresInDays = 7) {
+  const t = setup({
+    agents: { prefix: "agt_", allowedScopes: ["jobs:read", "jobs:write"] },
+    jwt: {
+      issuer: "https://id.example.com",
+      signer: createWebCryptoJwtSigner({
+        keys: { a: { alg: "EdDSA", privateKey: ed.pem } },
+        activeKeyId: "a",
+      }),
+      audiences: {
+        sync: { sources: ["session", "agent"] },
+        browser: { sources: ["session"] },
+        service: { sources: ["subject"] },
+      },
+    },
+  });
+  const user = await t.signIn(`jwt-agent-${Math.random().toString(36).slice(2)}@example.org`);
+  const created = await t.ik.agents.create({
+    sessionToken: user.token,
+    name: "helper",
+    scopes: ["jobs:read"],
+    expiresInDays,
+    ref: "grant-3",
+    id: "agent:j1",
+  });
+  if (created.status !== "created") throw new Error(created.status);
+  return { t, user, token: created.token, agent: created.agent };
+}
+
+describe("jwt from agents", () => {
+  it("mints sub (the principal) and act.sub (the agent), no sid; method agent", async () => {
+    const { t, user, token, agent } = await agentJwt();
+    const seen: unknown[] = [];
+    const issued = await t.ik.jwt.issue({
+      audience: "sync",
+      source: { kind: "agent", token },
+      claims: (source) => {
+        seen.push(source);
+        return { scope: source.agent?.scopes.join(" ") ?? "" };
+      },
+    });
+    if (issued.status !== "issued") throw new Error(issued.reason);
+    const payload = payloadOf(issued.token);
+    expect(payload).toMatchObject({
+      sub: user.account.id,
+      act: { sub: "agent:j1" },
+      aud: "sync",
+      scope: "jobs:read",
+    });
+    expect(payload).not.toHaveProperty("sid");
+    expect(seen).toEqual([
+      {
+        kind: "agent",
+        accountId: user.account.id,
+        sessionId: null,
+        device: null,
+        agent: { id: "agent:j1", scopes: ["jobs:read"], ref: "grant-3" },
+        expiresAt: agent.expiresAt,
+      },
+    ]);
+    expect(t.audit.ofType("jwt.issued").at(-1)).toMatchObject({
+      method: "agent",
+      agentId: "agent:j1",
+      accountId: user.account.id,
+    });
+    expect(t.audit.ofType("jwt.issued").at(-1)).not.toHaveProperty("sessionId");
+    // A use of the agent token, as at agents.validate.
+    expect(t.audit.ofType("agent.used")).toHaveLength(1);
+    expect(await t.ik.jwt.issue({ audience: "browser", source: { kind: "agent", token } })).toEqual(
+      { status: "refused", reason: "source_not_allowed" },
+    );
+  });
+
+  it("J3 and J4 for agents: never past the agent's end; a revoked agent or disabled account mints nothing", async () => {
+    const { t, user, token, agent } = await agentJwt(1);
+    t.clock.advanceSeconds(86_400 - 60);
+    const issued = await t.ik.jwt.issue({
+      audience: "sync",
+      source: { kind: "agent", token },
+      ttlSeconds: 300,
+    });
+    if (issued.status !== "issued") throw new Error(issued.reason);
+    expect(issued.expiresAt).toEqual(agent.expiresAt);
+
+    const second = await agentJwt();
+    await second.t.ik.agents.revoke({
+      accountId: second.user.account.id,
+      agentId: second.agent.id,
+      by: "principal",
+    });
+    expect(
+      await second.t.ik.jwt.issue({
+        audience: "sync",
+        source: { kind: "agent", token: second.token },
+      }),
+    ).toEqual({ status: "refused", reason: "no_source" });
+
+    const third = await agentJwt();
+    await third.t.ik.accounts.disable(third.user.account.id);
+    expect(
+      await third.t.ik.jwt.issue({
+        audience: "sync",
+        source: { kind: "agent", token: third.token },
+      }),
+    ).toEqual({ status: "refused", reason: "no_source" });
+    expect(
+      await t.ik.jwt.issue({ audience: "sync", source: { kind: "agent", token: "agt_short" } }),
+    ).toEqual({ status: "refused", reason: "no_source" });
+    expect(user.account.id).toBeTruthy();
+  });
+
+  it("verify with checkSource reads the agent: revoked or of another account is source_ended", async () => {
+    const { t, user, token, agent } = await agentJwt();
+    const issued = await t.ik.jwt.issue({ audience: "sync", source: { kind: "agent", token } });
+    if (issued.status !== "issued") throw new Error(issued.reason);
+    expect(
+      (await t.ik.jwt.verify(issued.token, { audience: "sync", checkSource: true })).status,
+    ).toBe("valid");
+    // A token from sign that names this agent for another account.
+    const other = await t.signIn("jwt-agent-other@example.org");
+    const signed = await t.ik.jwt.sign({
+      audience: "service",
+      subject: { accountId: other.account.id, agentId: agent.id },
+    });
+    if (signed.status !== "issued") throw new Error(signed.reason);
+    expect(await t.ik.jwt.verify(signed.token, { audience: "service", checkSource: true })).toEqual(
+      {
+        status: "refused",
+        reason: "source_ended",
+      },
+    );
+    // An agent id of the consumer's own system.
+    const own = await t.ik.jwt.sign({
+      audience: "service",
+      subject: { accountId: user.account.id, agentId: "agent-of-my-own" },
+    });
+    if (own.status !== "issued") throw new Error(own.reason);
+    expect(await t.ik.jwt.verify(own.token, { audience: "service", checkSource: true })).toEqual({
+      status: "refused",
+      reason: "source_ended",
+    });
+    await t.ik.agents.revoke({ accountId: user.account.id, agentId: agent.id, by: "principal" });
+    expect(await t.ik.jwt.verify(issued.token, { audience: "sync", checkSource: true })).toEqual({
+      status: "refused",
+      reason: "source_ended",
+    });
+    // Without checkSource the token stays valid until it expires (the exposure window).
+    expect((await t.ik.jwt.verify(issued.token, { audience: "sync" })).status).toBe("valid");
+  });
+});

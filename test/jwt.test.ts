@@ -451,7 +451,7 @@ describe("jwt: audiences, lifetime and sources", () => {
     await expect(
       t.ik.jwt.sign({ audience: "sync", subject: { accountId: user.account.id } }),
     ).rejects.toThrow(NotConfiguredError);
-    // Allowed but not built yet: refused loudly, never minted.
+    // Allowed, but without the agents and devices options: refused loudly, never minted.
     await expect(
       t.ik.jwt.issue({ audience: "agents", source: { kind: "agent", token: "x" } }),
     ).rejects.toThrow(/not configured: agents/);
