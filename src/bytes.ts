@@ -108,6 +108,20 @@ export function fromBase64Url(text: string): Uint8Array<ArrayBuffer> | null {
   return output;
 }
 
+/**
+ * True if `text` is base64url in the one form that `toBase64Url` writes: no padding, no `+` or
+ * `/`, and zero unused trailing bits. `fromBase64Url` accepts the other forms of the same bytes;
+ * a check that keys on the text (a JWT string) needs this one.
+ */
+export function isCanonicalBase64Url(text: string): boolean {
+  if (fromBase64Url(text) === null) return false;
+  const last = BASE64URL_INDEX.get(text.charAt(text.length - 1)) ?? 0;
+  // 2 trailing characters carry 4 unused bits, 3 carry 2.
+  if (text.length % 4 === 2) return (last & 0x0f) === 0;
+  if (text.length % 4 === 3) return (last & 0x03) === 0;
+  return true;
+}
+
 /** Lowercase hex, as `Buffer#toString("hex")` writes it. */
 export function toHex(bytes: Uint8Array): string {
   let output = "";

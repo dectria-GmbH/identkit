@@ -193,6 +193,43 @@ describe("createWebCryptoJwtSigner", () => {
     }
   });
 
+  it("refuses a public part of the wrong length, publishedOnly at construction (L4)", async () => {
+    const ed = keyPair("EdDSA");
+    const ec = keyPair("ES256");
+    const short = "AAAA";
+    const long = Buffer.alloc(33).toString("base64url");
+    for (const publicKey of [
+      { ...ed.publicJwk, x: short },
+      { ...ed.publicJwk, x: long },
+    ]) {
+      expect(() =>
+        createWebCryptoJwtSigner({
+          keys: { k: { alg: "EdDSA", privateKey: ed.pem } },
+          activeKeyId: "k",
+          publishedOnly: { old: { alg: "EdDSA", publicKey } },
+        }),
+      ).toThrow(InvalidArgumentError);
+    }
+    for (const publicKey of [
+      { ...ec.publicJwk, x: short },
+      { ...ec.publicJwk, y: short },
+    ]) {
+      expect(() =>
+        createWebCryptoJwtSigner({
+          keys: { k: { alg: "EdDSA", privateKey: ed.pem } },
+          activeKeyId: "k",
+          publishedOnly: { old: { alg: "ES256", publicKey } },
+        }),
+      ).toThrow(InvalidArgumentError);
+    }
+    // A private JWK with a short public part fails at the first use.
+    const signer = createWebCryptoJwtSigner({
+      keys: { k: { alg: "ES256", privateKey: { ...ec.jwk, y: short } } },
+      activeKeyId: "k",
+    });
+    await expect(signer.publicKeys()).rejects.toThrow(InvalidArgumentError);
+  });
+
   it("signs only with keys that hold a private key", async () => {
     const signer = createWebCryptoJwtSigner({
       keys: { k: { alg: "EdDSA", privateKey: keyPair("EdDSA").pem } },

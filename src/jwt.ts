@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AuditEvent } from "./audit.js";
-import { toBase64Url, utf8, type WebCryptoKey } from "./bytes.js";
+import { isCanonicalBase64Url, toBase64Url, utf8, type WebCryptoKey } from "./bytes.js";
 import type { Context } from "./context.js";
 import { randomId } from "./crypto.js";
 import { InvalidArgumentError, NotConfiguredError } from "./errors.js";
@@ -38,6 +38,11 @@ export const RESERVED_JWT_CLAIMS: readonly string[] = [
 const MAX_CLAIM_DEPTH = 32;
 /** Length of a subject id (`accountId`, `sessionId`, `agentId`) passed to `sign`. */
 const MAX_SUBJECT_ID_LENGTH = 256;
+/**
+ * Imported verification keys that `verify` keeps per identkit instance. A signer rotates a few
+ * keys a year; the bound only stops a signer that returns a new key on every call.
+ */
+const MAX_CACHED_KEYS = 64;
 
 /** The kinds of credential a token can be minted from. `subject` is the bare subject of `sign`. */
 export type JwtSourceKind = "session" | "device" | "agent" | "subject";
@@ -313,7 +318,8 @@ function jsonCopy(value: unknown, depth: number): JwtJsonValue {
     }
     const copy: { [member: string]: JwtJsonValue } = {};
     for (const key of Object.keys(value)) {
-      // defineProperty, so a member named __proto__ stays a member.
+      // A verifier that merges claims into an object would change its prototype.
+      if (key === "__proto__") throw new InvalidArgumentError("claims must not use __proto__");
       Object.defineProperty(copy, key, {
         value: jsonCopy(value[key], depth + 1),
         enumerable: true,
@@ -363,17 +369,20 @@ export function createJwt(ctx: Context, sessions: SessionInternals, options: Jwt
     return ttl;
   }
 
-  /** Validates custom claims and returns a JSON copy. */
+  /**
+   * Validates custom claims and returns a JSON copy. Every check runs on the copy, which is read
+   * once: a getter or a Proxy cannot show the checks other members than the token gets.
+   */
   function checkClaims(claims: unknown): JwtClaims {
     if (claims === undefined) return {};
     if (!isRecord(claims)) throw new InvalidArgumentError("claims must be a JSON object");
+    const copy = jsonCopy(claims, 0);
+    if (!isRecord(copy)) throw new InvalidArgumentError("claims must be a JSON object");
     for (const name of RESERVED_JWT_CLAIMS) {
-      if (Object.hasOwn(claims, name)) {
+      if (Object.hasOwn(copy, name)) {
         throw new InvalidArgumentError(`claims must not set the reserved claim "${name}"`);
       }
     }
-    const copy = jsonCopy(claims, 0);
-    if (!isRecord(copy)) throw new InvalidArgumentError("claims must be a JSON object");
     const bytes = utf8(JSON.stringify(copy)).byteLength;
     if (bytes > settings.maxClaimsBytes) {
       throw new InvalidArgumentError(
@@ -465,31 +474,60 @@ export function createJwt(ctx: Context, sessions: SessionInternals, options: Jwt
     };
   }
 
-  /** Imported verification keys by their JWK, so a signer that changes its keys is followed. */
+  /**
+   * Imported verification keys by their public JWK, so a signer that changes its keys is
+   * followed. Least recently used first; at most `MAX_CACHED_KEYS` entries.
+   */
   const imported = new Map<string, Promise<WebCryptoKey>>();
 
-  async function verificationKeys(): Promise<
-    Map<string, { alg: JwtAlgorithm; key: WebCryptoKey }>
-  > {
-    const published = await publishedKeys();
-    const keys = new Map<string, { alg: JwtAlgorithm; key: WebCryptoKey }>();
-    for (const jwk of published) {
-      const cacheKey = JSON.stringify(jwk);
-      let key = imported.get(cacheKey);
-      if (!key) {
-        key = importPublicJwk(jwk);
-        key.catch(() => imported.delete(cacheKey));
-        imported.set(cacheKey, key);
-      }
-      keys.set(jwk.kid, { alg: jwk.alg, key: await key });
+  function importCached(jwk: PublicJwk): Promise<WebCryptoKey> {
+    const cacheKey = JSON.stringify(jwk);
+    let key = imported.get(cacheKey);
+    if (key) {
+      imported.delete(cacheKey);
+    } else {
+      key = importPublicJwk(jwk);
+      key.catch(() => imported.delete(cacheKey));
     }
-    return keys;
+    imported.set(cacheKey, key);
+    for (const oldest of imported.keys()) {
+      if (imported.size <= MAX_CACHED_KEYS) break;
+      imported.delete(oldest);
+    }
+    return key;
   }
 
-  /** The signer's public keys, each rebuilt from its public members only. */
-  async function publishedKeys(): Promise<PublicJwk[]> {
+  /**
+   * The verification key named `kid`, or null if the signer publishes no such key, publishes it
+   * twice, or publishes one that is not a valid public key of its `alg`. Only that key is read
+   * and imported: a broken other key does not stop the verification of this one.
+   */
+  async function verificationKey(
+    kid: string,
+  ): Promise<{ alg: JwtAlgorithm; key: WebCryptoKey } | null> {
+    const listed = await listedKeys();
+    const named = listed.filter((entry) => isRecord(entry) && entry["kid"] === kid);
+    const entry: unknown = named[0];
+    if (named.length !== 1 || !isRecord(entry) || !KEY_ID.test(kid)) return null;
+    const alg = entry["alg"];
+    if (alg !== "EdDSA" && alg !== "ES256") return null;
+    try {
+      const jwk = publicJwkOf(kid, alg, entry);
+      return { alg, key: await importCached(jwk) };
+    } catch {
+      return null;
+    }
+  }
+
+  async function listedKeys(): Promise<unknown[]> {
     const listed: unknown = await signer.publicKeys();
     if (!Array.isArray(listed)) throw new Error("jwt: signer.publicKeys() returned no array");
+    return listed;
+  }
+
+  /** The signer's public keys, each rebuilt from its public members only. Throws for a bad key. */
+  async function publishedKeys(): Promise<PublicJwk[]> {
+    const listed = await listedKeys();
     const seen = new Set<string>();
     return listed.map((entry: unknown) => {
       const kid: unknown = isRecord(entry) ? entry["kid"] : undefined;
@@ -545,13 +583,15 @@ export function createJwt(ctx: Context, sessions: SessionInternals, options: Jwt
       const loaded = await sessions.load(token, "complete");
       if (!loaded) return { status: "refused", reason: "no_source" };
       const view = sessions.view(loaded.record);
+      // Read before the claims function runs; it gets its own Date, so it cannot move exp.
+      const notAfterMs = view.expiresAt.getTime();
       const sourceView: JwtSourceView = {
         kind: "session",
         accountId: view.accountId,
         sessionId: view.id,
         device: null,
         agent: null,
-        expiresAt: view.expiresAt,
+        expiresAt: new Date(notAfterMs),
       };
       const claims =
         typeof claimsInput === "function"
@@ -565,7 +605,7 @@ export function createJwt(ctx: Context, sessions: SessionInternals, options: Jwt
         agentId: null,
         method: "session",
         ttlSeconds,
-        notAfterMs: view.expiresAt.getTime(),
+        notAfterMs,
         claims,
       });
     },
@@ -626,6 +666,11 @@ export function createJwt(ctx: Context, sessions: SessionInternals, options: Jwt
       ruleFor(audience);
       const jwt = decodeJwt(token, maxTokenLength);
       if (!jwt) return { status: "refused", reason: "malformed" };
+      // One token, one string: other encodings of the same bytes would pass a deny list keyed
+      // on the token. (A high-S ECDSA signature still verifies; jti is the token's identity.)
+      if (!token.split(".").every(isCanonicalBase64Url)) {
+        return { status: "refused", reason: "malformed" };
+      }
       const { header, payload } = jwt;
       const kid = header["kid"];
       const headerAlg = header["alg"];
@@ -637,7 +682,7 @@ export function createJwt(ctx: Context, sessions: SessionInternals, options: Jwt
       ) {
         return { status: "refused", reason: "malformed" };
       }
-      const key = (await verificationKeys()).get(kid);
+      const key = await verificationKey(kid);
       if (!key) return { status: "refused", reason: "unknown_key" };
       // The algorithm comes from the key, never from the header: the header must name it.
       if (headerAlg !== key.alg) return { status: "refused", reason: "bad_signature" };

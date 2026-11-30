@@ -49,7 +49,8 @@ export interface JwtSigner {
   /**
    * The public keys to publish, the active key included, as JWK with `kid`, `alg` and
    * `use: "sig"`. Return only public members: identkit publishes what this returns, filtered to
-   * the public members again.
+   * the public members again. identkit calls it on every `verify` and every `jwks()`, so keep
+   * it cheap: cache the list, do not call a key service each time.
    */
   publicKeys(): Promise<PublicJwk[]>;
 }
@@ -101,17 +102,25 @@ const isAlgorithm = (value: unknown): value is JwtAlgorithm =>
 const isBase64Url = (value: unknown): value is string =>
   typeof value === "string" && value !== "" && fromBase64Url(value) !== null;
 
+/** Bytes of an Ed25519 public key and of each P-256 coordinate (RFC 8037, RFC 7518 6.2.1). */
+const COORDINATE_BYTES = 32;
+
+/** True for base64url text of exactly `COORDINATE_BYTES` bytes. */
+const isCoordinate = (value: unknown): value is string =>
+  typeof value === "string" && fromBase64Url(value)?.byteLength === COORDINATE_BYTES;
+
 /**
  * The public JWK of a key with only the public members, in a fixed order. Throws if `jwk` is not
- * a key of `alg`. Never copies `d` or any other member.
+ * a key of `alg`, or if `x` (and `y` for P-256) is not 32 bytes. Never copies `d` or any other
+ * member.
  */
 export function publicJwkOf(kid: string, alg: JwtAlgorithm, jwk: unknown): PublicJwk {
   const { kty, crv } = KEY_TYPE[alg];
-  if (!isObject(jwk) || jwk["kty"] !== kty || jwk["crv"] !== crv || !isBase64Url(jwk["x"])) {
+  if (!isObject(jwk) || jwk["kty"] !== kty || jwk["crv"] !== crv || !isCoordinate(jwk["x"])) {
     throw new InvalidArgumentError(`jwt signer: key "${kid}" is not a ${crv} key for ${alg}`);
   }
   if (alg === "ES256") {
-    if (!isBase64Url(jwk["y"])) {
+    if (!isCoordinate(jwk["y"])) {
       throw new InvalidArgumentError(`jwt signer: key "${kid}" is not a ${crv} key for ${alg}`);
     }
     return { kty, crv, x: jwk["x"], y: jwk["y"], kid, alg, use: "sig" };
@@ -303,7 +312,7 @@ export function createWebCryptoJwtSigner(options: WebCryptoJwtSignerOptions): Jw
     }
   }
 
-  let pending: Promise<Map<string, SigningKey>> | undefined;
+  let pending: Promise<{ imported: Map<string, SigningKey>; published: PublicJwk[] }> | undefined;
   const ready = () => {
     pending ??= (async () => {
       const imported = new Map<string, SigningKey>();
@@ -323,7 +332,14 @@ export function createWebCryptoJwtSigner(options: WebCryptoJwtSignerOptions): Jw
       }
       // The private material is imported; drop the copies (a string cannot be wiped).
       sources.clear();
-      return imported;
+      // The published list, built once: the active key first.
+      const active = imported.get(activeKeyId);
+      const published = [
+        ...(active ? [active.publicJwk] : []),
+        ...[...imported].filter(([kid]) => kid !== activeKeyId).map(([, key]) => key.publicJwk),
+        ...publishedOnly,
+      ];
+      return { imported, published };
     })().catch((error: unknown) => {
       pending = undefined;
       throw error;
@@ -335,23 +351,18 @@ export function createWebCryptoJwtSigner(options: WebCryptoJwtSignerOptions): Jw
     activeKey: () => ({ kid: activeKeyId, alg: activeAlg }),
 
     async sign(kid, data) {
-      const key = (await ready()).get(kid);
+      const key = (await ready()).imported.get(kid);
       if (!key) throw new InvalidArgumentError(`jwt signer: no private key "${kid}"`);
       return new Uint8Array(
         await crypto.subtle.sign(SIGN[key.alg], key.privateKey, new Uint8Array(data)),
       );
     },
 
+    // identkit calls this on every verify and jwks(); the list is built once in ready().
     async publicKeys() {
-      const imported = await ready();
-      const active = imported.get(activeKeyId);
-      const ordered = [
-        ...(active ? [active.publicJwk] : []),
-        ...[...imported].filter(([kid]) => kid !== activeKeyId).map(([, key]) => key.publicJwk),
-        ...publishedOnly,
-      ];
+      const { published } = await ready();
       // Fresh objects, so a caller cannot change what the next call returns.
-      return ordered.map((jwk) => publicJwkOf(jwk.kid, jwk.alg, jwk));
+      return published.map((jwk) => ({ ...jwk }));
     },
   };
 }
