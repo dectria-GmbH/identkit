@@ -228,18 +228,22 @@ describe("oidc sign-in", () => {
     expect(await t.signInWith("microsoft", msClaims("a@fabrikam.example", { acct: 1 }))).toEqual(
       refusedAsGuest,
     );
-    // A SAML-federated guest has no xms_edov; its preferred_username is not a tenant UPN.
+    // A SAML-federated guest has no xms_edov; its preferred_username is not a tenant UPN. Its
+    // idp is not a Microsoft STS URI, so identkit cannot classify it: refused apart.
     const federatedGuest = msClaims("unused@fabrikam.example", {
       xms_edov: false,
       idp: "https://adfs.fabrikam.example/adfs/services/trust",
       preferred_username: "boss@contoso.example",
     });
-    expect(await t.signInWith("microsoft", federatedGuest)).toEqual(refusedAsGuest);
+    expect(await t.signInWith("microsoft", federatedGuest)).toEqual({
+      status: "refused",
+      reason: "unclassified_idp",
+    });
     expect(t.audit.ofType("oidc.binding_refused").map((e) => e.reason)).toEqual([
       "consumer_tenant",
       "guest_account",
       "guest_account",
-      "guest_account",
+      "unclassified_idp",
     ]);
     // A member: idp absent, equal to iss, or the STS URI of its own tenant.
     for (const idp of [undefined, `https://login.microsoftonline.com/${TENANT}/v2.0`]) {
@@ -264,6 +268,111 @@ describe("oidc sign-in", () => {
     expect(bound.account.email).toBe("g@fabrikam.example");
     // Never by preferred_username for a guest, even with upnAsAddress.
     expect(await open.signInWith("microsoft", federatedGuest)).toEqual({
+      status: "refused",
+      reason: "unverified_address",
+    });
+  });
+
+  it("rule: acct 0 or 1 classifies a Microsoft subject before idp", async () => {
+    const t = await oidcSetup({ microsoftTenant: TENANT });
+    const foreignIdp = `https://sts.windows.net/${OTHER_TENANT}/`;
+    const adfsIdp = "https://adfs.contoso.example/adfs/services/trust";
+    // acct 0 is a member, also with an idp of another tenant or an unknown form.
+    for (const [acct, idp] of [
+      [0, foreignIdp],
+      ["0", adfsIdp],
+    ] as const) {
+      const email = `m${guid()}@contoso.example`;
+      const result = await t.signInWith("microsoft", msClaims(email, { acct, idp }));
+      if (result.status !== "signed_in") throw new Error(`${String(acct)}: ${result.status}`);
+      expect(result.account.email).toBe(email);
+    }
+    // acct 1 is a guest, also with the STS URI of the token's own tenant.
+    for (const acct of [1, "1"]) {
+      const claims = msClaims(`g${guid()}@contoso.example`, {
+        acct,
+        idp: `https://sts.windows.net/${TENANT}/`,
+      });
+      expect(await t.signInWith("microsoft", claims), String(acct)).toEqual({
+        status: "refused",
+        reason: "guest_account",
+      });
+    }
+    // Any other acct value is ignored: idp decides.
+    for (const acct of [2, true, "member", null]) {
+      const label = JSON.stringify(acct);
+      const unknown = msClaims(`u${guid()}@contoso.example`, { acct, idp: adfsIdp });
+      expect(await t.signInWith("microsoft", unknown), label).toEqual({
+        status: "refused",
+        reason: "unclassified_idp",
+      });
+      const foreign = msClaims(`f${guid()}@contoso.example`, { acct, idp: foreignIdp });
+      expect(await t.signInWith("microsoft", foreign), label).toEqual({
+        status: "refused",
+        reason: "guest_account",
+      });
+      const member = msClaims(`m${guid()}@contoso.example`, { acct });
+      expect((await t.signInWith("microsoft", member)).status, label).toBe("signed_in");
+    }
+  });
+
+  it("rule: a personal Microsoft account never binds, also with acct 0", async () => {
+    const open = await oidcSetup({ microsoft: { allowGuests: true } });
+    for (const overrides of [
+      { acct: 0, idp: "live.com" },
+      { acct: "0", idp: `https://sts.windows.net/${MICROSOFT_CONSUMER_TENANT_ID}/` },
+      { acct: 0, tid: MICROSOFT_CONSUMER_TENANT_ID },
+    ]) {
+      const email = `p${guid()}@mail.example`;
+      const label = JSON.stringify(overrides);
+      expect(await open.signInWith("microsoft", msClaims(email, overrides)), label).toEqual({
+        status: "refused",
+        reason: "consumer_tenant",
+      });
+      expect(await open.ik.accounts.findByEmail(email), label).toBeNull();
+    }
+  });
+
+  it("rule: an idp that identkit cannot classify refuses unclassified_idp", async () => {
+    const t = await oidcSetup({ microsoftTenant: TENANT, microsoft: { upnAsAddress: true } });
+    const unknownIdps = [
+      "https://adfs.contoso.example/adfs/services/trust",
+      "google.com",
+      `http://sts.windows.net/${TENANT}/`,
+      "https://sts.windows.net/not-a-tenant/",
+      `https://sts.example/${TENANT}/`,
+      42,
+    ];
+    for (const idp of unknownIdps) {
+      const email = `u${guid()}@contoso.example`;
+      const label = String(idp);
+      expect(await t.signInWith("microsoft", msClaims(email, { idp })), label).toEqual({
+        status: "refused",
+        reason: "unclassified_idp",
+      });
+      expect(await t.ik.accounts.findByEmail(email), label).toBeNull();
+    }
+    expect(t.audit.ofType("oidc.binding_refused").at(-1)?.reason).toBe("unclassified_idp");
+
+    // allowGuests treats it like a guest: it binds by email with xms_edov true, never by
+    // preferred_username.
+    const open = await oidcSetup({
+      microsoftTenant: TENANT,
+      microsoft: { upnAsAddress: true, allowGuests: true },
+    });
+    const adfsIdp = unknownIdps[0];
+    const bound = await open.signInWith(
+      "microsoft",
+      msClaims("fed@contoso.example", { idp: adfsIdp }),
+    );
+    if (bound.status !== "signed_in") throw new Error(bound.status);
+    expect(bound.account.email).toBe("fed@contoso.example");
+    const upnOnly = msClaims("unused@contoso.example", {
+      idp: adfsIdp,
+      xms_edov: undefined,
+      preferred_username: "upn.fed@contoso.example",
+    });
+    expect(await open.signInWith("microsoft", upnOnly)).toEqual({
       status: "refused",
       reason: "unverified_address",
     });

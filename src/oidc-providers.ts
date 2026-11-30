@@ -42,7 +42,10 @@ export interface ProviderIdentity {
   /** The provider-verified address, or why the subject cannot bind by address. */
   address:
     | { ok: true; email: string }
-    | { ok: false; reason: "unverified_address" | "consumer_tenant" | "guest_account" };
+    | {
+        ok: false;
+        reason: "unverified_address" | "consumer_tenant" | "guest_account" | "unclassified_idp";
+      };
 }
 
 export type IdentifyResult =
@@ -225,8 +228,10 @@ export interface MicrosoftProviderOptions extends CommonOptions {
    * Let a guest account (a user homed in another tenant or at another identity provider, signed
    * in to the authority tenant) bind by its `email` with `xms_edov` true. Default false: a guest
    * never binds by address. A guest with a link (for example an imported one) signs in either way.
-   * An invited personal Microsoft account (`idp` `live.com` or the consumer tenant) never binds,
-   * also with this option (`consumer_tenant`).
+   * A token with an `idp` that identkit cannot classify (`unclassified_idp`) is treated like a
+   * guest's: this option lets it bind by the same rule. An invited personal Microsoft account
+   * (`idp` `live.com` or the consumer tenant) never binds, also with this option
+   * (`consumer_tenant`).
    */
   allowGuests?: boolean;
   /** Default `select_account`; null sends no prompt. */
@@ -293,12 +298,17 @@ export function microsoftProvider(options: MicrosoftProviderOptions): OidcProvid
         let address: ProviderIdentity["address"];
         const email = emailClaim(claims);
         const upn = claims["preferred_username"];
-        const guest = isMicrosoftGuest(claims, tenantId);
-        // A personal account never binds, also when invited as a guest into a work tenant.
+        const membership = microsoftMembership(claims, tenantId);
+        // An unclassified idp is treated like a guest: no binding by preferred_username.
+        const guest = membership !== "member";
+        // A personal account never binds, also when invited as a guest into a work tenant and
+        // also with acct 0. This check comes first.
         if (consumer || isPersonalMicrosoftIdp(claims["idp"])) {
           address = { ok: false, reason: "consumer_tenant" };
-        } else if (guest && !allowGuests) {
+        } else if (membership === "guest" && !allowGuests) {
           address = { ok: false, reason: "guest_account" };
+        } else if (membership === "unclassified" && !allowGuests) {
+          address = { ok: false, reason: "unclassified_idp" };
         } else if (email !== null && claimTrue(claims["xms_edov"])) {
           address = { ok: true, email };
         } else if (!guest && upnAsAddress && typeof upn === "string" && upn.includes("@")) {
@@ -324,29 +334,45 @@ export function microsoftProvider(options: MicrosoftProviderOptions): OidcProvid
 }
 
 /**
- * True if the token is of a guest: a user who is not homed in the token's tenant. Microsoft's ID
- * token reference: `idp` "is identical to the value of the issuer claim unless the user account
- * isn't in the same tenant as the issuer - guests, for instance"; a missing `idp` means `iss`.
- * For an invited personal account it may be `live.com`. The optional claim `acct` is 1 for a
- * guest. An `idp` that is not a Microsoft STS URI of the token's own tenant counts as a guest,
- * so an unknown form fails closed.
+ * Whether the subject of a Microsoft token is a member of the token's tenant, a guest, or
+ * neither identkit can tell. The caller checks personal accounts before this.
+ *
+ * 1. The optional claim `acct`, if it is 0 or 1 (number or string). Microsoft's optional claims
+ *    reference (https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims-reference,
+ *    claim `acct`): "If the user is a member of the tenant, the value is `0`. If they're a guest,
+ *    the value is `1`." Any other value (for example 2 or `true`) is not documented, so identkit
+ *    ignores it and goes on with `idp`.
+ * 2. `idp` absent or equal to `iss`: member. Microsoft's ID token reference: `idp` "is identical
+ *    to the value of the issuer claim unless the user account isn't in the same tenant as the
+ *    issuer - guests, for instance"; a missing `idp` means `iss`.
+ * 3. `idp` an https Microsoft STS URI (host `sts.windows.net` or `login.microsoftonline.com`)
+ *    whose first path segment is a tenant id: member if it is the token's own tenant, guest if it
+ *    is another tenant.
+ * 4. Any other `idp` (another host, plain http, no tenant id, not a string): unclassified. Such a
+ *    token is refused like a guest's (fail closed), but with its own reason, because Microsoft does
+ *    not document the `idp` of a member of a federated domain.
  */
-function isMicrosoftGuest(claims: Record<string, unknown>, tenantId: string): boolean {
+function microsoftMembership(
+  claims: Record<string, unknown>,
+  tenantId: string,
+): "member" | "guest" | "unclassified" {
   const acct = claims["acct"];
-  if (acct === 1 || acct === "1") return true;
+  if (acct === 0 || acct === "0") return "member";
+  if (acct === 1 || acct === "1") return "guest";
   const idp = claims["idp"];
-  if (idp === undefined || idp === claims["iss"]) return false;
-  if (typeof idp !== "string") return true;
+  if (idp === undefined || idp === claims["iss"]) return "member";
+  if (typeof idp !== "string") return "unclassified";
   let url: URL;
   try {
     url = new URL(idp);
   } catch {
-    return true;
+    return "unclassified";
   }
   const stsHost =
     url.hostname === "sts.windows.net" || url.hostname === "login.microsoftonline.com";
   const firstSegment = url.pathname.split("/")[1]?.toLowerCase();
-  return !(url.protocol === "https:" && stsHost && firstSegment === tenantId);
+  if (url.protocol !== "https:" || !stsHost || !isGuid(firstSegment)) return "unclassified";
+  return firstSegment === tenantId ? "member" : "guest";
 }
 
 /**
