@@ -229,7 +229,9 @@ export interface MicrosoftProviderOptions extends CommonOptions {
    * in to the authority tenant) bind by its `email` with `xms_edov` true. Default false: a guest
    * never binds by address. A guest with a link (for example an imported one) signs in either way.
    * A token with an `idp` that identkit cannot classify (`unclassified_idp`) is treated like a
-   * guest's: this option lets it bind by the same rule. An invited personal Microsoft account
+   * guest's: this option lets it bind by the same rule. Exception: with the optional claim `acct`
+   * 0, such a token binds by `email` with `xms_edov` true also without this option (see the
+   * README, binding rule 3). An invited personal Microsoft account
    * (`idp` `live.com` or the consumer tenant) never binds, also with this option
    * (`consumer_tenant`).
    */
@@ -338,6 +340,16 @@ export function microsoftProvider(options: MicrosoftProviderOptions): OidcProvid
   );
 }
 
+/**
+ * `idp` values of users homed at an identity provider outside Microsoft Entra: Google, Facebook
+ * and email one-time passcode. They come from the Identities values on Microsoft's B2B user
+ * properties page (https://learn.microsoft.com/en-us/entra/external-id/user-properties), which
+ * lists `google.com`, `facebook.com` and `mail`. That the `idp` claim carries the same value is
+ * identkit's inference. Compared exactly, but without regard to ASCII case: a match makes the
+ * subject a guest, also with `acct` 0, so a wider match can only refuse more.
+ */
+const EXTERNAL_GUEST_IDPS: ReadonlySet<string> = new Set(["google.com", "facebook.com", "mail"]);
+
 /** The two Microsoft STS URI shapes that identkit recognises in `idp`, as prefix and suffix. */
 const STS_SHAPES: readonly (readonly [string, string])[] = [
   ["https://sts.windows.net/", "/"],
@@ -385,7 +397,9 @@ function stsTenantOf(idp: string): string | null {
  *    Microsoft's ID token reference: `idp` "is identical to the value of the issuer claim unless
  *    the user account isn't in the same tenant as the issuer - guests, for instance"; a missing
  *    `idp` means `iss`.
- * 4. Any other `idp`: `acct_member` if `acct` is 0 (number or string), else unclassified.
+ * 4. `idp` exactly `google.com`, `facebook.com` or `mail` (ASCII case ignored): guest, also with
+ *    `acct` 0. See `EXTERNAL_GUEST_IDPS`.
+ * 5. Any other `idp`: `acct_member` if `acct` is 0 (number or string), else unclassified.
  *
  * `acct`: Microsoft's optional claims reference
  * (https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims-reference, claim
@@ -406,6 +420,7 @@ function microsoftMembership(
   if (idp === undefined || idp === claims["iss"]) return "member";
   const stsTenant = typeof idp === "string" ? stsTenantOf(idp) : null;
   if (stsTenant !== null) return stsTenant === tenantId ? "member" : "guest";
+  if (typeof idp === "string" && EXTERNAL_GUEST_IDPS.has(idp.toLowerCase())) return "guest";
   return acct === 0 || acct === "0" ? "acct_member" : "unclassified";
 }
 

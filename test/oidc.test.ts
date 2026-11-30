@@ -377,6 +377,10 @@ describe("oidc sign-in", () => {
       `https://login.microsoftonline.com/${TENANT}/`,
       `https://login.microsoftonline.com/${TENANT}/v2.0/`,
       `https://sts.windows.net.evil.example/${TENANT}/`,
+      // Extra path segments around the own tenant id.
+      `https://sts.windows.net/${TENANT}/x/`,
+      `https://sts.windows.net/${TENANT}//`,
+      `https://login.microsoftonline.com/${TENANT}/x/v2.0`,
     ];
     for (const idp of lookAlikes) {
       const email = `l${guid()}@contoso.example`;
@@ -396,6 +400,56 @@ describe("oidc sign-in", () => {
         idp,
       ).toEqual({ status: "refused", reason: "unclassified_idp" });
     }
+  });
+
+  it("rule: an STS URI of another tenant is a guest in both shapes", async () => {
+    const t = await oidcSetup({ microsoftTenant: TENANT });
+    for (const idp of [
+      `https://sts.windows.net/${OTHER_TENANT}/`,
+      `https://login.microsoftonline.com/${OTHER_TENANT}/v2.0`,
+    ]) {
+      expect(
+        await t.signInWith("microsoft", msClaims(`o${guid()}@x.example`, { idp })),
+        idp,
+      ).toEqual({ status: "refused", reason: "guest_account" });
+    }
+  });
+
+  it("rule: google.com, facebook.com and mail are guests, also with acct 0", async () => {
+    const t = await oidcSetup({ microsoftTenant: TENANT, microsoft: { upnAsAddress: true } });
+    for (const idp of ["google.com", "facebook.com", "mail", "Google.COM", "MAIL"]) {
+      for (const acct of [0, "0", undefined]) {
+        const email = `e${guid()}@gmail.example`;
+        const label = `${idp} ${String(acct)}`;
+        const claims = msClaims(email, { idp, acct, xms_edov: true });
+        expect(await t.signInWith("microsoft", claims), label).toEqual({
+          status: "refused",
+          reason: "guest_account",
+        });
+        expect(await t.ik.accounts.findByEmail(email), label).toBeNull();
+      }
+    }
+    // With allowGuests such a guest binds by its verified email, never by preferred_username.
+    const open = await oidcSetup({
+      microsoftTenant: TENANT,
+      microsoft: { upnAsAddress: true, allowGuests: true },
+    });
+    const bound = await open.signInWith(
+      "microsoft",
+      msClaims("otp.person@gmail.example", { idp: "google.com", acct: 0 }),
+    );
+    if (bound.status !== "signed_in") throw new Error(bound.status);
+    expect(bound.account.email).toBe("otp.person@gmail.example");
+    const upnOnly = msClaims("unused@gmail.example", {
+      idp: "mail",
+      acct: 0,
+      xms_edov: undefined,
+      preferred_username: "upn.otp@gmail.example",
+    });
+    expect(await open.signInWith("microsoft", upnOnly)).toEqual({
+      status: "refused",
+      reason: "unverified_address",
+    });
   });
 
   it("rule: a personal Microsoft account never binds, also with acct 0", async () => {
@@ -419,7 +473,8 @@ describe("oidc sign-in", () => {
     const t = await oidcSetup({ microsoftTenant: TENANT, microsoft: { upnAsAddress: true } });
     const unknownIdps = [
       "https://adfs.contoso.example/adfs/services/trust",
-      "google.com",
+      "google.com.example",
+      "gmail",
       `http://sts.windows.net/${TENANT}/`,
       "https://sts.windows.net/not-a-tenant/",
       `https://sts.example/${TENANT}/`,
