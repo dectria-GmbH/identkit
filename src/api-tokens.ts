@@ -1,10 +1,23 @@
 import { z } from "zod";
-import { sha256, toHex, utf8 } from "./bytes.js";
 import { addSeconds } from "./clock.js";
 import type { Context } from "./context.js";
-import { digestsEqual, randomId, randomToken } from "./crypto.js";
+import { randomId, randomToken } from "./crypto.js";
 import type { AuditEvent } from "./audit.js";
 import { InvalidArgumentError, NotConfiguredError, OperationRolledBackError } from "./errors.js";
+import {
+  allowedScopesSchema,
+  checkTokenName,
+  checkTokenScopes,
+  emitBestEffort,
+  isPrefixedToken,
+  legacyDigest,
+  matchStoredToken,
+  requireDate,
+  requireId,
+  SHA256_HEX,
+  tokenPrefixSchema,
+  unique,
+} from "./token-parts.js";
 import type {
   ApiTokenDigestAlgorithm,
   ApiTokenRecord,
@@ -13,25 +26,6 @@ import type {
 } from "./storage/types.js";
 
 const DAY_SECONDS = 86_400;
-/** Characters after the prefix: base64url of 32 random bytes. */
-const TOKEN_BODY = /^[A-Za-z0-9_-]{43}$/;
-const TOKEN_BODY_LENGTH = 43;
-const SHA256_HEX = /^[0-9a-f]{64}$/;
-/**
- * At most 64 characters. None of them is a control character, a format character (Cf: bidi
- * controls such as U+202E, zero-width characters), a lone surrogate, or a line or paragraph
- * separator: an admin UI must show the name as it reads.
- */
-const NAME = /^[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]{1,64}$/u;
-/**
- * Characters that show nothing: white space and space separators (U+00A0 among them), the
- * combining grapheme joiner U+034F, the Hangul fillers U+115F, U+1160, U+3164 and U+FFA0, and
- * the blank braille pattern U+2800. A name needs at least one character outside this set.
- */
-const BLANK = /[\p{White_Space}\p{Z}\u034F\u115F\u1160\u2800\u3164\uFFA0]/gu;
-
-const unique = (values: readonly unknown[]) => new Set(values).size === values.length;
-
 /**
  * Options of `createIdentkit({ apiTokens })`. Every value but `prefix` and `allowedScopes` has a
  * default; see the README section "Personal API tokens".
@@ -42,17 +36,12 @@ export const apiTokenOptionsSchema = z
      * Starts every token, for example `pat_`. A letter, then letters, digits or `_`, at most 32
      * characters. A distinct prefix lets secret scanners find leaked tokens.
      */
-    prefix: z
-      .string()
-      .regex(/^[A-Za-z][A-Za-z0-9_]{0,31}$/, "prefix must be a letter, then [A-Za-z0-9_]"),
+    prefix: tokenPrefixSchema,
     /**
      * The scopes a token may carry. Opaque strings for identkit: 1 to 128 visible ASCII
      * characters, no space. `verify` returns only the stored scopes that are still listed.
      */
-    allowedScopes: z
-      .array(z.string().regex(/^[\x21-\x7e]{1,128}$/, "scope must be visible ASCII, no space"))
-      .min(1)
-      .refine(unique, { message: "allowedScopes must not repeat a scope" }),
+    allowedScopes: allowedScopesSchema,
     /** Lifetimes that `create` accepts, in days. Default 7, 30 and 90. */
     allowedExpiryDays: z
       .array(z.number().int().min(1).max(3650))
@@ -256,34 +245,6 @@ function toView(record: ApiTokenRecord): ApiTokenView {
   };
 }
 
-function requireId(value: unknown, what: string): string {
-  if (typeof value !== "string" || value === "") {
-    throw new InvalidArgumentError(`${what} must be a non-empty string`);
-  }
-  return value;
-}
-
-function requireDate(value: unknown, what: string): Date {
-  if (!(value instanceof Date) || !Number.isFinite(value.getTime())) {
-    throw new InvalidArgumentError(`${what} must be a valid Date`);
-  }
-  return value;
-}
-
-function checkName(value: unknown): string {
-  if (typeof value !== "string" || !NAME.test(value) || value.replace(BLANK, "") === "") {
-    throw new InvalidArgumentError(
-      "name must have 1 to 64 characters, not all blank, and no control, format or separator characters",
-    );
-  }
-  return value;
-}
-
-/** The legacy digest: unkeyed SHA-256 hex of the whole token. */
-async function legacyDigest(token: string): Promise<string> {
-  return toHex(await sha256(utf8(token)));
-}
-
 /**
  * Revokes every token of the account if the store has API tokens, also when the `apiTokens`
  * option is not set (tokens from an earlier configuration must end too). Returns their ids.
@@ -331,29 +292,10 @@ export function createApiTokens(ctx: Context, options: ApiTokenOptions): ApiToke
 
   const keyedDigest = (token: string) => hasher.digest("api-token", token);
 
-  function isTokenShaped(value: unknown): value is string {
-    return (
-      typeof value === "string" &&
-      value.length === settings.prefix.length + TOKEN_BODY_LENGTH &&
-      value.startsWith(settings.prefix) &&
-      TOKEN_BODY.test(value.slice(settings.prefix.length))
-    );
-  }
+  const isTokenShaped = (value: unknown): value is string =>
+    isPrefixedToken(settings.prefix, value);
 
-  function checkScopes(value: unknown): string[] {
-    if (!Array.isArray(value) || value.length === 0) {
-      throw new InvalidArgumentError("scopes must be a non-empty array");
-    }
-    const scopes: string[] = [];
-    for (const scope of value) {
-      if (typeof scope !== "string" || !allowedScopes.has(scope)) {
-        throw new InvalidArgumentError("scopes must come from allowedScopes");
-      }
-      scopes.push(scope);
-    }
-    if (!unique(scopes)) throw new InvalidArgumentError("scopes must not repeat a scope");
-    return scopes;
-  }
+  const checkScopes = (value: unknown) => checkTokenScopes(value, allowedScopes);
 
   /**
    * Records the event of a new token. If the sink refuses it, the token goes again and the call
@@ -378,15 +320,7 @@ export function createApiTokens(ctx: Context, options: ApiTokenOptions): ApiToke
    * a refusal must not fail every request that a token authenticates while the sink is down.
    */
   async function emitUsed(event: AuditEvent): Promise<void> {
-    try {
-      await ctx.emit(event);
-    } catch (error) {
-      try {
-        await settings.onAuditError?.(error, event);
-      } catch {
-        // Dropped: the handler is a report channel, not a gate.
-      }
-    }
+    await emitBestEffort(ctx, event, settings.onAuditError);
   }
 
   /** The account must exist and be active. */
@@ -402,7 +336,7 @@ export function createApiTokens(ctx: Context, options: ApiTokenOptions): ApiToke
         throw new InvalidArgumentError("create needs an input object");
       }
       const accountId = requireId(input.accountId, "accountId");
-      const name = checkName(input.name);
+      const name = checkTokenName(input.name);
       const scopes = checkScopes(input.scopes);
       const days: unknown = input.expiresInDays;
       if (typeof days !== "number" || !settings.allowedExpiryDays.includes(days)) {
@@ -452,19 +386,11 @@ export function createApiTokens(ctx: Context, options: ApiTokenOptions): ApiToke
       // while its legacy copy is revoked or belongs to another account.
       const legacy = await legacyDigest(token);
       const found = await store.findByDigests([keyed, legacy]);
-      // The read matched by digest; compare again in constant time, each row against the
-      // digest of its own algorithm, so a row can match only the way it was stored.
-      const matches = found.filter(({ record }) => {
-        const algorithm: ApiTokenDigestAlgorithm = record.digestAlgorithm;
-        if (algorithm === "hmac-sha256") return digestsEqual(record.digest, keyed);
-        return digestsEqual(record.digest, legacy);
-      });
-      const [match, ...others] = matches;
-      if (!match) return { status: "refused", reason: "unknown" };
-      // One token stored twice (a legacy and a keyed import): the rows can differ in account,
-      // scopes and state, and a store returns them in no defined order. Fail closed.
-      if (others.length > 0) return { status: "refused", reason: "ambiguous" };
-      const { record, accountStatus } = match;
+      // The read matched by digest; `matchStoredToken` compares again in constant time and
+      // refuses one token stored twice (a legacy and a keyed import) as `ambiguous`.
+      const matched = matchStoredToken(found, keyed, legacy);
+      if (matched.status !== "match") return { status: "refused", reason: matched.status };
+      const { record, accountStatus } = matched.lookup;
       // A lone legacy row counts only while the operator accepts legacy digests.
       if (record.digestAlgorithm === "sha256" && !settings.acceptLegacyDigests) {
         return { status: "refused", reason: "unknown" };
@@ -529,7 +455,7 @@ export function createApiTokens(ctx: Context, options: ApiTokenOptions): ApiToke
         throw new InvalidArgumentError("import needs an input object");
       }
       const accountId = requireId(input.accountId, "accountId");
-      const name = checkName(input.name);
+      const name = checkTokenName(input.name);
       const scopes = checkScopes(input.scopes);
       const expiresAt = requireDate(input.expiresAt, "expiresAt");
       const now = clock.now();
