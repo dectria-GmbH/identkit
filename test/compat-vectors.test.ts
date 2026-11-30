@@ -62,6 +62,8 @@ describe("compatibility with values stored by identkit 0.1.1", () => {
       "oauth-refresh-ref": true,
       "oauth-refresh-token": true,
       "oauth-registration-address": true,
+      "device-session-token": true,
+      "device-proof-challenge": true,
     };
     const covered = new Set([...DIGESTS, ...LATER_DIGESTS].map(([purpose]) => purpose));
     expect([...covered].toSorted()).toEqual(Object.keys(purposes).toSorted());

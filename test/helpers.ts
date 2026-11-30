@@ -5,6 +5,7 @@ import {
   createMemoryStore,
   type AllSessionsRevokedHook,
   type ApiTokenOptions,
+  type DeviceOptions,
   type JwtOptions,
   type OAuthOptions,
   type OidcOptions,
@@ -94,6 +95,7 @@ export interface SetupOptions {
   apiTokens?: ApiTokenOptions;
   oauth?: OAuthOptions;
   jwt?: JwtOptions;
+  devices?: DeviceOptions;
 }
 
 export function setup(options: SetupOptions = {}) {
@@ -123,6 +125,7 @@ export function setup(options: SetupOptions = {}) {
     ...(options.apiTokens ? { apiTokens: options.apiTokens } : {}),
     ...(options.oauth ? { oauth: options.oauth } : {}),
     ...(options.jwt ? { jwt: options.jwt } : {}),
+    ...(options.devices ? { devices: options.devices } : {}),
   });
   const authenticator = createSoftwareAuthenticator({
     origin: ORIGIN,

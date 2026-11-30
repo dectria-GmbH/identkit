@@ -15,6 +15,7 @@ import {
 import type { IdentkitStore, SessionRecord } from "../../src/storage/types.js";
 import { hashPayload } from "../../src/index.js";
 import { mfaPolicy, setup } from "../helpers.js";
+import { deviceRow } from "../device-helpers.js";
 import { runStoreContract } from "../store-contract.js";
 import { runStoreFlows } from "../store-flows.js";
 import { oauthRowsAfterAccountDelete } from "../oauth-helpers.js";
@@ -106,6 +107,23 @@ describe("d1", { timeout: 30_000 }, () => {
 
   runStoreContract("d1", () => requireStore());
   runStoreFlows("d1", requireStore);
+
+  it("D18: deleting an account row removes its device sessions", async () => {
+    const db = requireDb();
+    const s = requireStore();
+    const devices = s.deviceSessions;
+    if (!devices) throw new Error("store has no deviceSessions");
+    const account = accountAt("d18-account");
+    await s.accounts.insert(account);
+    const row = deviceRow(account.id, "d18-digest", T0);
+    const options = { maxLive: 10, at: T0, idleSince: null, exclusiveDeviceId: false };
+    expect((await devices.insert(row, options)).status).toBe("inserted");
+    // The control: the row exists before the delete.
+    expect((await s.sessions.findById(row.id))?.kind).toBe("device");
+    await db.prepare("DELETE FROM identkit_accounts WHERE id = ?1").bind(account.id).run();
+    expect(await s.sessions.findById(row.id)).toBeNull();
+    expect(await devices.findByAnyDigest("d18-digest")).toBeNull();
+  });
 
   it("oauth row 28: deleting an account row removes its grants, access tokens and codes", async () => {
     const db = requireDb();

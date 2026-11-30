@@ -160,7 +160,7 @@ export const DIGESTS: [string, string, string][] = [
 
 /**
  * [purpose, value, digest] for createHmacHasher(HASH_KEY), for the purposes added after 0.1.1:
- * personal API tokens and the OAuth server. Computed with node:crypto HMAC-SHA-256 over
+ * personal API tokens, the OAuth server and device sessions. Computed with node:crypto HMAC-SHA-256 over
  * `${purpose}\u0000${value}` (the 0.1.1 rule, checked against DIGESTS above), not with identkit.
  * Fixed from the release that adds them on; do not regenerate.
  */
@@ -308,6 +308,52 @@ export const LATER_DIGESTS: [string, string, string][] = [
     "lone \ud800 surrogate",
     "055cdab2c8dbccab4b08f2566dfc3836c661c937c33a3a19d06f6d0200f35fa9",
   ],
+  ["device-session-token", "", "5d189ae58243521b01a90d7d189ed02ed7b3733456d4dfdd2c47664041d18e17"],
+  [
+    "device-session-token",
+    "123456",
+    "5837c38a0e5d2b84bde15bc8f4a301e1b166f4db549205b1f05a64c9740fcfbf",
+  ],
+  [
+    "device-session-token",
+    "person@example.org",
+    "7ffc09aad564d8c102c3cdc72f1ab76c317eab91a689770e595863571e6a37dd",
+  ],
+  [
+    "device-session-token",
+    "Grüße 🔑 \u0000 end",
+    "a5e7b88d9be1ac97c4150df5e4744824f6a897f1fa1265fe411db65adfe169f0",
+  ],
+  [
+    "device-session-token",
+    "lone \ud800 surrogate",
+    "3957b85dbdd1ac82a6caf74d500d64581e092ae617084a381af880fe459db62d",
+  ],
+  [
+    "device-proof-challenge",
+    "",
+    "cd5d0a2d7eb92c036e24054eddd6cc4911a9beb966ccca529655a33c7760d22c",
+  ],
+  [
+    "device-proof-challenge",
+    "123456",
+    "b0f83c1878e807dd15ba80b1f16462c2ea18dee99141688f5f21b1a2fb35aea7",
+  ],
+  [
+    "device-proof-challenge",
+    "person@example.org",
+    "f2b1ab03ebace801ee65b803f6d19e11a61fcb84a0161a0342296a12d7d9d516",
+  ],
+  [
+    "device-proof-challenge",
+    "Grüße 🔑 \u0000 end",
+    "4648a7c0de2341613dae8d77678bd1a7a649d24f362169e7b6f21d5d706bfcdc",
+  ],
+  [
+    "device-proof-challenge",
+    "lone \ud800 surrogate",
+    "d93b518e2e0ee13bd0f37eaf7922d8a398c78dcc0e8e271e68029affb46a2637",
+  ],
 ];
 
 /** [plaintext hex, context, sealed] for createAesGcmSealer({ k1, old }). */
@@ -357,3 +403,10 @@ export const APPROVAL_CHALLENGES: [string, string, string, string][] = [
     "iv-DzjO4su3htLYEbbm5iOKg3VYR60qzLHDhcZvjdYg",
   ],
 ];
+
+/**
+ * The session token shape check of the released identkit 0.2.0: `TOKEN_PATTERN` of
+ * `isTokenShaped` in src/crypto.ts at tag v0.2.0. Every device session token must fail it, so a
+ * rollback to 0.2.x never reads a device token as an interactive session. Do not change.
+ */
+export const RELEASED_SESSION_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;

@@ -321,6 +321,34 @@ export function runStoreFlows(name: string, store: () => IdentkitStore) {
     }
   });
 
+  it(`flows: device sessions, one live session per device and the cap under parallel creates against ${name}`, async () => {
+    const t = setup({ store: store(), devices: { endSourceSession: false, maxPerAccount: 10 } });
+    const user = await t.signIn("flows-devices@example.org");
+    const same = await Promise.all(
+      Array.from({ length: 20 }, () =>
+        t.ik.devices.create({ sessionToken: user.token, deviceId: "flows-phone" }),
+      ),
+    );
+    expect(same.every((r) => r.status === "created")).toBe(true);
+    expect(await t.ik.devices.list(user.account.id)).toHaveLength(1);
+    const valid = await Promise.all(
+      same.map((r) =>
+        r.status === "created" ? t.ik.devices.validate(r.token) : Promise.resolve(null),
+      ),
+    );
+    expect(valid.filter((v) => v !== null)).toHaveLength(1);
+
+    const other = await t.signIn("flows-devices-2@example.org");
+    const many = await Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        t.ik.devices.create({ sessionToken: other.token, deviceId: `flows-device-${i}` }),
+      ),
+    );
+    expect(many.filter((r) => r.status === "created")).toHaveLength(10);
+    expect(many.filter((r) => r.status === "limit_reached")).toHaveLength(10);
+    expect(await t.ik.devices.list(other.account.id)).toHaveLength(10);
+  });
+
   it(`flows: oauth exchange, single-use code, rotation, cap, revoke and disable against ${name}`, async () => {
     const t = oauthSetup({ store: store(), oauth: { maxGrantsPerAccount: 3 } });
     const client = await createOAuthTestClient(t.ik.oauth, { authMethod: "client_secret_basic" });

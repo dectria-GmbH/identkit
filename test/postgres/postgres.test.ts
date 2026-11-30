@@ -22,6 +22,7 @@ import type {
   OidcLinkRecord,
 } from "../../src/storage/types.js";
 import { setup } from "../helpers.js";
+import { deviceRow } from "../device-helpers.js";
 import { runStoreContract } from "../store-contract.js";
 import { runStoreFlows } from "../store-flows.js";
 import { oauthRowsAfterAccountDelete } from "../oauth-helpers.js";
@@ -277,6 +278,33 @@ describe.skipIf(!url)("postgresql", () => {
 
   runStoreContract("postgresql", () => requireStore());
   runStoreFlows("postgresql", requireStore);
+
+  it("D18: deleting an account row removes its device sessions", async () => {
+    if (!db) throw new Error("database not initialised");
+    const s = requireStore();
+    const devices = s.deviceSessions;
+    if (!devices) throw new Error("store has no deviceSessions");
+    const at = new Date("2030-01-01T00:00:00.000Z");
+    const id = `d18-${randomBytes(6).toString("hex")}`;
+    await s.accounts.insert({
+      id,
+      email: `${id}@example.org`,
+      webauthnUserId: `${id}-wu`,
+      status: "active",
+      createdAt: at,
+      personKeyDigest: null,
+      assuranceLevel: null,
+      identityVerifiedAt: null,
+    });
+    const row = deviceRow(id, `${id}-digest`, at);
+    const options = { maxLive: 10, at, idleSince: null, exclusiveDeviceId: false };
+    expect((await devices.insert(row, options)).status).toBe("inserted");
+    // The control: the row exists before the delete.
+    expect((await s.sessions.findById(row.id))?.kind).toBe("device");
+    await db.deleteFrom("identkit_accounts").where("id", "=", id).execute();
+    expect(await s.sessions.findById(row.id)).toBeNull();
+    expect(await devices.findByAnyDigest(`${id}-digest`)).toBeNull();
+  });
 
   it("oauth row 28: deleting an account row removes its grants, access tokens and codes", async () => {
     if (!db) throw new Error("database not initialised");

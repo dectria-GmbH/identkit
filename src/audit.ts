@@ -9,6 +9,9 @@
  * hash of the `addressKey` passed to `oauth.register`.
  *
  * `jwt.issued` never carries the token, its signature or its custom claims.
+ *
+ * Device session events never carry a token, a proof challenge or signature, the device's public
+ * key, its name or its platform.
  */
 export type AuditEventType =
   | "otp.sent"
@@ -74,7 +77,10 @@ export type AuditEventType =
   | "oauth.grant_ended"
   | "oauth.token_failed"
   | "oauth.token_refreshed"
-  | "jwt.issued";
+  | "jwt.issued"
+  | "device_session.created"
+  | "device_session.refreshed"
+  | "device_session.proof_failed";
 
 export interface AuditEvent {
   type: AuditEventType;
@@ -118,6 +124,11 @@ export interface AuditEvent {
   jwtId?: string;
   /** `jwt.issued`: the agent id of the `act` claim, if the token has one. */
   agentId?: string;
+  /**
+   * Device session events, and `session.expired` of a device session: the consumer's device id.
+   * Never the device name, the platform, a token, a challenge, a signature or a key.
+   */
+  deviceId?: string;
 }
 
 /**

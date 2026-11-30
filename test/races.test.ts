@@ -1100,3 +1100,44 @@ describe("oauth races", () => {
     expect(audit.ofType("oauth.client_imported")).toHaveLength(1);
   });
 });
+
+describe("device session races", () => {
+  it("D6: parallel creates leave one live session per device and never pass the cap", async () => {
+    const t = setup({ devices: { endSourceSession: false, maxPerAccount: 10 } });
+    const user = await t.signIn("race-devices@example.org");
+    const same = await Promise.all(
+      Array.from({ length: 20 }, () =>
+        t.ik.devices.create({ sessionToken: user.token, deviceId: "phone" }),
+      ),
+    );
+    expect(same.every((r) => r.status === "created")).toBe(true);
+    const valid = await Promise.all(
+      same.map((r) =>
+        r.status === "created" ? t.ik.devices.validate(r.token) : Promise.resolve(null),
+      ),
+    );
+    expect(valid.filter((v) => v !== null)).toHaveLength(1);
+
+    const other = await t.signIn("race-devices-2@example.org");
+    const many = await Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        t.ik.devices.create({ sessionToken: other.token, deviceId: `device-${i}` }),
+      ),
+    );
+    expect(many.filter((r) => r.status === "created")).toHaveLength(10);
+    expect(await t.ik.devices.list(other.account.id)).toHaveLength(10);
+  });
+
+  it("D1: parallel creates from one source with endSourceSession leave one device session", async () => {
+    const t = setup({ devices: {} });
+    const user = await t.signIn("race-source@example.org");
+    const results = await Promise.all(
+      Array.from({ length: 10 }, (_, i) =>
+        t.ik.devices.create({ sessionToken: user.token, deviceId: `device-${i}` }),
+      ),
+    );
+    expect(results.filter((r) => r.status === "created")).toHaveLength(1);
+    expect(results.filter((r) => r.status === "no_session")).toHaveLength(9);
+    expect(await t.ik.devices.list(user.account.id)).toHaveLength(1);
+  });
+});

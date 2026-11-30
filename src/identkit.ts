@@ -11,6 +11,13 @@ import { systemClock, type Clock } from "./clock.js";
 import { parseConfig, signInPolicySchema, type SignInPolicy } from "./config.js";
 import { createEmitter, type Context, type MailSender } from "./context.js";
 import type { SecretHasher } from "./crypto.js";
+import {
+  createDevices,
+  parseDeviceOptions,
+  unconfiguredDevices,
+  type DeviceOptions,
+  type Devices,
+} from "./devices.js";
 import { createEmailSignIn, type EmailSignIn } from "./email-sign-in.js";
 import { createOtpEngine } from "./email-otp.js";
 import {
@@ -20,9 +27,10 @@ import {
 } from "./identity-verification.js";
 import { createPasskeyCore } from "./passkey-core.js";
 import { createPasskeys, type Passkeys } from "./passkeys.js";
-import { NotConfiguredError } from "./errors.js";
+import { InvalidArgumentError, NotConfiguredError } from "./errors.js";
 import { createJwt, unconfiguredJwt, type Jwt, type JwtOptions } from "./jwt.js";
 import { createOAuth, unconfiguredOAuth, type OAuth, type OAuthOptions } from "./oauth/index.js";
+import { parseOAuthOptions, prefixesOverlap } from "./oauth/options.js";
 import { createOidc, unconfiguredOidc, type Oidc, type OidcOptions } from "./oidc.js";
 import type { SecretSealer } from "./sealer.js";
 import { createSessions, type AllSessionsRevokedHook, type Sessions } from "./sessions.js";
@@ -98,6 +106,18 @@ export interface IdentkitOptions {
    * invalid options. Without this option, every `identkit.jwt` call throws `NotConfiguredError`.
    */
   jwt?: JwtOptions;
+  /**
+   * Device sessions: long-lived bearer credentials for apps on phones and other devices. Needs a
+   * store with `deviceSessions`; `createIdentkit` throws `NotConfiguredError` if it is missing,
+   * and `InvalidArgumentError` for invalid options or a prefix that overlaps `apiTokens.prefix`
+   * or an OAuth prefix. Without this option, every `identkit.devices` call throws
+   * `NotConfiguredError`.
+   *
+   * Apply the migrations (PostgreSQL 0007, D1 0005) before you deploy this release. A rollback
+   * of the code to an earlier release leaves device sessions unusable, never usable as
+   * interactive sessions.
+   */
+  devices?: DeviceOptions;
 }
 
 export interface Identkit {
@@ -113,6 +133,7 @@ export interface Identkit {
   apiTokens: ApiTokens;
   oauth: OAuth;
   jwt: Jwt;
+  devices: Devices;
 }
 
 export function createIdentkit(options: IdentkitOptions): Identkit {
@@ -161,7 +182,22 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
   if (onAllSessionsRevoked !== null && typeof onAllSessionsRevoked !== "function") {
     throw new TypeError("onAllSessionsRevoked must be a function");
   }
-  const { sessions, internals } = createSessions(ctx, onAllSessionsRevoked);
+  // Checked before the sessions, which need `endOnCredentialChange`.
+  const deviceSettings = options.devices ? parseDeviceOptions(options.devices) : null;
+  if (deviceSettings) {
+    const others = [
+      ...(options.apiTokens?.prefix === undefined ? [] : [options.apiTokens.prefix]),
+      ...(options.oauth ? Object.values(parseOAuthOptions(options.oauth).prefixes) : []),
+    ];
+    if (others.some((other) => prefixesOverlap([deviceSettings.prefix, other]))) {
+      throw new InvalidArgumentError(
+        "devices: prefix must not overlap apiTokens.prefix or an OAuth prefix",
+      );
+    }
+  }
+  const { sessions, internals } = createSessions(ctx, onAllSessionsRevoked, {
+    endDevicesOnCredentialChange: deviceSettings?.endOnCredentialChange ?? true,
+  });
   const core = createPasskeyCore(ctx);
   const totpEngine = createTotpEngine(ctx);
   // Checked here, so invalid options fail at `createIdentkit`, not at the first call.
@@ -169,6 +205,7 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
   const oauth = options.oauth
     ? createOAuth(ctx, options.oauth, options.apiTokens?.prefix ?? null)
     : null;
+  const devices = deviceSettings ? createDevices(ctx, internals, deviceSettings) : null;
   const jwt = options.jwt ? createJwt(ctx, internals, options.jwt) : null;
 
   return {
@@ -184,5 +221,6 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
     apiTokens: apiTokens ?? unconfiguredApiTokens(),
     oauth: oauth ?? unconfiguredOAuth(),
     jwt: jwt ?? unconfiguredJwt(),
+    devices: devices?.devices ?? unconfiguredDevices(),
   };
 }

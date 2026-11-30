@@ -127,6 +127,22 @@ export {
 } from "./approvals.js";
 export type { Accounts, AccountView, CreateAccountResult } from "./accounts.js";
 export {
+  deviceOptionsSchema,
+  deviceProofInput,
+  DEVICE_PROOF_CONTEXT,
+  type CreateDeviceSessionInput,
+  type CreateDeviceSessionResult,
+  type DeviceAdmitHook,
+  type DeviceAdmitRequest,
+  type DeviceOptions,
+  type DevicePublicJwk,
+  type Devices,
+  type DeviceSessionView,
+  type DeviceStoreErrorHandler,
+  type RefreshDeviceSessionRefusal,
+  type RefreshDeviceSessionResult,
+} from "./devices.js";
+export {
   apiTokenOptionsSchema,
   parseBearerToken,
   type ApiTokens,
