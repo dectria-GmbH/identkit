@@ -127,6 +127,9 @@ const session = await identkit.sessions.validate(tokenFromCookie);
   `listGrants(accountId)`, `revokeGrant({ accountId, grantId })`, `revokeAll(accountId)`,
   `getClient(clientId)`, `deleteClient(clientId)`, `importClient(input)`, `importGrant(input)`,
   `purge()`. See "OAuth authorization server (MCP clients)".
+- `jwt`: `issue({ audience, source, ttlSeconds?, claims? })`,
+  `sign({ audience, subject, expiresNotAfter?, ttlSeconds?, claims? })`,
+  `verify(token, { audience, checkSource? })`, `jwks()`. See "JWT issuance".
 
 Administrative calls take bare ids and trust their caller. Expose them only to privileged code,
 or check ownership yourself before you pass client input: all of `accounts`,
@@ -136,16 +139,17 @@ or check ownership yourself before you pass client input: all of `accounts`,
 `sessions.revokeAll`, `identityVerification.start`, `identityVerification.refresh`,
 `identityVerification.get`, `oidc.importLink`, `oidc.listLinks`, `oidc.removeLink`, every
 `apiTokens` call except `verify`, and `oauth.listGrants`, `oauth.revokeGrant`, `oauth.revokeAll`,
-`oauth.getClient`, `oauth.deleteClient`, `oauth.importClient`, `oauth.importGrant` and
-`oauth.purge`.
+`oauth.getClient`, `oauth.deleteClient`, `oauth.importClient`, `oauth.importGrant`,
+`oauth.purge` and `jwt.sign`.
 
 Standalone functions: `checkApprovalEvidence({ evidence, verifier | hasher })`, `hashPayload(payload)`,
 `hashPayloadAsync(payload)`, `approvalChallenge(nonce, payloadHash, accountId)`,
 `approvalChallengeAsync(nonce, payloadHash, accountId)`, `normalizeEmail(input)`, `parseConfig(input)`,
 `createAesGcmSealer({ keys, activeKeyId })`, `applyThrottle(state, at, rule)`, `lockDuration(rule, lockCount)` and the type `ThrottleState` (for custom stores),
 `microsoftProvider(options)`, `googleProvider(options)`, `oidcProvider(options)`,
-`createJwksCache()`, `parseBearerToken(header)`, `apiTokenOptionsSchema`, `oauthOptionsSchema` and the constant
-`MICROSOFT_CONSUMER_TENANT_ID`. Constant `TOTP_INTEROPERABLE_PARAMETERS`
+`createJwksCache()`, `parseBearerToken(header)`, `apiTokenOptionsSchema`, `oauthOptionsSchema`,
+`createWebCryptoJwtSigner(options)`, `jwtOptionsSchema` and the constants
+`MICROSOFT_CONSUMER_TENANT_ID`, `JWT_ALGORITHMS` and `RESERVED_JWT_CLAIMS`. Constant `TOTP_INTEROPERABLE_PARAMETERS`
 (`{ algorithm: "SHA1", digits: 6 }`).
 
 `checkApprovalEvidence` returns an object with a `status`. Switch on the exact status and
@@ -1353,6 +1357,173 @@ What stays with you:
   limits only registrations), and TLS.
 - The meaning of each scope on every request of your resource.
 
+## JWT issuance
+
+`identkit.jwt` mints short-lived signed JWTs (RFC 7519) for a third-party verifier that needs a
+self-contained token and a JWKS, such as a sync service or an edge cache. It mints from a
+credential that identkit checked, and only for the audiences you list. It is not an OAuth or
+OpenID provider feature: OAuth access tokens stay opaque (see "Not built").
+
+```ts
+import { createIdentkit, createWebCryptoJwtSigner } from "identkit";
+
+const identkit = createIdentkit({
+  ...options,
+  jwt: {
+    issuer: "https://example.com",
+    signer: createWebCryptoJwtSigner({
+      keys: { "2026-11": { alg: "EdDSA", privateKey: env.JWT_KEY_PEM } },
+      activeKeyId: "2026-11",
+    }),
+    audiences: { sync: { ttlSeconds: 300, maxTtlSeconds: 3600 } },
+  },
+});
+
+// POST /sync/token: the caller sends its session token.
+const issued = await identkit.jwt.issue({
+  audience: "sync",
+  source: { kind: "session", token: sessionToken },
+  claims: (source) => ({ scope: "jobs:read", session: source.sessionId }),
+});
+if (issued.status !== "issued") return new Response(null, { status: 401 });
+// issued.token, issued.expiresAt
+
+// GET /sync/jwks.json
+const { body, headers } = await identkit.jwt.jwks();
+return Response.json(body, { headers });
+```
+
+Without the option `jwt`, every `identkit.jwt` call throws `NotConfiguredError`. `createIdentkit`
+throws `InvalidArgumentError` for an invalid option.
+
+Calls:
+
+- `issue({ audience, source, ttlSeconds?, claims? })` checks the source credential and signs.
+  Only `source.kind: "session"` is built: a live session of an active account. It refuses
+  `no_source` (unknown, revoked or expired session; a session of a disabled account counts as
+  revoked) and `source_not_allowed` (the audience does not list the kind in `sources`). The kinds
+  `device` and `agent` are part of the type for later releases; if the audience lists them,
+  `issue` throws `NotConfiguredError` and mints nothing. Reading the session does not count as
+  activity: it does not extend the idle timeout. `claims` may be a function; it runs after the
+  source check and receives the source (`kind`, `accountId`, `sessionId`, `expiresAt`), so a claim
+  can name only the source's own session.
+- `sign({ audience, subject, expiresNotAfter?, ttlSeconds?, claims? })` is administrative: it signs
+  for a bare subject (`accountId`, and optional `sessionId` and `agentId` of your own system) and
+  trusts its caller, like `apiTokens.create`. Authenticate the subject yourself first. The audience
+  must list `"subject"` in `sources`; otherwise `sign` throws `NotConfiguredError`. It refuses
+  `no_source` for an unknown account and `account_disabled` for a disabled one.
+- `verify(token, { audience, checkSource? })` checks a token of this issuer (see "Verification").
+- `jwks()` returns `{ body: { keys }, headers }`: the public keys with only public members (`kty`,
+  `crv`, `x`, `y`, `kid`, `alg`, `use`), `content-type: application/jwk-set+json` and
+  `cache-control: public, max-age=<jwksMaxAgeSeconds>`.
+
+The token:
+
+- Header: `alg` (`EdDSA` or `ES256`), `typ` (the audience's, default `JWT`) and `kid`.
+- Claims: `iss`, `sub` (the account id), `aud` (the audience), `iat`, `exp`, `jti` (16 random
+  bytes), `sid` (the session id) and, from `sign` with an `agentId`, `act: { sub }` (RFC 8693,
+  section 4.1). Your custom claims come first; a custom claim named `iss`, `sub`, `aud`, `exp`,
+  `nbf`, `iat`, `jti`, `sid`, `act` or `cnf` throws `InvalidArgumentError`.
+- `exp` is the earliest of now plus the lifetime, the source's end (for a session, the earlier of
+  its idle and its absolute expiry) and `expiresNotAfter`: a token never outlives its source. If
+  that leaves less than a second, `issue` refuses `no_source`.
+- Custom claims must be a plain JSON object: no `undefined`, function, symbol, `BigInt`,
+  non-finite number, `Date` or other class instance, sparse array or cycle, at most 32 levels deep
+  and at most `maxClaimsBytes` bytes of JSON. Anything else throws `InvalidArgumentError`, so
+  `JSON.stringify` never drops or converts a value silently.
+- identkit keeps no copy of the token: issuance writes nothing to the store.
+
+Options (configurable). Which values come from a standard and which are design choices:
+
+| Option                      | Default                 | Bounds                                                               | Source                                                        |
+| --------------------------- | ----------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `issuer`                    | required                | 1 to 256 visible ASCII characters                                    | the `iss` claim (RFC 7519)                                    |
+| `signer`                    | required                | a `JwtSigner`                                                        | design choice                                                 |
+| `audiences`                 | required                | 1 to 16; each name 1 to 256 visible ASCII characters                 | the `aud` claim (RFC 7519)                                    |
+| `audiences.*.ttlSeconds`    | 300                     | 30 to `maxTtlSeconds`                                                | design choice                                                 |
+| `audiences.*.maxTtlSeconds` | 3600                    | 30 to 86400; a call above it throws `InvalidArgumentError`           | design choice                                                 |
+| `audiences.*.sources`       | `["session", "device"]` | non-empty subset of `session`, `device`, `agent`, `subject`          | design choice; `subject` is never in the default              |
+| `audiences.*.typ`           | `"JWT"`                 | 1 to 64 visible ASCII characters, for example `at+jwt`               | header `typ` (RFC 7515 section 4.1.9; `at+jwt` from RFC 9068) |
+| `clockSkewSeconds`          | 60                      | 0 to 300                                                             | design choice                                                 |
+| `jwksMaxAgeSeconds`         | 300                     | 0 to 86400                                                           | design choice                                                 |
+| `maxClaimsBytes`            | 4096                    | 256 to 16384                                                         | design choice                                                 |
+| `auditIssued`               | `"strict"`              | `"strict"` or `"best_effort"`; there is no setting without the event | design choice                                                 |
+| `onAuditError`              | none                    | a function; used with `best_effort`                                  | design choice                                                 |
+
+Algorithms: `EdDSA` (Ed25519, RFC 8037) and `ES256` (ECDSA P-256 with SHA-256, RFC 7518). There is
+no `none`, no HMAC and no RSA. Both run on Node 24 and in workerd without `nodejs_compat`:
+`pnpm check:workerd` signs and verifies with each (Miniflare 4.20260730.0, compatibility date
+2026-07-01, checked 2026-11-30). If a runtime of yours refuses Ed25519 in Web Crypto, use `ES256`.
+
+### Signer and keys
+
+`createWebCryptoJwtSigner({ keys, activeKeyId, publishedOnly? })` holds the private keys in
+process memory, over Web Crypto. Each key has an id (`[A-Za-z0-9_-]{1,64}`, the `kid`), an `alg`,
+and a PKCS#8 PEM (`-----BEGIN PRIVATE KEY-----`) or a private JWK with its public part. It checks
+the shape of the options at once and imports the keys at the first `sign` or `publicKeys` call,
+because some runtimes allow no crypto work while a module loads. That call throws
+`InvalidArgumentError` if a key does not import, does not match its `alg` (an Ed25519 key for
+`EdDSA`, a P-256 key for `ES256`), or if a JWK's public part does not match its private part: a
+self-test signs and verifies a fixed string with each key, so no key is published that verifies
+nothing. Private keys are imported non-extractable.
+
+Make a key with OpenSSL: `openssl genpkey -algorithm ed25519` (EdDSA) or
+`openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256` (ES256). Keep it in your secret
+store, never in the repository.
+
+To keep keys in an external key service, implement `JwtSigner`: `activeKey()` returns the `kid`
+and `alg` that sign, `sign(kid, data)` returns the 64-byte JWS signature (for ES256 `r || s`, not
+DER), `publicKeys()` returns the public JWKs. identkit publishes only the public members of what
+`publicKeys()` returns.
+
+### Key rotation
+
+identkit keeps no rotation state; the procedure is a sequence of configuration changes.
+
+1. Add the new key to `keys` and leave `activeKeyId`. The new key is now published in the JWKS.
+2. Wait at least `jwksMaxAgeSeconds` plus the cache time of your verifiers, then set
+   `activeKeyId` to the new key. Verifiers that cached the JWKS before step 1 would refuse the new
+   tokens with an unknown `kid`.
+3. Move the old key to `publishedOnly` with its public JWK only. Its private key is gone; it no
+   longer signs, and tokens it signed still verify.
+4. After the longest `maxTtlSeconds` of all audiences, remove it. Its tokens are expired by then.
+
+identkit cannot enforce the waits in steps 2 and 4; they are your duty.
+
+### Verification
+
+`verify(token, { audience, checkSource? })` checks a token of this issuer, for a verifier in the
+same deployment. Third-party verifiers use the JWKS with their own JWT library and must apply the
+same rules. `verify`:
+
+- takes the key by `kid` from the signer's public keys and the algorithm from that key, never from
+  the header. The header's `alg` must name the key's algorithm, so `none`, HMAC with the public key
+  as secret, and an algorithm swap are refused (`bad_signature` or `malformed`);
+- refuses a header with `crit` (`malformed`), an unknown `kid` (`unknown_key`), a wrong signature
+  (`bad_signature`), another `iss` (`wrong_issuer`), an `aud` that is not the audience or an array
+  without it (`wrong_audience`), `exp` at or before now minus `clockSkewSeconds` (`expired`), and
+  `iat` or `nbf` more than `clockSkewSeconds` in the future (`not_yet_valid`);
+- throws `InvalidArgumentError` for an audience that is not configured.
+
+Exposure window: a token is self-contained. Without `checkSource`, a revoked session, a sign-out
+everywhere or a disabled account reaches a holder of a token only when the token expires, at most
+the audience's `maxTtlSeconds` later (300 seconds with the default lifetime). New tokens are
+refused at once. With `checkSource: true`, `verify` reads the session named by `sid` (or, for a
+token without `sid`, the account named by `sub`) and refuses `source_ended` if it is no longer
+live; that costs a store read per call. `checkSource` reads `sid` as an identkit session id: a
+token from `sign` with a `sessionId` of your own system always refuses with it. A token with
+`act` throws `NotConfiguredError` under `checkSource`, because delegated agents are not built.
+
+### Audit
+
+`jwt.issued` is recorded for every token from `issue` and `sign`, with `accountId`, `sessionId`
+(if any), `agentId` (if any), `audience`, `keyId`, `jwtId` and `method` (`session` or `subject`).
+It never carries the token, its signature or the custom claims. By default it is strict: the
+event goes to the sink before the token is returned, and if the sink refuses it, the call throws
+the sink's error and no token leaves. With `auditIssued: "best_effort"`, a refused event goes to
+`onAuditError` and the token is returned; use it for a high-volume audience. One token per
+session every 300 seconds is 288 events per session and day.
+
 ## Identity verification port
 
 Implement `IdentityVerificationAdapter` for a vendor: `start`, `parseCallback` (authenticate the
@@ -1367,7 +1538,7 @@ nobody. Without `callbackSecret` it signs callbacks with a random secret per ins
 identkit awaits `audit.emit` for every security-relevant event. If the sink throws, the call
 throws, but what identkit wrote before the event stands (two exceptions: `api_token.used` and
 `oauth.token_refreshed` are best effort, see "Personal API tokens" and "OAuth authorization
-server"): a refused event undoes no revocation and
+server"; `jwt.issued` is best effort only if you choose it, see "JWT issuance"): a refused event undoes no revocation and
 no factor change (see Sessions; only `OperationRolledBackError` means that nothing took effect).
 `accounts.disable` records `account.disabled` only if the account was still active, so a retry
 does not record it twice; a refused `account.disabled` is then missing. Events carry ids and
@@ -1385,6 +1556,11 @@ OAuth events carry `clientId` and, where one exists, `grantId`, never a token, c
 client name, redirect URI or `state`: the `oauth.*` events listed under "OAuth authorization
 server (MCP clients)". The types `AuditEventType` and `AuditEvent` (new fields `clientId` and
 `grantId`) grow with them: an exhaustive `switch` over `AuditEventType` stops compiling.
+
+`jwt.issued` carries `audience`, `keyId`, `jwtId`, `method` and, where they exist, `sessionId`
+and `agentId`; never the token, its signature or its custom claims. It is strict unless the
+option `jwt.auditIssued` is `best_effort` (see "JWT issuance"). The types `AuditEventType` and
+`AuditEvent` (new fields `audience`, `keyId`, `jwtId` and `agentId`) grow with it.
 
 ## Cookies
 
