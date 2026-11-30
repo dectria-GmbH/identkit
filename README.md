@@ -731,7 +731,8 @@ no-referrer`, and never redirect from it to a value from the query: a code that 
   an unknown `idp` form now binds by `email` with `xms_edov` true without `allowGuests` (before:
   `guest_account`). And spellings of the own tenant's STS URI that identkit accepted before (for
   example without the trailing slash, without `/v2.0`, or with an upper-case host) were members
-  and are now refused with `unclassified_idp`.
+  and are now unclassified: without `acct` 0 or `allowGuests` they are refused with
+  `unclassified_idp`, and they never bind by `preferred_username`.
 
 Links, never the address:
 
@@ -749,8 +750,8 @@ First binding (no link for the subject yet), in this order:
    (`organization_not_allowed`), for every sign-in, linked or not.
 2. Microsoft personal accounts never bind (`consumer_tenant`), also with `allowGuests: true`: a
    token of the consumer tenant (`9188040d-6c67-4c5b-b112-36a304b66dad`), and a personal account
-   invited as a guest into a work tenant (`idp` is `live.com`, a host under `live.com`, or an STS
-   URI of the consumer tenant). This is identkit's requirement, not a claim that Microsoft leaves
+   invited as a guest into a work tenant (`idp` is `live.com`, a host under `live.com`,
+   `Microsoft account`, or an STS URI of the consumer tenant). This is identkit's requirement, not a claim that Microsoft leaves
    their address unchecked: a personal account belongs to no organization's tenant, so no tenant
    administrator has verified the domain of its address, which is what `xms_edov` reports for a
    work account. A link you import for one still signs in.
@@ -760,10 +761,10 @@ First binding (no link for the subject yet), in this order:
    1. The optional claim `acct` is 1 (number or string): a guest. Microsoft's optional claims
       reference: "If the user is a member of the tenant, the value is `0`. If they're a guest,
       the value is `1`." Other values than 0 and 1 are ignored.
-   2. `idp` is exactly the STS URI of another tenant, or exactly `google.com`, `facebook.com` or
-      `mail` (ASCII case ignored; Microsoft lists these as the Identities of Google, Facebook and
-      email one-time-passcode users, and identkit infers that `idp` carries the same value): a
-      guest, also with `acct` 0.
+   2. `idp` is exactly the STS URI of another tenant, or `google.com`, `facebook.com`, `mail` or
+      `ExternalAzureAD` (trimmed, case ignored; Microsoft lists these as the Identities of
+      Google, Facebook, email one-time-passcode and other-tenant users, and identkit infers that
+      `idp` carries the same value): a guest, also with `acct` 0.
    3. `idp` is absent or equal to `iss` (Microsoft documents `idp` as equal to the issuer except
       for users from another tenant), or exactly the STS URI of the token's own tenant: a member.
    4. Any other `idp`: unclassified. Without `acct` 0 the first binding is refused with

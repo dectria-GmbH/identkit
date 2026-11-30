@@ -417,7 +417,8 @@ describe("oidc sign-in", () => {
 
   it("rule: google.com, facebook.com and mail are guests, also with acct 0", async () => {
     const t = await oidcSetup({ microsoftTenant: TENANT, microsoft: { upnAsAddress: true } });
-    for (const idp of ["google.com", "facebook.com", "mail", "Google.COM", "MAIL"]) {
+    const idps = ["google.com", "facebook.com", "mail", "Google.COM", "MAIL", " mail "];
+    for (const idp of [...idps, "ExternalAzureAD", "externalazuread"]) {
       for (const acct of [0, "0", undefined]) {
         const email = `e${guid()}@gmail.example`;
         const label = `${idp} ${String(acct)}`;
@@ -523,6 +524,8 @@ describe("oidc sign-in", () => {
     const personalIdps = [
       "live.com",
       "LIVE.COM",
+      "Microsoft account",
+      " microsoft ACCOUNT ",
       "https://login.live.com",
       `https://sts.windows.net/${MICROSOFT_CONSUMER_TENANT_ID}/`,
       `https://login.microsoftonline.com/${MICROSOFT_CONSUMER_TENANT_ID.toUpperCase()}/v2.0`,
