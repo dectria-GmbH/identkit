@@ -83,16 +83,17 @@ describe("device session refresh", () => {
     });
   });
 
-  it("D8: a token from an earlier generation ends nothing; validate with the previous token ends nothing", async () => {
-    const { t, token } = await deviceWithRefresh();
+  it("D8: validate with the previous token ends nothing; a token from an earlier generation is reuse (review r2 L1)", async () => {
+    const { t, token, session } = await deviceWithRefresh();
     const second = await refreshed(t, token);
     expect(await t.ik.devices.validate(token)).toBeNull();
+    expect(await t.ik.devices.validate(second.token)).not.toBeNull();
     const third = await refreshed(t, second.token);
-    expect(await t.ik.devices.refresh({ token })).toEqual({
-      status: "refused",
-      reason: "no_session",
-    });
     expect(await t.ik.devices.validate(third.token)).not.toBeNull();
+    // `token` is retired now: two refreshes later it still ends the session.
+    expect(await t.ik.devices.refresh({ token })).toEqual({ status: "refused", reason: "reused" });
+    expect(await t.ik.devices.validate(third.token)).toBeNull();
+    expect((await t.store.sessions.findById(session.id))?.revokeReason).toBe("refresh_reuse");
   });
 
   it("D9 lost response: the previous token refreshes again while the current one is unused", async () => {
