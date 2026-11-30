@@ -14,6 +14,7 @@ import {
   type PublicJwk,
 } from "./jwt-signer.js";
 import { decodeJwt, isRecord } from "./oidc-jwt.js";
+import type { DeviceInternals } from "./devices.js";
 import type { SessionInternals } from "./sessions.js";
 
 /** Visible ASCII, no space: issuer and audience names. */
@@ -150,7 +151,7 @@ export interface JwtSourceView {
   accountId: string;
   /** The session id; for a device source, the device session id. */
   sessionId: string | null;
-  /** For a device source (not built yet), else null. */
+  /** For a device source: the consumer's device id and the platform; else null. */
   device: { id: string; platform: string | null } | null;
   /** For an agent source (not built yet), else null. */
   agent: { id: string; scopes: string[]; ref: string | null } | null;
@@ -197,7 +198,7 @@ export type VerifyJwtResult =
 export interface IssueJwtInput {
   /** One of the configured audiences. */
   audience: string;
-  /** The credential the token is minted from. Only `session` is built so far. */
+  /** The credential the token is minted from. `session` and `device` are built so far. */
   source:
     | { kind: "session"; token: string }
     | { kind: "device"; token: string }
@@ -236,9 +237,11 @@ export interface Jwt {
   /**
    * Checks the source credential (live, account active, kind allowed for the audience) and
    * signs. `sub` is the account id, `sid` the session id. The token never outlives its source.
-   * Reading the session does not count as activity: it does not extend the idle timeout.
-   * Sources `device` and `agent` throw `NotConfiguredError` until they are built, after the
-   * `sources` check of the audience.
+   * Reading an interactive session does not count as activity: it does not extend the idle
+   * timeout.
+   * A `device` source is a device session token and counts as a use of it, as at
+   * `devices.validate`; it needs the `devices` option. Without that option, and for `agent` (not
+   * built yet), `issue` throws `NotConfiguredError` after the `sources` check of the audience.
    */
   issue(input: IssueJwtInput): Promise<IssueJwtResult>;
   /**
@@ -253,7 +256,8 @@ export interface Jwt {
    * array that contains it), `exp`, `iat` and `nbf` with `clockSkewSeconds`. With
    * `checkSource: true` it also reads the session named by `sid` (or, without `sid`, the account
    * named by `sub`) and refuses `source_ended` if it is no longer live. `checkSource` reads `sid`
-   * as an identkit session id; a token from `sign` with a `sessionId` of your own system
+   * as an identkit session or device session id (a device session only with the `devices`
+   * option); a token from `sign` with a `sessionId` of your own system
    * always refuses with it. A token with `act` throws `NotConfiguredError` under `checkSource`,
    * because delegated agents are not built yet.
    */
@@ -344,7 +348,12 @@ function requireSubjectId(value: unknown, what: string): string {
 const jsonPart = (value: unknown) => toBase64Url(utf8(JSON.stringify(value)));
 
 /** Checks the `jwt` option. Throws before any call is made. */
-export function createJwt(ctx: Context, sessions: SessionInternals, options: JwtOptions): Jwt {
+export function createJwt(
+  ctx: Context,
+  sessions: SessionInternals,
+  options: JwtOptions,
+  devices: DeviceInternals | null = null,
+): Jwt {
   const settings = parseOptions(options);
   const { clock } = ctx;
   const signer = settings.signer;
@@ -553,7 +562,9 @@ export function createJwt(ctx: Context, sessions: SessionInternals, options: Jwt
     const sid = payload["sid"];
     if (sid !== undefined) {
       if (typeof sid !== "string") return false;
-      const record = await sessions.loadById(sid, "complete");
+      // An interactive session, else a device session: each loader refuses the other kind.
+      const record =
+        (await sessions.loadById(sid, "complete")) ?? (await devices?.loadById(sid)) ?? null;
       return record !== null && record.accountId === accountId;
     }
     const account = await ctx.store.accounts.findById(accountId);
@@ -586,9 +597,39 @@ export function createJwt(ctx: Context, sessions: SessionInternals, options: Jwt
       const claimsFunction = typeof claimsInput === "function" ? claimsInput : null;
       const staticClaims = claimsFunction ? null : checkClaims(claimsInput);
       if (!rule.sources.includes(kind)) return { status: "refused", reason: "source_not_allowed" };
-      // Built in later releases; until then the kind is refused loudly, never minted.
-      if (kind === "device") throw new NotConfiguredError("devices");
+      // Built in a later release; until then the kind is refused loudly, never minted.
       if (kind === "agent") throw new NotConfiguredError("agents");
+      if (kind === "device") {
+        if (!devices) throw new NotConfiguredError("devices");
+        // As `devices.validate`: a use of the device token.
+        const device = await devices.load(token);
+        if (!device) return { status: "refused", reason: "no_source" };
+        const { view } = device;
+        // Read before the claims function runs; it gets its own Date, so it cannot move exp.
+        const deviceEndMs = view.expiresAt.getTime();
+        const deviceView: JwtSourceView = {
+          kind: "device",
+          accountId: view.accountId,
+          sessionId: view.id,
+          device: { id: view.device.id, platform: view.device.platform },
+          agent: null,
+          expiresAt: new Date(deviceEndMs),
+        };
+        const deviceClaims = claimsFunction
+          ? checkClaims(await claimsFunction(deviceView))
+          : (staticClaims ?? {});
+        return mint({
+          audience: rule.name,
+          rule,
+          accountId: view.accountId,
+          sessionId: view.id,
+          agentId: null,
+          method: "device",
+          ttlSeconds,
+          notAfterMs: deviceEndMs,
+          claims: deviceClaims,
+        });
+      }
 
       const loaded = await sessions.load(token, "complete");
       if (!loaded) return { status: "refused", reason: "no_source" };

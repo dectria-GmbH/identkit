@@ -206,7 +206,9 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
     ? createOAuth(ctx, options.oauth, options.apiTokens?.prefix ?? null)
     : null;
   const devices = deviceSettings ? createDevices(ctx, internals, deviceSettings) : null;
-  const jwt = options.jwt ? createJwt(ctx, internals, options.jwt) : null;
+  const jwt = options.jwt
+    ? createJwt(ctx, internals, options.jwt, devices?.internals ?? null)
+    : null;
 
   return {
     emailSignIn: createEmailSignIn(ctx, otp, internals),

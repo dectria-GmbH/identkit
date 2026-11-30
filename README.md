@@ -1399,16 +1399,20 @@ throws `InvalidArgumentError` for an invalid option.
 Calls:
 
 - `issue({ audience, source, ttlSeconds?, claims? })` checks the source credential and signs.
-  Only `source.kind: "session"` is built: a live session of an active account. It refuses
-  `no_source` (unknown, revoked or expired session; a session of a disabled account counts as
-  revoked) and `source_not_allowed` (the audience does not list the kind in `sources`). The kinds
-  `device` and `agent` are part of the type for later releases; if the audience lists them,
-  `issue` throws `NotConfiguredError` and mints nothing. Reading the session does not count as
-  activity: it does not extend the idle timeout. `claims` may be a function; it runs after the
-  source check and receives a copy of the source (`kind`, `accountId`, `sessionId`, `expiresAt`),
-  so a claim can name only the source's own session. A change to that copy does not change the
-  token's `exp`. If the function awaits I/O, a revoke during that wait still gets a token; that is
-  the same exposure as a revoke one second after `issue`.
+  `source.kind: "session"` is a live interactive session of an active account; `"device"` is a
+  device session token (see "Device sessions"), checked as `devices.validate` checks it, and
+  needs the option `devices` (without it `issue` throws `NotConfiguredError`). It refuses
+  `no_source` (unknown, revoked or expired source; a source of a disabled account counts as
+  revoked) and `source_not_allowed` (the audience does not list the kind in `sources`). The kind
+  `agent` is part of the type for a later release; if the audience lists it, `issue` throws
+  `NotConfiguredError` and mints nothing. Reading an interactive session does not count as
+  activity: it does not extend the idle timeout; a device token counts as used, as at
+  `devices.validate`. `claims` may be a function; it runs after the source check and receives a
+  copy of the source (`kind`, `accountId`, `sessionId`, `device` with `id` and `platform` for a
+  device source, `expiresAt`), so a claim can name only the source's own session or device. A
+  change to that copy does not change the token's `exp`. If the function awaits I/O, a revoke
+  during that wait still gets a token; that is the same exposure as a revoke one second after
+  `issue`.
 - `sign({ audience, subject, expiresNotAfter?, ttlSeconds?, claims? })` is administrative: it signs
   for a bare subject (`accountId`, and optional `sessionId` and `agentId` of your own system) and
   trusts its caller, like `apiTokens.create`. Authenticate the subject yourself first. The audience
@@ -1423,7 +1427,7 @@ The token:
 
 - Header: `alg` (`EdDSA` or `ES256`), `typ` (the audience's, default `JWT`) and `kid`.
 - Claims: `iss`, `sub` (the account id), `aud` (the audience), `iat`, `exp`, `jti` (16 random
-  bytes), `sid` (the session id) and, from `sign` with an `agentId`, `act: { sub }` (RFC 8693,
+  bytes), `sid` (the session or device session id) and, from `sign` with an `agentId`, `act: { sub }` (RFC 8693,
   section 4.1). Your custom claims come first; a custom claim named `iss`, `sub`, `aud`, `exp`,
   `nbf`, `iat`, `jti`, `sid`, `act` or `cnf` throws `InvalidArgumentError`, and so does a member
   named `__proto__` at any depth.
@@ -1431,7 +1435,7 @@ The token:
   token string. `verify` refuses a non-canonical base64url form of a token, but other verifiers
   may not, and an ES256 signature has a second valid form (high and low `s`).
 - `exp` is the earliest of now plus the lifetime, the source's end (for a session, the earlier of
-  its idle and its absolute expiry) and `expiresNotAfter`: a token never outlives its source. If
+  its idle and its absolute expiry; for a device session, its fixed end) and `expiresNotAfter`: a token never outlives its source. If
   that leaves less than a second, `issue` refuses `no_source`.
 - Custom claims must be a plain JSON object: no `undefined`, function, symbol, `BigInt`,
   non-finite number, `Date` or other class instance, sparse array or cycle, at most 32 levels deep
@@ -1525,16 +1529,19 @@ everywhere or a disabled account reaches a holder of a token only when `verify` 
 expired: at most the audience's `maxTtlSeconds` plus `clockSkewSeconds` later (3660 seconds with
 the defaults; 360 seconds for a token of the default lifetime). "A token never outlives its
 source" holds for `exp`; `verify` accepts it up to `clockSkewSeconds` after that. New tokens are
-refused at once. With `checkSource: true`, `verify` reads the session named by `sid` (or, for a
+refused at once. With `checkSource: true`, `verify` reads the session or device session named by
+`sid` (or, for a
 token without `sid`, the account named by `sub`) and refuses `source_ended` if it is no longer
-live; that costs a store read per call. `checkSource` reads `sid` as an identkit session id: a
+live; that costs a store read per call. `checkSource` reads `sid` as an identkit session or device
+session id: a
 token from `sign` with a `sessionId` of your own system always refuses with it. A token with
 `act` throws `NotConfiguredError` under `checkSource`, because delegated agents are not built.
 
 ### Audit
 
 `jwt.issued` is recorded for every token from `issue` and `sign`, with `accountId`, `sessionId`
-(if any), `agentId` (if any), `audience`, `keyId`, `jwtId` and `method` (`session` or `subject`).
+(if any), `agentId` (if any), `audience`, `keyId`, `jwtId` and `method` (`session`, `device` or
+`subject`).
 It never carries the token, its signature or the custom claims. By default it is strict: the
 event goes to the sink before the token is returned, and if the sink refuses it, the call throws
 the sink's error and no token leaves. With `auditIssued: "best_effort"`, a refused event goes to
