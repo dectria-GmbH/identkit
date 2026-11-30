@@ -23,6 +23,7 @@ function messageOf(error: unknown): string {
 function hookErrorMessage(options?: {
   tokenRevocationError?: unknown;
   grantRevocationError?: unknown;
+  agentRevocationError?: unknown;
 }): string {
   const failed: string[] = [];
   if (options?.tokenRevocationError !== undefined) {
@@ -32,6 +33,9 @@ function hookErrorMessage(options?: {
   }
   if (options?.grantRevocationError !== undefined) {
     failed.push(`the end of the OAuth grants failed (${messageOf(options.grantRevocationError)})`);
+  }
+  if (options?.agentRevocationError !== undefined) {
+    failed.push(`the revocation of the agents failed (${messageOf(options.agentRevocationError)})`);
   }
   if (failed.length === 0) {
     return "onAllSessionsRevoked failed after the revocation; call sessions.revokeAll again";
@@ -127,6 +131,13 @@ export class AllSessionsRevokedHookError extends IdentkitError {
    * status), and `accounts.disable` again ends them. The message names this error too.
    */
   readonly grantRevocationError: unknown;
+  /**
+   * Set only by `accounts.disable`: the store's error on the revocation of the account's
+   * delegated agents, else undefined. Same rule as `tokenRevocationError`: the hook error wins,
+   * `agents.validate` refuses agents of a disabled account, and `accounts.disable` again revokes
+   * them. The message names this error too.
+   */
+  readonly agentRevocationError: unknown;
 
   constructor(
     readonly accountId: string,
@@ -136,6 +147,7 @@ export class AllSessionsRevokedHookError extends IdentkitError {
       auditError?: unknown;
       tokenRevocationError?: unknown;
       grantRevocationError?: unknown;
+      agentRevocationError?: unknown;
     },
   ) {
     super("all_sessions_revoked_hook_failed", hookErrorMessage(options), options);
@@ -143,6 +155,7 @@ export class AllSessionsRevokedHookError extends IdentkitError {
     this.auditError = options?.auditError;
     this.tokenRevocationError = options?.tokenRevocationError;
     this.grantRevocationError = options?.grantRevocationError;
+    this.agentRevocationError = options?.agentRevocationError;
   }
 }
 
