@@ -717,11 +717,17 @@ no-referrer`, and never redirect from it to a value from the query: a code that 
 - Results: `signed_in` (with `accountCreated` and `linkCreated`), `second_factor_required`,
   `second_factor_unavailable`, `refused` with a reason (`organization_not_allowed`,
   `consumer_tenant`, `guest_account`, `unclassified_idp`, `unverified_address`, `no_account`,
-  `account_disabled`, `account_has_link`, `refused_by_hook`) or `failed` with a reason (`invalid_transaction`, `transaction_expired`,
-  `state_mismatch`, `provider_error` with the provider's `error` code if it is a plain word,
-  `missing_code`, `token_request_failed`, `keys_unavailable`, `invalid_id_token`). Only the
-  person who completed the provider's sign-in sees a refusal, and it names only their own
-  address's state, so identkit returns the reason.
+  `account_disabled`, `account_has_link`, `refused_by_hook`) or `failed` with a reason
+  (`invalid_transaction`, `transaction_expired`, `state_mismatch`, `provider_error` with the
+  provider's `error` code if it is a plain word, `missing_code`, `token_request_failed`,
+  `keys_unavailable`, `invalid_id_token`). Only the person who completed the provider's
+  sign-in sees a refusal, and it names only their own address's state, so identkit returns the
+  reason.
+- Behaviour change: `unclassified_idp` is new. A Microsoft guest whose `idp` is not exactly a
+  Microsoft STS URI (for example a SAML/WS-Fed guest or any other identity provider) was refused
+  with `guest_account` before and now gets `unclassified_idp`. A guest with `acct` 1 or the STS
+  URI of another tenant keeps `guest_account`. An exhaustive `switch` over `OidcRefusal` needs the
+  new case.
 
 Links, never the address:
 
@@ -747,17 +753,29 @@ First binding (no link for the subject yet), in this order:
 3. Microsoft guests never bind by default (`guest_account`): a user who is homed in another
    tenant or at another identity provider and signs in to your authority tenant (relevant with a
    tenant id as `tenant`). identkit classifies the subject in this order, after rule 2:
-   1. The optional claim `acct`, if it is 0 or 1 (number or string): 0 is a member, 1 is a guest
-      (Microsoft's optional claims reference: "If the user is a member of the tenant, the value
-      is `0`. If they're a guest, the value is `1`."). Any other value is ignored.
-   2. `idp` absent or equal to `iss`: a member (Microsoft documents `idp` as equal to the issuer
-      except for users from another tenant).
-   3. `idp` an https Microsoft STS URI (`https://sts.windows.net/{tenant id}/` or
-      `https://login.microsoftonline.com/{tenant id}/...`): a member if the tenant id is the
-      token's own `tid`, a guest if it is another tenant.
-   4. Any other `idp` (another host, plain http, no tenant id, not a string): unclassified. The
-      first binding is refused with `unclassified_idp`, so an unknown form still fails closed,
-      but you can tell it apart from a recognised guest.
+   1. The optional claim `acct` is 1 (number or string): a guest. Microsoft's optional claims
+      reference: "If the user is a member of the tenant, the value is `0`. If they're a guest,
+      the value is `1`." Other values than 0 and 1 are ignored.
+   2. `idp` is exactly the STS URI of another tenant: a guest, also with `acct` 0.
+   3. `idp` is absent or equal to `iss` (Microsoft documents `idp` as equal to the issuer except
+      for users from another tenant), or exactly the STS URI of the token's own tenant: a member.
+   4. Any other `idp`: unclassified. Without `acct` 0 the first binding is refused with
+      `unclassified_idp`, so an unknown form still fails closed, but you can tell it apart from a
+      recognised guest. With `acct` 0 the subject binds only by `email` with `xms_edov` true, never
+      by `preferred_username`.
+
+   An STS URI is exactly `https://sts.windows.net/{tenant id}/` or
+   `https://login.microsoftonline.com/{tenant id}/v2.0`. Only the tenant id compares without
+   regard to case. Any other spelling (a port, userinfo, another case of the host, a query, extra
+   path segments) is unclassified.
+
+   Why `acct` 0 admits only an unclassified `idp`, and only by `xms_edov`: Microsoft also gives
+   userType Member to "external members", B2B users homed in another tenant or at another
+   identity provider whom an administrator switched to Member (for example by cross-tenant sync).
+   Microsoft does not document how `acct` is computed; identkit's reading is that it follows
+   userType, so an external member can carry `acct` 0. So `acct` 0 never overrides a positive
+   guest signal, and it never makes `preferred_username` an address. Microsoft documents that
+   SAML/WS-Fed accounts have no verified domain (`xms_edov`), so such an account stays refused.
 
    With `allowGuests: true` a guest or an unclassified subject (except a personal account, see
    rule 2) binds by `email` with `xms_edov` true, never by `preferred_username`. A link you import
@@ -768,23 +786,27 @@ First binding (no link for the subject yet), in this order:
    binding is refused with `unclassified_idp`. You can tell: the person gets `refused` with
    `unclassified_idp`, and the audit sink records `oidc.binding_refused` with that reason. Ways
    out:
-   - Add the optional claim `acct` to the ID token. In the Microsoft Entra admin center, open the
-     app registration, then Manage, Token configuration, Add optional claim, token type ID, and
-     select `acct`. In the manifest this is `{ "name": "acct" }` under `optionalClaims.idToken`.
-     A member of a federated domain is a member of the tenant, so by Microsoft's definition its
-     token carries `acct` 0 and it binds as a member; a guest's token carries 1.
+   - Add both optional claims `acct` and `xms_edov` (with `email`) to the ID token. In the
+     Microsoft Entra admin center, open the app registration, then Manage, Token configuration,
+     Add optional claim, token type ID, and select `acct`, `email` and `xms_edov`. In the manifest
+     these are entries such as `{ "name": "acct" }` under `optionalClaims.idToken`. By Microsoft's
+     member/guest definition a member of a federated domain is a member of the tenant, so
+     identkit expects `acct` 0 for it; this is not a documented `idp` or `acct` value for
+     federated domains. Its address is on a domain verified in your tenant, so `xms_edov` should
+     be true and it binds by `email`.
    - Import a link for the person (`oidc.importLink`; a linked subject signs in).
    - Set `allowGuests: true`, which also lets real guests bind by a verified address.
 
 4. The address must be verified by the provider (`unverified_address` otherwise): Google and
    other providers by `email_verified` true. Microsoft by `email` with the optional claim
    `xms_edov` true (add the optional claims `email` and `xms_edov` to the app registration). With
-   `upnAsAddress: true`, Microsoft also binds a member (not a guest or an unclassified subject) by `preferred_username` when
-   `xms_edov` is missing. Entra accepts as a user principal name suffix only a domain verified in
-   the tenant, but Microsoft documents `preferred_username` as mutable and not meant for
-   authorization, so this is your decision; it stays off by default. The address must also stay
-   the same under identkit's normalization except for ASCII case: an address that NFC or Unicode
-   lowercase would change (for example the Kelvin sign, which lowercases to `k`) does not bind,
+   `upnAsAddress: true`, Microsoft also binds a member by `preferred_username` when `xms_edov` is
+   missing (never a guest, an unclassified subject, or one that only `acct` 0 admits, see rule 3).
+   Entra accepts as a user principal name suffix only a domain verified in the tenant, but
+   Microsoft documents `preferred_username` as mutable and not meant for authorization, so this
+   is your decision; it stays off by default. The address must also stay the same under
+   identkit's normalization except for ASCII case: an address that NFC or Unicode lowercase
+   would change (for example the Kelvin sign, which lowercases to `k`) does not bind,
    because it could turn into another account's address. An address with non-ASCII characters
    (in the local part or the domain) does not bind either: identkit's address check accepts only
    ASCII addresses.
