@@ -26,7 +26,7 @@ const NAME = /^[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]{1,64}$/u;
  * combining grapheme joiner U+034F, the Hangul fillers U+115F, U+1160, U+3164 and U+FFA0, and
  * the blank braille pattern U+2800. A name needs at least one character outside this set.
  */
-const BLANK = /[\p{White_Space}\p{Z}͏ᅟᅠ⠀ㅤﾠ]/gu;
+const BLANK = /[\p{White_Space}\p{Z}\u034F\u115F\u1160\u2800\u3164\uFFA0]/gu;
 
 export const unique = (values: readonly unknown[]) => new Set(values).size === values.length;
 
