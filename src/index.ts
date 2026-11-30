@@ -45,6 +45,24 @@ export {
   type PublicJwk,
   type WebCryptoJwtSignerOptions,
 } from "./jwt-signer.js";
+export {
+  jwtOptionsSchema,
+  RESERVED_JWT_CLAIMS,
+  type IssueJwtInput,
+  type IssueJwtRefusal,
+  type IssueJwtResult,
+  type Jwt,
+  type JwtAudienceRule,
+  type JwtAuditErrorHandler,
+  type JwtClaims,
+  type JwtJsonValue,
+  type JwtOptions,
+  type JwtSourceKind,
+  type JwtSourceView,
+  type SignJwtInput,
+  type VerifyJwtRefusal,
+  type VerifyJwtResult,
+} from "./jwt.js";
 export { systemClock, type Clock } from "./clock.js";
 export {
   createHmacHasher,

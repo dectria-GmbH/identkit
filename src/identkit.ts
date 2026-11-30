@@ -21,6 +21,7 @@ import {
 import { createPasskeyCore } from "./passkey-core.js";
 import { createPasskeys, type Passkeys } from "./passkeys.js";
 import { NotConfiguredError } from "./errors.js";
+import { createJwt, unconfiguredJwt, type Jwt, type JwtOptions } from "./jwt.js";
 import { createOAuth, unconfiguredOAuth, type OAuth, type OAuthOptions } from "./oauth/index.js";
 import { createOidc, unconfiguredOidc, type Oidc, type OidcOptions } from "./oidc.js";
 import type { SecretSealer } from "./sealer.js";
@@ -92,6 +93,11 @@ export interface IdentkitOptions {
    * every `identkit.oauth` call throws `NotConfiguredError`.
    */
   oauth?: OAuthOptions;
+  /**
+   * JWT issuance for third-party verifiers. `createIdentkit` throws `InvalidArgumentError` for
+   * invalid options. Without this option, every `identkit.jwt` call throws `NotConfiguredError`.
+   */
+  jwt?: JwtOptions;
 }
 
 export interface Identkit {
@@ -106,6 +112,7 @@ export interface Identkit {
   oidc: Oidc;
   apiTokens: ApiTokens;
   oauth: OAuth;
+  jwt: Jwt;
 }
 
 export function createIdentkit(options: IdentkitOptions): Identkit {
@@ -162,6 +169,7 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
   const oauth = options.oauth
     ? createOAuth(ctx, options.oauth, options.apiTokens?.prefix ?? null)
     : null;
+  const jwt = options.jwt ? createJwt(ctx, internals, options.jwt) : null;
 
   return {
     emailSignIn: createEmailSignIn(ctx, otp, internals),
@@ -175,5 +183,6 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
     oidc: options.oidc ? createOidc(ctx, internals, options.oidc) : unconfiguredOidc(),
     apiTokens: apiTokens ?? unconfiguredApiTokens(),
     oauth: oauth ?? unconfiguredOAuth(),
+    jwt: jwt ?? unconfiguredJwt(),
   };
 }

@@ -391,6 +391,14 @@ const checks = {
     await jwtSignerCheck("ES256");
   },
 
+  async jwtIssueAndVerifyEdDSA() {
+    await jwtIssueCheck("EdDSA");
+  },
+
+  async jwtIssueAndVerifyES256() {
+    await jwtIssueCheck("ES256");
+  },
+
   async fakeIdentityCallback() {
     const adapter = createFakeIdentityVerificationAdapter({ outcome: "succeed" });
     const { vendorReference } = await adapter.start({ verificationId: "v1" });
@@ -415,6 +423,53 @@ async function jwtSignerCheck(alg) {
   broken[0] ^= 1;
   check(!(await webCryptoVerifies(jwk, data, broken)), `${alg} broken signature verifies`);
   return { signer, jwk };
+}
+
+const fromBase64Url = (text) =>
+  Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+
+/** identkit.jwt issues a token here; identkit and plain Web Crypto both verify it. */
+async function jwtIssueCheck(alg) {
+  const { signer } = await jwtSignerCheck(alg);
+  const mail = createRecordingMailSender();
+  const ik = createIdentkit({
+    config,
+    sealer: createTestSealer(),
+    isPrivilegedAccount: () => false,
+    store: createMemoryStore(),
+    hasher: createHmacHasher(crypto.getRandomValues(new Uint8Array(32))),
+    mail,
+    audit: createRecordingAuditSink(),
+    clock: createFakeClock(),
+    policy: basePolicy,
+    jwt: { issuer: ORIGIN, signer, audiences: { sync: {} } },
+  });
+  const requested = await ik.emailSignIn.requestCode({ email: "jwt@example.org" });
+  const user = await ik.emailSignIn.verifyCode({
+    flowId: requested.flowId,
+    code: mail.last()?.code ?? "",
+  });
+  check(user.status === "signed_in", `jwt sign-in: ${user.status}`);
+  const issued = await ik.jwt.issue({
+    audience: "sync",
+    source: { kind: "session", token: user.token },
+  });
+  check(issued.status === "issued", `${alg} issue: ${issued.reason}`);
+  const verified = await ik.jwt.verify(issued.token, { audience: "sync" });
+  check(verified.status === "valid", `${alg} verify: ${verified.reason}`);
+  const [h, p, s] = issued.token.split(".");
+  const { body } = await ik.jwt.jwks();
+  const jwk = body.keys.find((k) => k.kid === issued.keyId);
+  const data = new TextEncoder().encode(`${h}.${p}`);
+  check(await webCryptoVerifies(jwk, data, fromBase64Url(s)), `${alg} token does not verify`);
+  const broken = fromBase64Url(s);
+  broken[0] ^= 1;
+  const tampered = `${h}.${p}.${btoa(String.fromCharCode(...broken))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "")}`;
+  const refused = await ik.jwt.verify(tampered, { audience: "sync" });
+  check(refused.reason === "bad_signature", `${alg} broken token: ${refused.status}`);
 }
 
 async function smoke(env) {

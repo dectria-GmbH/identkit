@@ -1,0 +1,684 @@
+import { z } from "zod";
+import type { AuditEvent } from "./audit.js";
+import { toBase64Url, utf8, type WebCryptoKey } from "./bytes.js";
+import type { Context } from "./context.js";
+import { randomId } from "./crypto.js";
+import { InvalidArgumentError, NotConfiguredError } from "./errors.js";
+import {
+  JWT_SIGNATURE_BYTES,
+  importPublicJwk,
+  publicJwkOf,
+  verifyJwsSignature,
+  type JwtAlgorithm,
+  type JwtSigner,
+  type PublicJwk,
+} from "./jwt-signer.js";
+import { decodeJwt, isRecord } from "./oidc-jwt.js";
+import type { SessionInternals } from "./sessions.js";
+
+/** Visible ASCII, no space: issuer and audience names. */
+const VISIBLE = /^[\x21-\x7e]{1,256}$/;
+/** Header `typ` (RFC 7515 section 4.1.9), for example `JWT` or `at+jwt`. */
+const TYP = /^[\x21-\x7e]{1,64}$/;
+const KEY_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** Claim names that identkit sets. A custom claim with one of these names throws. */
+export const RESERVED_JWT_CLAIMS: readonly string[] = [
+  "iss",
+  "sub",
+  "aud",
+  "exp",
+  "nbf",
+  "iat",
+  "jti",
+  "sid",
+  "act",
+  "cnf",
+];
+/** Nesting depth of custom claims. A deeper value, or a cycle, throws. */
+const MAX_CLAIM_DEPTH = 32;
+/** Length of a subject id (`accountId`, `sessionId`, `agentId`) passed to `sign`. */
+const MAX_SUBJECT_ID_LENGTH = 256;
+
+/** The kinds of credential a token can be minted from. `subject` is the bare subject of `sign`. */
+export type JwtSourceKind = "session" | "device" | "agent" | "subject";
+
+const audienceRuleSchema = z
+  .object({
+    /** Lifetime of a token when the call gives none, in seconds. Default 300. */
+    ttlSeconds: z.number().int().min(30).max(86_400).default(300),
+    /** Largest lifetime a call may ask for, in seconds. Default 3600. */
+    maxTtlSeconds: z.number().int().min(30).max(86_400).default(3600),
+    /**
+     * Credentials that may mint a token for this audience. Default `["session", "device"]`.
+     * `"subject"` allows `jwt.sign` with a bare subject; it is never in the default.
+     */
+    sources: z
+      .array(z.enum(["session", "device", "agent", "subject"]))
+      .min(1)
+      .refine((values) => new Set(values).size === values.length, {
+        message: "sources must not repeat a kind",
+      })
+      .default(["session", "device"]),
+    /** Header `typ`. Default `JWT`; for example `at+jwt` for RFC 9068 access tokens. */
+    typ: z.string().regex(TYP, "typ must be 1 to 64 visible ASCII characters").default("JWT"),
+  })
+  .strict()
+  .refine((rule) => rule.ttlSeconds <= rule.maxTtlSeconds, {
+    message: "ttlSeconds must not exceed maxTtlSeconds",
+  });
+
+/**
+ * Options of `createIdentkit({ jwt })`. `issuer`, `signer` and `audiences` are required; every
+ * other value has a default. See the README section "JWT issuance".
+ */
+export const jwtOptionsSchema = z
+  .object({
+    /** The `iss` claim: 1 to 256 visible ASCII characters, for example `https://example.com`. */
+    issuer: z.string().regex(VISIBLE, "issuer must be 1 to 256 visible ASCII characters"),
+    /** Holds the signing keys. See `createWebCryptoJwtSigner`. */
+    signer: z.custom<JwtSigner>(
+      (value: unknown) =>
+        isRecord(value) &&
+        typeof value["activeKey"] === "function" &&
+        typeof value["sign"] === "function" &&
+        typeof value["publicKeys"] === "function",
+      { message: "signer must have activeKey, sign and publicKeys" },
+    ),
+    /**
+     * The audiences identkit signs for, by `aud` value (1 to 256 visible ASCII characters), 1 to
+     * 16 of them. A call for another audience throws `InvalidArgumentError`.
+     */
+    audiences: z
+      .record(
+        z
+          .string()
+          .regex(VISIBLE, "audience must be 1 to 256 visible ASCII characters")
+          .refine((name) => name !== "__proto__", { message: "audience must not be __proto__" }),
+        audienceRuleSchema,
+      )
+      .refine((rules) => Object.keys(rules).length >= 1 && Object.keys(rules).length <= 16, {
+        message: "audiences must have 1 to 16 entries",
+      }),
+    /** Leeway for `exp`, `iat` and `nbf` in `verify`, in seconds. Default 60. */
+    clockSkewSeconds: z.number().int().min(0).max(300).default(60),
+    /** `max-age` of the JWKS response that `jwks()` suggests, in seconds. Default 300. */
+    jwksMaxAgeSeconds: z.number().int().min(0).max(86_400).default(300),
+    /** Largest custom claims object, in UTF-8 bytes of its JSON. Default 4096. */
+    maxClaimsBytes: z.number().int().min(256).max(16_384).default(4096),
+    /**
+     * `strict` (default): `jwt.issued` is recorded before the token is returned; if the sink
+     * refuses it, the call throws and no token leaves. `best_effort`: a refused event goes to
+     * `onAuditError` and the token is returned. There is no setting without the event.
+     */
+    auditIssued: z.enum(["strict", "best_effort"]).default("strict"),
+    /**
+     * With `auditIssued: "best_effort"`: receives the error when the sink refuses `jwt.issued`,
+     * with the event. Without this option the error is dropped. identkit awaits the call and
+     * drops what it throws; keep it quick.
+     */
+    onAuditError: z
+      .custom<JwtAuditErrorHandler>((value) => typeof value === "function", {
+        message: "onAuditError must be a function",
+      })
+      .optional(),
+  })
+  .strict();
+
+/** See the option `onAuditError`. */
+export type JwtAuditErrorHandler = (error: unknown, event: AuditEvent) => void | Promise<void>;
+
+export type JwtOptions = z.input<typeof jwtOptionsSchema>;
+export type JwtAudienceRule = z.input<typeof audienceRuleSchema>;
+type JwtSettings = z.output<typeof jwtOptionsSchema>;
+type AudienceRule = z.output<typeof audienceRuleSchema>;
+
+/** A JSON value: what a custom claim may hold. */
+export type JwtJsonValue =
+  string | number | boolean | null | JwtJsonValue[] | { [member: string]: JwtJsonValue };
+
+/** Custom claims: a JSON object without the names in `RESERVED_JWT_CLAIMS`. */
+export type JwtClaims = { [name: string]: JwtJsonValue };
+
+/** The credential a token was minted from, as `issue` passes it to a `claims` function. */
+export interface JwtSourceView {
+  kind: "session" | "device" | "agent";
+  accountId: string;
+  /** The session id; for a device source, the device session id. */
+  sessionId: string | null;
+  /** For a device source (not built yet), else null. */
+  device: { id: string; platform: string | null } | null;
+  /** For an agent source (not built yet), else null. */
+  agent: { id: string; scopes: string[]; ref: string | null } | null;
+  /** When the source ends; the token never outlives it. */
+  expiresAt: Date;
+}
+
+/**
+ * `no_source`: the credential is unknown, revoked or expired, or ends within the second (and for
+ * `sign`: the account does not exist). A session of a disabled account counts as revoked.
+ * `source_not_allowed`: the audience does not list the credential's kind in `sources`.
+ * `account_disabled`: `sign` for an account that is not active.
+ */
+export type IssueJwtRefusal = "no_source" | "source_not_allowed" | "account_disabled";
+
+export type IssueJwtResult =
+  | {
+      status: "issued";
+      /** The compact JWS. Hand it to the client; identkit keeps no copy. */
+      token: string;
+      /** The `exp` claim as a date. */
+      expiresAt: Date;
+      /** The `jti` claim. The `jwt.issued` event names it. */
+      jwtId: string;
+      /** The `kid` of the signing key. */
+      keyId: string;
+    }
+  | { status: "refused"; reason: IssueJwtRefusal };
+
+export type VerifyJwtRefusal =
+  | "malformed"
+  | "unknown_key"
+  | "bad_signature"
+  | "wrong_issuer"
+  | "wrong_audience"
+  | "expired"
+  | "not_yet_valid"
+  | "source_ended";
+
+export type VerifyJwtResult =
+  | { status: "valid"; claims: Record<string, unknown>; keyId: string }
+  | { status: "refused"; reason: VerifyJwtRefusal };
+
+export interface IssueJwtInput {
+  /** One of the configured audiences. */
+  audience: string;
+  /** The credential the token is minted from. Only `session` is built so far. */
+  source:
+    | { kind: "session"; token: string }
+    | { kind: "device"; token: string }
+    | { kind: "agent"; token: string };
+  /** Lifetime in seconds, 1 to the audience's `maxTtlSeconds`. Default: its `ttlSeconds`. */
+  ttlSeconds?: number;
+  /**
+   * Custom claims, or a function that builds them from the validated source. The function runs
+   * after the source check, so a claim can name only the source's own session or device.
+   */
+  claims?: JwtClaims | ((source: JwtSourceView) => JwtClaims | Promise<JwtClaims>);
+}
+
+export interface SignJwtInput {
+  /** One of the configured audiences. Its `sources` must list `"subject"`. */
+  audience: string;
+  /**
+   * Who the token is for: `sub` is `accountId`, `sid` is `sessionId` and `act.sub` is `agentId`
+   * if given. identkit checks only that the account exists and is active; it does not check the
+   * session or agent ids, which may be ids of your own system.
+   */
+  subject: { accountId: string; sessionId?: string; agentId?: string };
+  /** The token never lives past this time. Must be in the future. */
+  expiresNotAfter?: Date;
+  /** Lifetime in seconds, 1 to the audience's `maxTtlSeconds`. Default: its `ttlSeconds`. */
+  ttlSeconds?: number;
+  claims?: JwtClaims;
+}
+
+/**
+ * Mints short-lived JWTs for third-party verifiers (a sync service, an edge cache) from a
+ * credential identkit checked, and publishes the public keys as a JWKS. Not an OAuth or OpenID
+ * provider feature: OAuth access tokens stay opaque.
+ */
+export interface Jwt {
+  /**
+   * Checks the source credential (live, account active, kind allowed for the audience) and
+   * signs. `sub` is the account id, `sid` the session id. The token never outlives its source.
+   * Reading the session does not count as activity: it does not extend the idle timeout.
+   * Sources `device` and `agent` throw `NotConfiguredError` until they are built, after the
+   * `sources` check of the audience.
+   */
+  issue(input: IssueJwtInput): Promise<IssueJwtResult>;
+  /**
+   * Administrative: signs for a bare subject, like `apiTokens.create` trusts its caller. Use it
+   * only after your own authentication of `accountId` (and of `sessionId` and `agentId` if
+   * given). Throws `NotConfiguredError` if the audience does not list `"subject"` in `sources`.
+   */
+  sign(input: SignJwtInput): Promise<IssueJwtResult>;
+  /**
+   * Checks a token of this issuer: the key by `kid` from the signer's public keys, the algorithm
+   * from that key (the header's `alg` must equal it), the signature, `iss`, `aud` (equal, or an
+   * array that contains it), `exp`, `iat` and `nbf` with `clockSkewSeconds`. With
+   * `checkSource: true` it also reads the session named by `sid` (or, without `sid`, the account
+   * named by `sub`) and refuses `source_ended` if it is no longer live. `checkSource` reads `sid`
+   * as an identkit session id; a token from `sign` with a `sessionId` of your own system
+   * always refuses with it. A token with `act` throws `NotConfiguredError` under `checkSource`,
+   * because delegated agents are not built yet.
+   */
+  verify(
+    token: string,
+    options: { audience: string; checkSource?: boolean },
+  ): Promise<VerifyJwtResult>;
+  /**
+   * The JWKS document (RFC 7517 section 5) with only public members, and suggested response
+   * headers: `content-type: application/jwk-set+json` and `cache-control` with
+   * `max-age=<jwksMaxAgeSeconds>`.
+   */
+  jwks(): Promise<{ body: { keys: PublicJwk[] }; headers: Record<string, string> }>;
+}
+
+const notConfigured = () => Promise.reject(new NotConfiguredError("jwt"));
+
+/** The service behind `identkit.jwt` when the `jwt` option is missing. */
+export function unconfiguredJwt(): Jwt {
+  return { issue: notConfigured, sign: notConfigured, verify: notConfigured, jwks: notConfigured };
+}
+
+function parseOptions(options: unknown): JwtSettings {
+  const parsed = jwtOptionsSchema.safeParse(options);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    throw new InvalidArgumentError(
+      `jwt: ${issue ? `${issue.path.join(".")} ${issue.message}`.trim() : "invalid options"}`,
+    );
+  }
+  return parsed.data;
+}
+
+/**
+ * A copy of `value` with only JSON values: no `undefined`, function, symbol, `BigInt`,
+ * non-finite number, class instance or symbol key, and no nesting deeper than
+ * `MAX_CLAIM_DEPTH` (which also stops a cycle). Throws `InvalidArgumentError`; never lets
+ * `JSON.stringify` drop or convert a value silently.
+ */
+function jsonCopy(value: unknown, depth: number): JwtJsonValue {
+  if (depth > MAX_CLAIM_DEPTH) {
+    throw new InvalidArgumentError(`claims must not nest deeper than ${MAX_CLAIM_DEPTH} levels`);
+  }
+  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new InvalidArgumentError("claims must hold finite numbers");
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const copy: JwtJsonValue[] = [];
+    // A hole in a sparse array reads as undefined and throws below.
+    for (let i = 0; i < value.length; i += 1) copy.push(jsonCopy(value[i], depth + 1));
+    return copy;
+  }
+  if (isRecord(value)) {
+    const prototype: unknown = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) {
+      throw new InvalidArgumentError("claims must hold plain objects only");
+    }
+    if (Object.getOwnPropertySymbols(value).length > 0) {
+      throw new InvalidArgumentError("claims must not have symbol keys");
+    }
+    const copy: { [member: string]: JwtJsonValue } = {};
+    for (const key of Object.keys(value)) {
+      // defineProperty, so a member named __proto__ stays a member.
+      Object.defineProperty(copy, key, {
+        value: jsonCopy(value[key], depth + 1),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return copy;
+  }
+  throw new InvalidArgumentError(`claims must hold JSON values only, not ${typeof value}`);
+}
+
+function requireSubjectId(value: unknown, what: string): string {
+  if (typeof value !== "string" || value === "" || value.length > MAX_SUBJECT_ID_LENGTH) {
+    throw new InvalidArgumentError(
+      `${what} must be a string of 1 to ${MAX_SUBJECT_ID_LENGTH} characters`,
+    );
+  }
+  return value;
+}
+
+const jsonPart = (value: unknown) => toBase64Url(utf8(JSON.stringify(value)));
+
+/** Checks the `jwt` option. Throws before any call is made. */
+export function createJwt(ctx: Context, sessions: SessionInternals, options: JwtOptions): Jwt {
+  const settings = parseOptions(options);
+  const { clock } = ctx;
+  const signer = settings.signer;
+  // A Map, so an audience named like an Object.prototype member resolves to nothing.
+  const audiences = new Map<string, AudienceRule>(Object.entries(settings.audiences));
+  // Our own tokens: header, reserved claims and custom claims, base64url, and the signature.
+  const maxTokenLength = Math.ceil(((settings.maxClaimsBytes + 4096) * 4) / 3) + 1024;
+
+  function ruleFor(audience: unknown): AudienceRule {
+    const rule = typeof audience === "string" ? audiences.get(audience) : undefined;
+    if (!rule) throw new InvalidArgumentError("audience must be one of the configured audiences");
+    return rule;
+  }
+
+  function ttlFor(rule: AudienceRule, ttl: unknown): number {
+    if (ttl === undefined) return rule.ttlSeconds;
+    if (typeof ttl !== "number" || !Number.isInteger(ttl) || ttl < 1 || ttl > rule.maxTtlSeconds) {
+      throw new InvalidArgumentError(
+        `ttlSeconds must be an integer from 1 to ${rule.maxTtlSeconds}`,
+      );
+    }
+    return ttl;
+  }
+
+  /** Validates custom claims and returns a JSON copy. */
+  function checkClaims(claims: unknown): JwtClaims {
+    if (claims === undefined) return {};
+    if (!isRecord(claims)) throw new InvalidArgumentError("claims must be a JSON object");
+    for (const name of RESERVED_JWT_CLAIMS) {
+      if (Object.hasOwn(claims, name)) {
+        throw new InvalidArgumentError(`claims must not set the reserved claim "${name}"`);
+      }
+    }
+    const copy = jsonCopy(claims, 0);
+    if (!isRecord(copy)) throw new InvalidArgumentError("claims must be a JSON object");
+    const bytes = utf8(JSON.stringify(copy)).byteLength;
+    if (bytes > settings.maxClaimsBytes) {
+      throw new InvalidArgumentError(
+        `claims must have at most ${settings.maxClaimsBytes} bytes of JSON, not ${bytes}`,
+      );
+    }
+    return copy;
+  }
+
+  /**
+   * Records `jwt.issued`. Strict by default: a refused event throws, and the caller returns no
+   * token. With `best_effort`, the error goes to `onAuditError`.
+   */
+  async function emitIssued(event: Omit<AuditEvent, "at">): Promise<void> {
+    if (settings.auditIssued === "strict") {
+      await ctx.emit(event);
+      return;
+    }
+    const full: AuditEvent = { ...event, at: clock.now() };
+    try {
+      await ctx.emit(full);
+    } catch (error) {
+      try {
+        await settings.onAuditError?.(error, full);
+      } catch {
+        // Dropped: the handler is a report channel, not a gate.
+      }
+    }
+  }
+
+  async function mint(input: {
+    audience: string;
+    rule: AudienceRule;
+    accountId: string;
+    sessionId: string | null;
+    agentId: string | null;
+    method: JwtSourceKind;
+    ttlSeconds: number;
+    /** The source's end or `expiresNotAfter`, in epoch milliseconds. */
+    notAfterMs: number;
+    claims: JwtClaims;
+  }): Promise<IssueJwtResult> {
+    const now = clock.now().getTime();
+    const iat = Math.floor(now / 1000);
+    // exp = min(now + ttl, source end): the token never outlives its source.
+    const exp = Math.floor(Math.min(now + input.ttlSeconds * 1000, input.notAfterMs) / 1000);
+    if (exp <= iat) return { status: "refused", reason: "no_source" };
+    const active = signer.activeKey();
+    const kid = active?.kid;
+    const alg: unknown = active?.alg;
+    if (typeof kid !== "string" || !KEY_ID.test(kid) || (alg !== "EdDSA" && alg !== "ES256")) {
+      throw new InvalidArgumentError("jwt: signer.activeKey() returned an invalid kid or alg");
+    }
+    const jwtId = randomId();
+    const header = { alg, typ: input.rule.typ, kid };
+    // Custom claims first; identkit's claims after them. Reserved names are refused before.
+    const payload: Record<string, unknown> = {
+      ...input.claims,
+      iss: settings.issuer,
+      sub: input.accountId,
+      aud: input.audience,
+      iat,
+      exp,
+      jti: jwtId,
+      ...(input.sessionId === null ? {} : { sid: input.sessionId }),
+      ...(input.agentId === null ? {} : { act: { sub: input.agentId } }),
+    };
+    const signingInput = `${jsonPart(header)}.${jsonPart(payload)}`;
+    const signature = await signer.sign(kid, utf8(signingInput));
+    if (!(signature instanceof Uint8Array) || signature.byteLength !== JWT_SIGNATURE_BYTES) {
+      throw new Error("jwt: the signer returned a signature of the wrong length");
+    }
+    await emitIssued({
+      type: "jwt.issued",
+      accountId: input.accountId,
+      ...(input.sessionId === null ? {} : { sessionId: input.sessionId }),
+      ...(input.agentId === null ? {} : { agentId: input.agentId }),
+      audience: input.audience,
+      keyId: kid,
+      jwtId,
+      method: input.method,
+    });
+    return {
+      status: "issued",
+      token: `${signingInput}.${toBase64Url(signature)}`,
+      expiresAt: new Date(exp * 1000),
+      jwtId,
+      keyId: kid,
+    };
+  }
+
+  /** Imported verification keys by their JWK, so a signer that changes its keys is followed. */
+  const imported = new Map<string, Promise<WebCryptoKey>>();
+
+  async function verificationKeys(): Promise<
+    Map<string, { alg: JwtAlgorithm; key: WebCryptoKey }>
+  > {
+    const published = await publishedKeys();
+    const keys = new Map<string, { alg: JwtAlgorithm; key: WebCryptoKey }>();
+    for (const jwk of published) {
+      const cacheKey = JSON.stringify(jwk);
+      let key = imported.get(cacheKey);
+      if (!key) {
+        key = importPublicJwk(jwk);
+        key.catch(() => imported.delete(cacheKey));
+        imported.set(cacheKey, key);
+      }
+      keys.set(jwk.kid, { alg: jwk.alg, key: await key });
+    }
+    return keys;
+  }
+
+  /** The signer's public keys, each rebuilt from its public members only. */
+  async function publishedKeys(): Promise<PublicJwk[]> {
+    const listed: unknown = await signer.publicKeys();
+    if (!Array.isArray(listed)) throw new Error("jwt: signer.publicKeys() returned no array");
+    const seen = new Set<string>();
+    return listed.map((entry: unknown) => {
+      const kid: unknown = isRecord(entry) ? entry["kid"] : undefined;
+      const alg: unknown = isRecord(entry) ? entry["alg"] : undefined;
+      if (typeof kid !== "string" || !KEY_ID.test(kid) || (alg !== "EdDSA" && alg !== "ES256")) {
+        throw new Error("jwt: signer.publicKeys() returned a key without a valid kid or alg");
+      }
+      if (seen.has(kid)) throw new Error(`jwt: signer.publicKeys() lists key "${kid}" twice`);
+      seen.add(kid);
+      return publicJwkOf(kid, alg, entry);
+    });
+  }
+
+  async function sourceLive(payload: Record<string, unknown>): Promise<boolean> {
+    if (payload["act"] !== undefined) throw new NotConfiguredError("agents");
+    const accountId = payload["sub"];
+    if (typeof accountId !== "string") return false;
+    const sid = payload["sid"];
+    if (sid !== undefined) {
+      if (typeof sid !== "string") return false;
+      const record = await sessions.loadById(sid, "complete");
+      return record !== null && record.accountId === accountId;
+    }
+    const account = await ctx.store.accounts.findById(accountId);
+    return account !== null && account.status === "active";
+  }
+
+  return {
+    async issue(input) {
+      if (typeof input !== "object" || input === null) {
+        throw new InvalidArgumentError("issue needs an input object");
+      }
+      const rule = ruleFor(input.audience);
+      const source: unknown = input.source;
+      const kind = isRecord(source) ? source["kind"] : undefined;
+      const token = isRecord(source) ? source["token"] : undefined;
+      if (
+        (kind !== "session" && kind !== "device" && kind !== "agent") ||
+        typeof token !== "string"
+      ) {
+        throw new InvalidArgumentError(
+          'source must be { kind: "session" | "device" | "agent", token }',
+        );
+      }
+      const ttlSeconds = ttlFor(rule, input.ttlSeconds);
+      const claimsInput = input.claims;
+      const staticClaims = typeof claimsInput === "function" ? null : checkClaims(claimsInput);
+      if (!rule.sources.includes(kind)) return { status: "refused", reason: "source_not_allowed" };
+      // Built in later releases; until then the kind is refused loudly, never minted.
+      if (kind === "device") throw new NotConfiguredError("devices");
+      if (kind === "agent") throw new NotConfiguredError("agents");
+
+      const loaded = await sessions.load(token, "complete");
+      if (!loaded) return { status: "refused", reason: "no_source" };
+      const view = sessions.view(loaded.record);
+      const sourceView: JwtSourceView = {
+        kind: "session",
+        accountId: view.accountId,
+        sessionId: view.id,
+        device: null,
+        agent: null,
+        expiresAt: view.expiresAt,
+      };
+      const claims =
+        typeof claimsInput === "function"
+          ? checkClaims(await claimsInput(sourceView))
+          : (staticClaims ?? {});
+      return mint({
+        audience: input.audience,
+        rule,
+        accountId: view.accountId,
+        sessionId: view.id,
+        agentId: null,
+        method: "session",
+        ttlSeconds,
+        notAfterMs: view.expiresAt.getTime(),
+        claims,
+      });
+    },
+
+    async sign(input) {
+      if (typeof input !== "object" || input === null) {
+        throw new InvalidArgumentError("sign needs an input object");
+      }
+      const rule = ruleFor(input.audience);
+      if (!rule.sources.includes("subject")) {
+        throw new NotConfiguredError(`jwt.audiences["${input.audience}"].sources "subject"`);
+      }
+      const subject: unknown = input.subject;
+      if (!isRecord(subject)) throw new InvalidArgumentError("subject must be an object");
+      const accountId = requireSubjectId(subject["accountId"], "subject.accountId");
+      const sessionId =
+        subject["sessionId"] === undefined
+          ? null
+          : requireSubjectId(subject["sessionId"], "subject.sessionId");
+      const agentId =
+        subject["agentId"] === undefined
+          ? null
+          : requireSubjectId(subject["agentId"], "subject.agentId");
+      const ttlSeconds = ttlFor(rule, input.ttlSeconds);
+      let notAfterMs = Number.POSITIVE_INFINITY;
+      if (input.expiresNotAfter !== undefined) {
+        const notAfter: unknown = input.expiresNotAfter;
+        if (!(notAfter instanceof Date) || !Number.isFinite(notAfter.getTime())) {
+          throw new InvalidArgumentError("expiresNotAfter must be a valid Date");
+        }
+        if (notAfter.getTime() <= clock.now().getTime()) {
+          throw new InvalidArgumentError("expiresNotAfter must be in the future");
+        }
+        notAfterMs = notAfter.getTime();
+      }
+      const claims = checkClaims(input.claims);
+      const account = await ctx.store.accounts.findById(accountId);
+      if (!account) return { status: "refused", reason: "no_source" };
+      if (account.status !== "active") return { status: "refused", reason: "account_disabled" };
+      return mint({
+        audience: input.audience,
+        rule,
+        accountId,
+        sessionId,
+        agentId,
+        method: "subject",
+        ttlSeconds,
+        notAfterMs,
+        claims,
+      });
+    },
+
+    async verify(token, verifyOptions) {
+      if (typeof verifyOptions !== "object" || verifyOptions === null) {
+        throw new InvalidArgumentError("verify needs { audience }");
+      }
+      const audience = verifyOptions.audience;
+      ruleFor(audience);
+      const jwt = decodeJwt(token, maxTokenLength);
+      if (!jwt) return { status: "refused", reason: "malformed" };
+      const { header, payload } = jwt;
+      const kid = header["kid"];
+      const headerAlg = header["alg"];
+      // An unknown critical extension must be refused (RFC 7515 section 4.1.11); identkit knows none.
+      if (
+        typeof kid !== "string" ||
+        typeof headerAlg !== "string" ||
+        header["crit"] !== undefined
+      ) {
+        return { status: "refused", reason: "malformed" };
+      }
+      const key = (await verificationKeys()).get(kid);
+      if (!key) return { status: "refused", reason: "unknown_key" };
+      // The algorithm comes from the key, never from the header: the header must name it.
+      if (headerAlg !== key.alg) return { status: "refused", reason: "bad_signature" };
+      if (!(await verifyJwsSignature(key.alg, key.key, jwt.signature, jwt.signingInput))) {
+        return { status: "refused", reason: "bad_signature" };
+      }
+      const { sub, exp, iat, nbf, jti, aud, iss } = payload;
+      if (
+        typeof sub !== "string" ||
+        typeof jti !== "string" ||
+        typeof exp !== "number" ||
+        !Number.isFinite(exp) ||
+        typeof iat !== "number" ||
+        !Number.isFinite(iat) ||
+        (nbf !== undefined && (typeof nbf !== "number" || !Number.isFinite(nbf)))
+      ) {
+        return { status: "refused", reason: "malformed" };
+      }
+      if (iss !== settings.issuer) return { status: "refused", reason: "wrong_issuer" };
+      const audienceMatches = Array.isArray(aud) ? aud.includes(audience) : aud === audience;
+      if (!audienceMatches) return { status: "refused", reason: "wrong_audience" };
+      const now = clock.now().getTime();
+      const skew = settings.clockSkewSeconds * 1000;
+      if (now >= exp * 1000 + skew) return { status: "refused", reason: "expired" };
+      if (iat * 1000 > now + skew || (typeof nbf === "number" && nbf * 1000 > now + skew)) {
+        return { status: "refused", reason: "not_yet_valid" };
+      }
+      if (verifyOptions.checkSource === true && !(await sourceLive(payload))) {
+        return { status: "refused", reason: "source_ended" };
+      }
+      return { status: "valid", claims: { ...payload }, keyId: kid };
+    },
+
+    async jwks() {
+      return {
+        body: { keys: await publishedKeys() },
+        headers: {
+          "content-type": "application/jwk-set+json",
+          "cache-control": `public, max-age=${settings.jwksMaxAgeSeconds}`,
+        },
+      };
+    },
+  };
+}

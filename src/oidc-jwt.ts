@@ -49,9 +49,12 @@ function jsonObject(bytes: Uint8Array | null): Record<string, unknown> | null {
   }
 }
 
-/** Splits and decodes a compact JWS. Returns null for anything that is not one. */
-export function decodeJwt(token: string): DecodedJwt | null {
-  if (typeof token !== "string" || token.length > MAX_TOKEN_LENGTH) return null;
+/**
+ * Splits and decodes a compact JWS. Returns null for anything that is not one, or for a token
+ * longer than `maxLength` characters.
+ */
+export function decodeJwt(token: string, maxLength = MAX_TOKEN_LENGTH): DecodedJwt | null {
+  if (typeof token !== "string" || token.length > maxLength) return null;
   const parts = token.split(".");
   if (parts.length !== 3) return null;
   const [h = "", p = "", s = ""] = parts;

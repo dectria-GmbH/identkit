@@ -7,6 +7,8 @@
  * digest of one of them, a client name (attacker-chosen text), a redirect URI, a `state`, a code
  * challenge or a raw address key. For `oauth.registration_refused`, `addressDigest` is a keyed
  * hash of the `addressKey` passed to `oauth.register`.
+ *
+ * `jwt.issued` never carries the token, its signature or its custom claims.
  */
 export type AuditEventType =
   | "otp.sent"
@@ -71,7 +73,8 @@ export type AuditEventType =
   | "oauth.grant_imported"
   | "oauth.grant_ended"
   | "oauth.token_failed"
-  | "oauth.token_refreshed";
+  | "oauth.token_refreshed"
+  | "jwt.issued";
 
 export interface AuditEvent {
   type: AuditEventType;
@@ -107,6 +110,14 @@ export interface AuditEvent {
   clientId?: string;
   /** OAuth events: the id of the grant, never a token. */
   grantId?: string;
+  /** `jwt.issued`: the `aud` claim of the token. */
+  audience?: string;
+  /** `jwt.issued`: the `kid` of the signing key. */
+  keyId?: string;
+  /** `jwt.issued`: the `jti` claim, never the token, its signature or its custom claims. */
+  jwtId?: string;
+  /** `jwt.issued`: the agent id of the `act` claim, if the token has one. */
+  agentId?: string;
 }
 
 /**
@@ -114,7 +125,8 @@ export interface AuditEvent {
  * fails, so an operation never succeeds without its audit record. Two exceptions:
  * `api_token.used` is best effort, and `apiTokens.verify` still succeeds (see the option
  * `apiTokens.onAuditError`); `oauth.token_refreshed` is best effort, and the refresh still
- * succeeds (see the option `oauth.onAuditError`).
+ * succeeds (see the option `oauth.onAuditError`). `jwt.issued` is strict unless the option
+ * `jwt.auditIssued` is `best_effort` (see `jwt.onAuditError`).
  */
 export interface AuditSink {
   emit(event: AuditEvent): void | Promise<void>;
