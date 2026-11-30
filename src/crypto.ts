@@ -32,7 +32,8 @@ export type HashPurpose =
   | "oauth-registration-address"
   | "device-session-token"
   | "device-proof-challenge"
-  | "agent-token";
+  | "agent-token"
+  | "agent-jwt-binding";
 
 /**
  * Computes keyed one-way hashes of secrets and identifiers. identkit stores only these

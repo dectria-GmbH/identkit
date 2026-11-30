@@ -160,4 +160,59 @@ describe("jwt from agents", () => {
     // Without checkSource the token stays valid until it expires (the exposure window).
     expect((await t.ik.jwt.verify(issued.token, { audience: "sync" })).status).toBe("valid");
   });
+
+  it("after rotateToken, checkSource refuses tokens of the old agent token, not of the new one", async () => {
+    const { t, user, token, agent } = await agentJwt();
+    const before = await t.ik.jwt.issue({ audience: "sync", source: { kind: "agent", token } });
+    if (before.status !== "issued") throw new Error(before.reason);
+    expect(payloadOf(before.token)["agent_token_binding"]).toMatch(/^[0-9a-f]{32}$/);
+    const rotated = await t.ik.agents.rotateToken({ sessionToken: user.token, agentId: agent.id });
+    if (rotated.status !== "rotated") throw new Error(rotated.status);
+    // Minted in the same second as the rotation: the binding has no clock granularity.
+    const after = await t.ik.jwt.issue({
+      audience: "sync",
+      source: { kind: "agent", token: rotated.token },
+    });
+    if (after.status !== "issued") throw new Error(after.reason);
+    expect(payloadOf(after.token)["agent_token_binding"]).not.toBe(
+      payloadOf(before.token)["agent_token_binding"],
+    );
+    expect(await t.ik.jwt.verify(before.token, { audience: "sync", checkSource: true })).toEqual({
+      status: "refused",
+      reason: "source_ended",
+    });
+    expect(
+      (await t.ik.jwt.verify(after.token, { audience: "sync", checkSource: true })).status,
+    ).toBe("valid");
+    // Without checkSource a rotation ends nothing before exp.
+    expect((await t.ik.jwt.verify(before.token, { audience: "sync" })).status).toBe("valid");
+  });
+
+  it("a token from sign that names a live agent of the same principal refuses under checkSource", async () => {
+    const { t, user, token, agent } = await agentJwt();
+    const signed = await t.ik.jwt.sign({
+      audience: "service",
+      subject: { accountId: user.account.id, agentId: agent.id },
+    });
+    if (signed.status !== "issued") throw new Error(signed.reason);
+    expect(payloadOf(signed.token)).not.toHaveProperty("agent_token_binding");
+    expect(await t.ik.jwt.verify(signed.token, { audience: "service", checkSource: true })).toEqual(
+      { status: "refused", reason: "source_ended" },
+    );
+    // The binding is a reserved claim: no custom claim can set it.
+    await expect(
+      t.ik.jwt.sign({
+        audience: "service",
+        subject: { accountId: user.account.id, agentId: agent.id },
+        claims: { agent_token_binding: "0".repeat(32) },
+      }),
+    ).rejects.toThrow(/reserved claim "agent_token_binding"/);
+    await expect(
+      t.ik.jwt.issue({
+        audience: "sync",
+        source: { kind: "agent", token },
+        claims: { agent_token_binding: "0".repeat(32) },
+      }),
+    ).rejects.toThrow(/reserved claim "agent_token_binding"/);
+  });
 });

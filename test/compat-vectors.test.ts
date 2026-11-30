@@ -65,6 +65,7 @@ describe("compatibility with values stored by identkit 0.1.1", () => {
       "device-session-token": true,
       "device-proof-challenge": true,
       "agent-token": true,
+      "agent-jwt-binding": true,
     };
     const covered = new Set([...DIGESTS, ...LATER_DIGESTS].map(([purpose]) => purpose));
     expect([...covered].toSorted()).toEqual(Object.keys(purposes).toSorted());

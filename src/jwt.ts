@@ -35,6 +35,7 @@ export const RESERVED_JWT_CLAIMS: readonly string[] = [
   "sid",
   "act",
   "cnf",
+  "agent_token_binding",
 ];
 /** Nesting depth of custom claims. A deeper value, or a cycle, throws. */
 const MAX_CLAIM_DEPTH = 32;
@@ -265,8 +266,10 @@ export interface Jwt {
    * as an identkit session or device session id (a device session only with the `devices`
    * option); a token from `sign` with a `sessionId` of your own system
    * always refuses with it. A token with `act` also needs the agent named by `act.sub` to be
-   * live and to act for `sub` (it needs the `agents` option, else `NotConfiguredError`); an
-   * `agentId` of your own system passed to `sign` always refuses under `checkSource`.
+   * live, to act for `sub`, and a claim `agent_token_binding` of the agent's current token, so
+   * a rotation ends the tokens of the old token (it needs the `agents` option, else
+   * `NotConfiguredError`). A token from `sign` with an `agentId` has no binding and always
+   * refuses under `checkSource`, also if the id names a live identkit agent.
    */
   verify(
     token: string,
@@ -439,6 +442,8 @@ export function createJwt(
     accountId: string;
     sessionId: string | null;
     agentId: string | null;
+    /** For an agent source: `AgentInternals.tokenBinding` of the agent's current token. */
+    agentBinding: string | null;
     method: JwtSourceKind;
     ttlSeconds: number;
     /** The source's end or `expiresNotAfter`, in epoch milliseconds. */
@@ -469,6 +474,7 @@ export function createJwt(
       jti: jwtId,
       ...(input.sessionId === null ? {} : { sid: input.sessionId }),
       ...(input.agentId === null ? {} : { act: { sub: input.agentId } }),
+      ...(input.agentBinding === null ? {} : { agent_token_binding: input.agentBinding }),
     };
     const signingInput = `${jsonPart(header)}.${jsonPart(payload)}`;
     const signature = await signer.sign(kid, utf8(signingInput));
@@ -573,6 +579,12 @@ export function createJwt(
       // The agent must be live and act for the token's subject; a `sid` is checked as well.
       const agent = await agents.loadById(agentId);
       if (!agent || agent.accountId !== accountId) return false;
+      // And the token must be minted from the agent's current token: a rotation ends the
+      // tokens of the old one. A token from `sign` has no binding and refuses here.
+      const binding = payload["agent_token_binding"];
+      if (typeof binding !== "string" || binding !== (await agents.tokenBinding(agent))) {
+        return false;
+      }
     }
     if (typeof accountId !== "string") return false;
     const sid = payload["sid"];
@@ -638,6 +650,7 @@ export function createJwt(
           accountId: record.accountId,
           sessionId: null,
           agentId: record.id,
+          agentBinding: await agents.tokenBinding(record),
           method: "agent",
           ttlSeconds,
           notAfterMs: agentEndMs,
@@ -669,6 +682,7 @@ export function createJwt(
           accountId: view.accountId,
           sessionId: view.id,
           agentId: null,
+          agentBinding: null,
           method: "device",
           ttlSeconds,
           notAfterMs: deviceEndMs,
@@ -698,6 +712,7 @@ export function createJwt(
         accountId: view.accountId,
         sessionId: view.id,
         agentId: null,
+        agentBinding: null,
         method: "session",
         ttlSeconds,
         notAfterMs,
@@ -752,6 +767,7 @@ export function createJwt(
         accountId,
         sessionId,
         agentId,
+        agentBinding: null,
         method: "subject",
         ttlSeconds,
         notAfterMs,

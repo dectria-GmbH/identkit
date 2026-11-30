@@ -371,6 +371,27 @@ export const LATER_DIGESTS: [string, string, string][] = [
     "lone \ud800 surrogate",
     "56efa5b6eb347f79f07eb560c7249ec728612b671b7b85c71c4fdfd19d4a1ed1",
   ],
+  ["agent-jwt-binding", "", "6a7324862bbf518b28514bc2e81e01d81cc93e76703f9ff744cb03631ac60f80"],
+  [
+    "agent-jwt-binding",
+    "123456",
+    "5bdd0278fc1569a528c6156eb34243d3672dd9fe1082ecda970222dea729c81a",
+  ],
+  [
+    "agent-jwt-binding",
+    "person@example.org",
+    "fb65807601a95837ef0bc8d1407db68ae5ac90cffd177ff0f5af490b8c088fc0",
+  ],
+  [
+    "agent-jwt-binding",
+    "Grüße 🔑 \u0000 end",
+    "1b969fc4c6e2b60569e42a62bf18a1c4f638444300ddad5ba9d5d832224205d3",
+  ],
+  [
+    "agent-jwt-binding",
+    "lone \ud800 surrogate",
+    "6add3ae44ab80ae27250ee6784d4f7050295c24499c9c1ec34b46d100592c102",
+  ],
 ];
 
 /** [plaintext hex, context, sealed] for createAesGcmSealer({ k1, old }). */

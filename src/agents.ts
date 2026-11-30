@@ -312,7 +312,10 @@ export interface Agents {
    * event as `method`.
    */
   revokeAll(accountId: string, options?: { by?: "principal" | "administrator" }): Promise<number>;
-  /** A new token, same agent id. Needs a fresh step-up of a session of the principal. */
+  /**
+   * A new token, same agent id. Needs a fresh step-up of a session of the principal. JWTs
+   * minted from the old token then refuse at `jwt.verify` with `checkSource`.
+   */
   rotateToken(input: { sessionToken: string; agentId: string }): Promise<RotateAgentTokenResult>;
   /** Administrative: records an agent of an earlier system. Idempotent. */
   import(input: ImportAgentInput): Promise<ImportAgentResult>;
@@ -329,6 +332,12 @@ export interface AgentInternals {
   load(token: string): Promise<{ record: AgentRecord; scopes: string[] } | null>;
   /** A live agent (not revoked, not expired, account active) by id, without a write. */
   loadById(agentId: string): Promise<AgentRecord | null>;
+  /**
+   * The value of the JWT claim `agent_token_binding` for the agent's current token: 32 hex
+   * characters of the keyed digest (purpose `agent-jwt-binding`) of the stored token digest. A
+   * rotation changes it, so `jwt.verify` with `checkSource` refuses tokens minted before it.
+   */
+  tokenBinding(record: AgentRecord): Promise<string>;
 }
 
 type AgentStore = NonNullable<IdentkitStore["agents"]>;
@@ -910,6 +919,12 @@ export function createAgents(
       if (clock.now().getTime() >= record.expiresAt.getTime()) return null;
       const account = await ctx.store.accounts.findById(record.accountId);
       return account && account.status === "active" ? record : null;
+    },
+    async tokenBinding(record) {
+      // Keyed, so the claim reveals nothing about the digest, also for an imported unkeyed one.
+      // 128 bits tell two tokens of one agent apart; the JWT signature protects the value.
+      const binding = await hasher.digest("agent-jwt-binding", record.digest);
+      return binding.slice(0, 32);
     },
   };
 
