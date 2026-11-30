@@ -253,13 +253,21 @@ describe("oidc sign-in", () => {
       );
       expect(member.status).toBe("signed_in");
     }
-    // Exactly an STS URI of its own tenant, without acct. The tenant id compares without case.
-    for (const idp of [
-      `https://sts.windows.net/${TENANT.toUpperCase()}/`,
-      `https://login.microsoftonline.com/${TENANT.toUpperCase()}/v2.0`,
-    ]) {
+    // Exactly the sts.windows.net URI of its own tenant, without acct. (The
+    // login.microsoftonline.com shape of the own tenant equals iss and is covered above.)
+    for (const idp of [`https://sts.windows.net/${TENANT}/`]) {
       const stsMember = msClaims(`s${guid()}@contoso.example`, { idp });
       expect((await t.signInWith("microsoft", stsMember)).status, idp).toBe("signed_in");
+    }
+    // The tenant id in idp compares without case. TENANT has no hex letters, so use one with.
+    const lettered = "aaaabbbb-cccc-4ddd-8eee-ffff00001111";
+    const anyTenant = await oidcSetup();
+    for (const idp of [
+      `https://sts.windows.net/${lettered.toUpperCase()}/`,
+      `https://login.microsoftonline.com/${lettered.toUpperCase()}/v2.0`,
+    ]) {
+      const upper = msClaims(`c${guid()}@contoso.example`, { tid: lettered, idp });
+      expect((await anyTenant.signInWith("microsoft", upper)).status, idp).toBe("signed_in");
     }
 
     const open = await oidcSetup({
