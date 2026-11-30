@@ -364,6 +364,8 @@ describe("oidc sign-in", () => {
       `https://sts.windows.net/${TENANT}/?x#y`,
       `https://sts.windows.net/${TENANT}`,
       `https://sts.windows.net/{${TENANT}}/`,
+      // 36 characters in the tenant id place, but not a GUID.
+      `https://sts.windows.net/${"z".repeat(8)}-${TENANT.slice(9)}/`,
       `https://login.microsoftonline.com/${TENANT}/`,
       `https://login.microsoftonline.com/${TENANT}/v2.0/`,
       `https://sts.windows.net.evil.example/${TENANT}/`,
