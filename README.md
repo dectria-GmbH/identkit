@@ -1440,7 +1440,7 @@ The token:
   token string. `verify` refuses a non-canonical base64url form of a token, but other verifiers
   may not, and an ES256 signature has a second valid form (high and low `s`).
 - `exp` is the earliest of now plus the lifetime, the source's end (for a session, the earlier of
-  its idle and its absolute expiry; for a device session, its fixed end) and `expiresNotAfter`: a token never outlives its source. If
+  its idle and its absolute expiry; for a device session, the earlier of its fixed end and its idle end) and `expiresNotAfter`: a token never outlives its source. If
   that leaves less than a second, `issue` refuses `no_source`.
 - Custom claims must be a plain JSON object: no `undefined`, function, symbol, `BigInt`,
   non-finite number, `Date` or other class instance, sparse array or cycle, at most 32 levels deep
@@ -1600,7 +1600,9 @@ Calls:
   device has one live credential. `id` is your own id for the session, for example to log a
   decision before the effect (`id_taken` if it exists). Other answers: `no_session`,
   `account_disabled`, `device_taken` (with `exclusiveDeviceIds`), `key_required` (with
-  `requireKey`), `key_invalid` and `refused_by_policy` (`admit`). `deviceId` and `id` are 1 to
+  `requireKey`), `key_invalid` and `refused_by_policy` (`admit`). If the source session ends
+  while `create` runs, the answer is `no_session` and nothing changes: the device's earlier
+  session stays. `deviceId` and `id` are 1 to
   128 visible ASCII characters; `name` follows the API token name rule (at most 64 characters, no
   control, format or separator characters); `platform` is 1 to 32 of `[a-z0-9_-]`. Other values
   throw `InvalidArgumentError`.
@@ -1608,11 +1610,12 @@ Calls:
   for an unknown, previous, revoked or expired token and for a disabled account (the session is
   then revoked), so a revoke takes effect at the device's next server contact. It writes the
   token's first use (needed by the refresh rules) and `lastSeenAt` at most once per
-  `lastSeenIntervalSeconds`.
+  `lastSeenIntervalSeconds`. So the idle end (`idleTimeoutSeconds` after `lastSeenAt`) can come
+  up to `lastSeenIntervalSeconds` early.
 - `challenge(token)` and `refresh({ token, proof? })`: see "Refresh and proof of possession".
 - `signOut(token)`: sign-out on the device itself.
 - Administrative, bare ids: `list(accountId, { limit? })` (live device sessions, oldest first, 1
-  to 1000, default 100), `revoke({ accountId, sessionId, by })` (`by` is `principal` or
+  to 1000, default 100; a session past its fixed or idle end is not live), `revoke({ accountId, sessionId, by })` (`by` is `principal` or
   `administrator`; an account can end only its own) and `revokeAll(accountId,
 { exceptSessionId? })` (device sessions only; interactive sessions stay; it does not run
   `onAllSessionsRevoked`).
@@ -1621,7 +1624,9 @@ A device token is `<prefix>` plus 43 base64url characters. Every interactive pat
 (`sessions.validate`, `requireStepUp`, `rotate`, `revoke`, `stepUp.*`, `approvals.*`, passkey and
 TOTP calls) refuses it by its shape before any read, and refuses a stored device session by its
 kind. A device session cannot step up or approve in this release; run approvals from an
-interactive session.
+interactive session. identkit cannot see which call a consumer route makes: routes that grant
+consent (OAuth `authorize`), create API tokens or register agents must check the caller with
+`sessions.validate`, never with `devices.validate`, as step-up and approvals do.
 
 Offline work: identkit has no part in accepting what a device recorded offline. Accept it at
 reconnect while `validate` answers non-null. A revoke during the offline period refuses those
@@ -1633,7 +1638,9 @@ Refresh is off by default: a device session ends at its fixed end, and only a ne
 another. With `refresh.enabled`, `refresh({ token })` returns a new token and a new fixed end:
 now plus `lifetimeSeconds`, but never past the chain's first creation plus
 `refresh.maxChainSeconds` (`chain_ended` once the session reaches that end; only a new sign-in
-helps). The session id stays.
+helps). The session id stays. The chain end comes from the current settings, not from the stored
+session: a higher `refresh.maxChainSeconds` extends running chains, and a lower one does not
+shorten a session that already got a later end.
 
 Proof of possession: a device that passed `publicKey` at `create` must prove it holds the private
 key at every refresh. It asks `challenge(token)` for a single-use challenge (valid
@@ -1646,20 +1653,34 @@ challenge or a wrong signature is `proof_failed`. A challenge is used by every a
 failed one. `createSoftwareDeviceKey()` from `identkit/testing` makes a key pair for tests. A
 proof per request (DPoP, RFC 9449) is not built.
 
-Lost response and reuse. The session keeps the digest of the token before the current one, and
-the time the current token was first used:
+Lost response and reuse. The session keeps the digest of the token before the current one, the
+time the current token was first used, and the digest of a token that a lost-response refresh
+discarded:
 
 - Lost response: a device on a bad network can lose the answer of a refresh. While the new token
-  was never used, the previous token refreshes again (and gets a challenge); the unused new token
-  dies. No time window is needed.
-- Reuse: the previous token at `refresh` after the current token was used means one of them is in
-  other hands: identkit revokes the session (`reused`, reason `refresh_reuse`), so neither token
-  works (the logic of RFC 9700 section 4.14.2). A token of an earlier generation refreshes nothing
-  and ends nothing. `validate` with the previous token answers null and ends nothing, so the
-  lost-response path stays open.
-- Residual window: a thief who takes a refreshed token before the device used it can win the
-  race once. A bound key closes it: the thief has no private key.
-- Of parallel refreshes with one token, exactly one wins; the others get `no_session`.
+  was never used, the previous token refreshes again (and gets a challenge). The unused new token
+  stops working, and the session keeps its digest as the discarded token. No time window is
+  needed.
+- Reuse: each of these means that two parties hold tokens of the session, so identkit revokes it
+  (`reused` at `refresh`, null at `validate` and `challenge`, reason `refresh_reuse`) and neither
+  token works (the logic of RFC 9700 section 4.14.2):
+  - the previous token at `refresh` after the current token was used;
+  - the discarded token at `refresh`, `validate` or `challenge`: a device that really lost the
+    answer never had it;
+  - without a bound key, the previous token at `refresh` after a lost-response refresh in the same
+    session. A second retry would replace the discarded digest and hide the other party's token,
+    so a session without a key survives one lost answer; after a second one the device signs in
+    again. With a key only the key holder can refresh, so its lost-response retries may repeat.
+- A token of an earlier generation refreshes nothing and ends nothing. `validate` with the
+  previous token answers null and ends nothing, so the lost-response path stays open.
+- Residual window: a party with a copy of the previous token can refresh on the lost-response path
+  and use the new token until the device comes back. The device's next request with its own
+  (now discarded) token ends the session. A device that refreshes ahead and then stays offline
+  keeps that window open until it reconnects. A bound key closes it: the other party has no
+  private key and cannot refresh. With `refresh.enabled`, set `requireKey: true`.
+- Of parallel refreshes with one token, exactly one wins; the others get `no_session` and revoke
+  nothing (the next call with that token decides). A client runs one refresh at a time: an
+  answer it receives and drops counts as a discarded token.
 
 Options (configurable). Which values come from a standard and which are design choices:
 
@@ -1702,16 +1723,21 @@ Failure behaviour:
 - `device_session.created` is strict with rollback: if the sink refuses it, the new session is
   revoked (`rolled_back`) and `create` throws `OperationRolledBackError`. With
   `endSourceSession`, the interactive session is ended by then and stays ended.
-- If the source session ends between its check and the insert (a sign-out everywhere at that
-  moment), the new device session is revoked (`source_revoked`) and `create` answers
-  `no_session`.
+- The store checks the source session in the same atomic step as the insert (and, with
+  `endSourceSession`, ends it there). If the source ended between its read and the insert (a
+  sign-out everywhere at that moment), `create` answers `no_session` and writes nothing; the
+  device's earlier session stays.
+- After the writes, `session.revoked` for the replaced and the source session is strict: if the
+  sink refuses it, the new device session is revoked too (`rolled_back`) and `create` throws the
+  sink's error. The replaced and the source session stay ended.
 - `device_session.refreshed` is strict after the write: a refused event throws, the device keeps
-  its previous token, and the lost-response rule lets it refresh again.
+  its previous token, and the lost-response rule lets it refresh again (without a key, that uses
+  the session's one lost answer).
 
 Deploy: apply PostgreSQL migration 0007 or D1 migration 0005 before this release. The previous
 release runs on the new schema. A code rollback to it leaves device sessions unusable (their
 prefixed tokens fail its shape check), never usable as interactive sessions; they come back when
-you deploy this release again. On PostgreSQL, 0007 builds three partial indexes on
+you deploy this release again. On PostgreSQL, 0007 builds four partial indexes on
 `identkit_sessions`; each build reads the table and blocks writes to it while it runs.
 
 Audit: `device_session.created` (`deviceId`, `method`: the key algorithm or `none`),
@@ -1719,7 +1745,7 @@ Audit: `device_session.created` (`deviceId`, `method`: the key algorithm or `non
 `device_session.proof_failed` (`reason`: `missing`, `malformed`, `unknown_challenge`,
 `wrong_session`, `expired_challenge` or `bad_signature`), each with `accountId`, `sessionId` and
 `deviceId`. Ends are `session.revoked` with the reasons `replaced`, `device_session_created`,
-`source_revoked`, `rolled_back`, `revoked_by_principal`, `revoked_by_administrator`,
+`rolled_back`, `revoked_by_principal`, `revoked_by_administrator`,
 `revoked_all_devices`, `signed_out` and `refresh_reuse`, plus the existing ones; an expired device
 session records `session.expired` with `deviceId`. Device events never carry a token, a challenge,
 a signature, the public key, the name or the platform.
