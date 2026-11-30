@@ -1141,3 +1141,51 @@ describe("device session races", () => {
     expect(await t.ik.devices.list(user.account.id)).toHaveLength(1);
   });
 });
+
+describe("agent races", () => {
+  const agents = { prefix: "agt_", allowedScopes: ["jobs:read"] };
+
+  it("A6: 30 parallel creates with a cap of 20 leave exactly 20 agents", async () => {
+    const t = setup({ agents });
+    const user = await t.signIn("race-agents@example.org");
+    const results = await Promise.all(
+      Array.from({ length: 30 }, () =>
+        t.ik.agents.create({
+          sessionToken: user.token,
+          name: "helper",
+          scopes: ["jobs:read"],
+          expiresInDays: 1,
+        }),
+      ),
+    );
+    expect(results.filter((r) => r.status === "created")).toHaveLength(20);
+    expect(results.filter((r) => r.status === "limit_reached")).toHaveLength(10);
+    expect(await t.ik.agents.list(user.account.id, { limit: 100 })).toHaveLength(20);
+  });
+
+  it("A8: 10 parallel rotations leave one token; only the winner's token validates", async () => {
+    const t = setup({ agents });
+    const user = await t.signIn("race-rotate@example.org");
+    const agent = await t.ik.agents.create({
+      sessionToken: user.token,
+      name: "helper",
+      scopes: ["jobs:read"],
+      expiresInDays: 1,
+    });
+    if (agent.status !== "created") throw new Error("no agent");
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        t.ik.agents.rotateToken({ sessionToken: user.token, agentId: agent.agent.id }),
+      ),
+    );
+    const rotated = results.flatMap((r) => (r.status === "rotated" ? [r.token] : []));
+    expect(rotated).toHaveLength(1);
+    expect(results.filter((r) => r.status === "conflict")).toHaveLength(9);
+    expect((await t.ik.agents.validate(rotated[0] ?? "")).status).toBe("valid");
+    expect(await t.ik.agents.validate(agent.token)).toEqual({
+      status: "refused",
+      reason: "unknown",
+    });
+    expect(t.audit.ofType("agent.token_rotated")).toHaveLength(1);
+  });
+});

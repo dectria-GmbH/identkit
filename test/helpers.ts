@@ -3,6 +3,7 @@ import {
   createHmacHasher,
   createIdentkit,
   createMemoryStore,
+  type AgentOptions,
   type AllSessionsRevokedHook,
   type ApiTokenOptions,
   type DeviceOptions,
@@ -96,6 +97,9 @@ export interface SetupOptions {
   oauth?: OAuthOptions;
   jwt?: JwtOptions;
   devices?: DeviceOptions;
+  agents?: AgentOptions;
+  /** The key of the hasher; default 32 random bytes. Pass one to share digests between setups. */
+  hashKey?: Uint8Array;
 }
 
 export function setup(options: SetupOptions = {}) {
@@ -105,7 +109,7 @@ export function setup(options: SetupOptions = {}) {
   const store = options.store ?? createMemoryStore();
   const policy = { current: options.policy ?? emailFirstPolicy };
   const idv = createFakeIdentityVerificationAdapter(options.idv ?? { outcome: "succeed" });
-  const hasher = createHmacHasher(randomBytes(32));
+  const hasher = createHmacHasher(options.hashKey ?? randomBytes(32));
   const testSealer = createTestSealer();
   const sealer = options.sealer ?? testSealer;
   const privileged = new Set(options.privilegedEmails ?? []);
@@ -126,6 +130,7 @@ export function setup(options: SetupOptions = {}) {
     ...(options.oauth ? { oauth: options.oauth } : {}),
     ...(options.jwt ? { jwt: options.jwt } : {}),
     ...(options.devices ? { devices: options.devices } : {}),
+    ...(options.agents ? { agents: options.agents } : {}),
   });
   const authenticator = createSoftwareAuthenticator({
     origin: ORIGIN,

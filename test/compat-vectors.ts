@@ -354,6 +354,23 @@ export const LATER_DIGESTS: [string, string, string][] = [
     "lone \ud800 surrogate",
     "d93b518e2e0ee13bd0f37eaf7922d8a398c78dcc0e8e271e68029affb46a2637",
   ],
+  ["agent-token", "", "7b6e44fa9356d4e29dbbecb61c3f27a1ccbf761ec61da337e96551b2e56605be"],
+  ["agent-token", "123456", "679d049213ade2a3e67cc92d88ac24e38074f4c7e530a7844e8d039146ab8a6e"],
+  [
+    "agent-token",
+    "person@example.org",
+    "67a57abe08db88a501d757653d43c660b0fed748f5cdeafc3b2a984e073244fd",
+  ],
+  [
+    "agent-token",
+    "Grüße 🔑 \u0000 end",
+    "f2d68d88879162a0302810583c0d04426b9cd4c59a2bf9a10d98781f2174906a",
+  ],
+  [
+    "agent-token",
+    "lone \ud800 surrogate",
+    "56efa5b6eb347f79f07eb560c7249ec728612b671b7b85c71c4fdfd19d4a1ed1",
+  ],
 ];
 
 /** [plaintext hex, context, sealed] for createAesGcmSealer({ k1, old }). */

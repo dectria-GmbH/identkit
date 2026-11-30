@@ -1,5 +1,12 @@
 import { createAccounts, type Accounts, type AccountView } from "./accounts.js";
 import {
+  createAgents,
+  parseAgentOptions,
+  unconfiguredAgents,
+  type AgentOptions,
+  type Agents,
+} from "./agents.js";
+import {
   createApiTokens,
   unconfiguredApiTokens,
   type ApiTokenOptions,
@@ -118,6 +125,16 @@ export interface IdentkitOptions {
    * interactive sessions.
    */
   devices?: DeviceOptions;
+  /**
+   * Delegated agents: identities that act for an account with their own token and scopes. Needs
+   * a store with `agents`; `createIdentkit` throws `NotConfiguredError` if it is missing, and
+   * `InvalidArgumentError` for invalid options or a prefix that overlaps `apiTokens.prefix`, an
+   * OAuth prefix or the device session prefix. Without this option, every `identkit.agents`
+   * call throws `NotConfiguredError`.
+   *
+   * Apply the migrations (PostgreSQL 0008, D1 0006) before you deploy this release.
+   */
+  agents?: AgentOptions;
 }
 
 export interface Identkit {
@@ -134,6 +151,7 @@ export interface Identkit {
   oauth: OAuth;
   jwt: Jwt;
   devices: Devices;
+  agents: Agents;
 }
 
 export function createIdentkit(options: IdentkitOptions): Identkit {
@@ -195,6 +213,19 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
       );
     }
   }
+  const agentSettings = options.agents ? parseAgentOptions(options.agents) : null;
+  if (agentSettings) {
+    const others = [
+      ...(options.apiTokens?.prefix === undefined ? [] : [options.apiTokens.prefix]),
+      ...(options.oauth ? Object.values(parseOAuthOptions(options.oauth).prefixes) : []),
+      ...(deviceSettings ? [deviceSettings.prefix] : []),
+    ];
+    if (others.some((other) => prefixesOverlap([agentSettings.prefix, other]))) {
+      throw new InvalidArgumentError(
+        "agents: prefix must not overlap apiTokens.prefix, an OAuth prefix or devices.prefix",
+      );
+    }
+  }
   const { sessions, internals } = createSessions(ctx, onAllSessionsRevoked, {
     endDevicesOnCredentialChange: deviceSettings?.endOnCredentialChange ?? true,
   });
@@ -206,6 +237,7 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
     ? createOAuth(ctx, options.oauth, options.apiTokens?.prefix ?? null)
     : null;
   const devices = deviceSettings ? createDevices(ctx, internals, deviceSettings) : null;
+  const agents = agentSettings ? createAgents(ctx, sessions, agentSettings) : null;
   const jwt = options.jwt
     ? createJwt(ctx, internals, options.jwt, devices?.internals ?? null)
     : null;
@@ -224,5 +256,6 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
     oauth: oauth ?? unconfiguredOAuth(),
     jwt: jwt ?? unconfiguredJwt(),
     devices: devices?.devices ?? unconfiguredDevices(),
+    agents: agents ?? unconfiguredAgents(),
   };
 }

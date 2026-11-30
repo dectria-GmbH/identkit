@@ -378,6 +378,85 @@ export function runStoreFlows(name: string, store: () => IdentkitStore) {
 
   runDeviceReuseCases(name, store);
 
+  it(`flows: agents, cap under parallel creates, parallel rotations, import and purge against ${name}`, async () => {
+    const t = setup({
+      store: store(),
+      agents: {
+        prefix: "agt_",
+        allowedScopes: ["jobs:read", "jobs:write"],
+        maxActivePerAccount: 20,
+        acceptLegacyDigests: true,
+        retentionDays: 1,
+      },
+    });
+    const user = await t.signIn(`flows-agents-${randomBytes(4).toString("hex")}@example.org`);
+    // A6: the cap holds under parallel creates.
+    const results = await Promise.all(
+      Array.from({ length: 30 }, () =>
+        t.ik.agents.create({
+          sessionToken: user.token,
+          name: "helper",
+          scopes: ["jobs:read"],
+          expiresInDays: 1,
+        }),
+      ),
+    );
+    const createdAgents = results.flatMap((r) => (r.status === "created" ? [r] : []));
+    expect(createdAgents).toHaveLength(20);
+    expect(results.filter((r) => r.status === "limit_reached")).toHaveLength(10);
+    const [first] = createdAgents;
+    if (!first) throw new Error("no agent");
+    expect(await t.ik.agents.validate(first.token)).toMatchObject({
+      status: "valid",
+      principal: { accountId: user.account.id },
+      agent: { id: first.agent.id },
+      scopes: ["jobs:read"],
+    });
+    expect(t.audit.ofType("agent.used")).toHaveLength(1);
+
+    // A8: of parallel rotations one wins, and only its token validates.
+    const rotations = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        t.ik.agents.rotateToken({ sessionToken: user.token, agentId: first.agent.id }),
+      ),
+    );
+    const tokens = rotations.flatMap((r) => (r.status === "rotated" ? [r.token] : []));
+    expect(tokens).toHaveLength(1);
+    expect((await t.ik.agents.validate(tokens[0] ?? "")).status).toBe("valid");
+    expect((await t.ik.agents.validate(first.token)).status).toBe("refused");
+
+    // Revoke all, then an import of a legacy digest with a kept id, and purge.
+    expect(await t.ik.agents.revokeAll(user.account.id)).toBe(20);
+    const legacy = `agt_${randomBytes(32).toString("base64url")}`;
+    const id = `agent:${randomBytes(8).toString("hex")}`;
+    const input = {
+      id,
+      accountId: user.account.id,
+      name: "imported",
+      scopes: ["jobs:write"],
+      ref: "grant-1",
+      expiresAt: new Date(t.clock.now().getTime() + 86_400_000),
+      sha256Digest: sha(legacy),
+    };
+    expect((await t.ik.agents.import(input)).status).toBe("imported");
+    expect(await t.ik.agents.import(input)).toMatchObject({ status: "already_imported" });
+    expect(await t.ik.agents.validate(legacy)).toMatchObject({
+      status: "valid",
+      agent: { id },
+      ref: "grant-1",
+    });
+    t.clock.advanceSeconds(3 * 86_400);
+    // The 20 revoked agents and the expired import ended more than a day ago. The database may
+    // hold ended rows of other tests too, so purge until a batch is short.
+    let deleted = 0;
+    for (let batch = 10; batch === 10;) {
+      batch = (await t.ik.agents.purge({ limit: 10 })).deleted;
+      deleted += batch;
+    }
+    expect(deleted).toBeGreaterThanOrEqual(21);
+    expect(await t.ik.agents.list(user.account.id, { includeEnded: true })).toEqual([]);
+  });
+
   it(`flows: oauth exchange, single-use code, rotation, cap, revoke and disable against ${name}`, async () => {
     const t = oauthSetup({ store: store(), oauth: { maxGrantsPerAccount: 3 } });
     const client = await createOAuthTestClient(t.ik.oauth, { authMethod: "client_secret_basic" });

@@ -12,6 +12,8 @@
  *
  * Device session events never carry a token, a proof challenge or signature, the device's public
  * key, its name or its platform.
+ *
+ * Agent events never carry a token, its digest, the agent's name or its `ref`.
  */
 export type AuditEventType =
   | "otp.sent"
@@ -80,7 +82,12 @@ export type AuditEventType =
   | "jwt.issued"
   | "device_session.created"
   | "device_session.refreshed"
-  | "device_session.proof_failed";
+  | "device_session.proof_failed"
+  | "agent.created"
+  | "agent.imported"
+  | "agent.token_rotated"
+  | "agent.revoked"
+  | "agent.used";
 
 export interface AuditEvent {
   type: AuditEventType;
@@ -122,7 +129,10 @@ export interface AuditEvent {
   keyId?: string;
   /** `jwt.issued`: the `jti` claim, never the token, its signature or its custom claims. */
   jwtId?: string;
-  /** `jwt.issued`: the agent id of the `act` claim, if the token has one. */
+  /**
+   * Agent events: the agent's id. `jwt.issued`: the agent id of the `act` claim, if the token
+   * has one.
+   */
   agentId?: string;
   /**
    * Device session events, and `session.expired` of a device session: the consumer's device id.
@@ -136,7 +146,8 @@ export interface AuditEvent {
  * fails, so an operation never succeeds without its audit record. Two exceptions:
  * `api_token.used` is best effort, and `apiTokens.verify` still succeeds (see the option
  * `apiTokens.onAuditError`); `oauth.token_refreshed` is best effort, and the refresh still
- * succeeds (see the option `oauth.onAuditError`). `jwt.issued` is strict unless the option
+ * succeeds (see the option `oauth.onAuditError`); `agent.used` is best effort, and
+ * `agents.validate` still succeeds (see the option `agents.onAuditError`). `jwt.issued` is strict unless the option
  * `jwt.auditIssued` is `best_effort` (see `jwt.onAuditError`).
  */
 export interface AuditSink {

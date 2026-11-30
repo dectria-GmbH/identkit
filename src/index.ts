@@ -156,6 +156,23 @@ export {
   type ImportApiTokenResult,
 } from "./api-tokens.js";
 export {
+  agentOptionsSchema,
+  type AgentAdmitHook,
+  type AgentAdmitRequest,
+  type AgentOptions,
+  type AgentRefusal,
+  type Agents,
+  type AgentStoreErrorHandler,
+  type AgentView,
+  type CreateAgentInput,
+  type CreateAgentResult,
+  type ImportAgentInput,
+  type ImportAgentResult,
+  type RotateAgentTokenResult,
+  type ValidateAgentResult,
+} from "./agents.js";
+export type { BestEffortAuditHandler } from "./token-parts.js";
+export {
   oauthOptionsSchema,
   type AuthorizeBeginResult,
   type AuthorizeDecisionResult,
