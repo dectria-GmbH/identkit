@@ -1405,8 +1405,10 @@ Calls:
   `device` and `agent` are part of the type for later releases; if the audience lists them,
   `issue` throws `NotConfiguredError` and mints nothing. Reading the session does not count as
   activity: it does not extend the idle timeout. `claims` may be a function; it runs after the
-  source check and receives the source (`kind`, `accountId`, `sessionId`, `expiresAt`), so a claim
-  can name only the source's own session.
+  source check and receives a copy of the source (`kind`, `accountId`, `sessionId`, `expiresAt`),
+  so a claim can name only the source's own session. A change to that copy does not change the
+  token's `exp`. If the function awaits I/O, a revoke during that wait still gets a token; that is
+  the same exposure as a revoke one second after `issue`.
 - `sign({ audience, subject, expiresNotAfter?, ttlSeconds?, claims? })` is administrative: it signs
   for a bare subject (`accountId`, and optional `sessionId` and `agentId` of your own system) and
   trusts its caller, like `apiTokens.create`. Authenticate the subject yourself first. The audience
@@ -1423,7 +1425,11 @@ The token:
 - Claims: `iss`, `sub` (the account id), `aud` (the audience), `iat`, `exp`, `jti` (16 random
   bytes), `sid` (the session id) and, from `sign` with an `agentId`, `act: { sub }` (RFC 8693,
   section 4.1). Your custom claims come first; a custom claim named `iss`, `sub`, `aud`, `exp`,
-  `nbf`, `iat`, `jti`, `sid`, `act` or `cnf` throws `InvalidArgumentError`.
+  `nbf`, `iat`, `jti`, `sid`, `act` or `cnf` throws `InvalidArgumentError`, and so does a member
+  named `__proto__` at any depth.
+- `jti` is the token's identity: key a deny list, a replay cache or a log on `jti`, not on the
+  token string. `verify` refuses a non-canonical base64url form of a token, but other verifiers
+  may not, and an ES256 signature has a second valid form (high and low `s`).
 - `exp` is the earliest of now plus the lifetime, the source's end (for a session, the earlier of
   its idle and its absolute expiry) and `expiresNotAfter`: a token never outlives its source. If
   that leaves less than a second, `issue` refuses `no_source`.
@@ -1440,7 +1446,7 @@ Options (configurable). Which values come from a standard and which are design c
 | `issuer`                    | required                | 1 to 256 visible ASCII characters                                    | the `iss` claim (RFC 7519)                                    |
 | `signer`                    | required                | a `JwtSigner`                                                        | design choice                                                 |
 | `audiences`                 | required                | 1 to 16; each name 1 to 256 visible ASCII characters                 | the `aud` claim (RFC 7519)                                    |
-| `audiences.*.ttlSeconds`    | 300                     | 30 to `maxTtlSeconds`                                                | design choice                                                 |
+| `audiences.*.ttlSeconds`    | 300                     | 30 to `maxTtlSeconds`; set it when `maxTtlSeconds` is below 300      | design choice                                                 |
 | `audiences.*.maxTtlSeconds` | 3600                    | 30 to 86400; a call above it throws `InvalidArgumentError`           | design choice                                                 |
 | `audiences.*.sources`       | `["session", "device"]` | non-empty subset of `session`, `device`, `agent`, `subject`          | design choice; `subject` is never in the default              |
 | `audiences.*.typ`           | `"JWT"`                 | 1 to 64 visible ASCII characters, for example `at+jwt`               | header `typ` (RFC 7515 section 4.1.9; `at+jwt` from RFC 9068) |
@@ -1465,7 +1471,8 @@ because some runtimes allow no crypto work while a module loads. That call throw
 `InvalidArgumentError` if a key does not import, does not match its `alg` (an Ed25519 key for
 `EdDSA`, a P-256 key for `ES256`), or if a JWK's public part does not match its private part: a
 self-test signs and verifies a fixed string with each key, so no key is published that verifies
-nothing. Private keys are imported non-extractable.
+nothing. The keys it keeps are non-extractable. A PEM key passes through one extractable import
+first, only to read its public part; that copy is dropped, but JavaScript cannot wipe it.
 
 Make a key with OpenSSL: `openssl genpkey -algorithm ed25519` (EdDSA) or
 `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256` (ES256). Keep it in your secret
@@ -1474,7 +1481,10 @@ store, never in the repository.
 To keep keys in an external key service, implement `JwtSigner`: `activeKey()` returns the `kid`
 and `alg` that sign, `sign(kid, data)` returns the 64-byte JWS signature (for ES256 `r || s`, not
 DER), `publicKeys()` returns the public JWKs. identkit publishes only the public members of what
-`publicKeys()` returns.
+`publicKeys()` returns. identkit calls `publicKeys()` on every `verify` and every `jwks()`, so it
+must be cheap: cache the list in your implementation, do not call the key service each time.
+`createWebCryptoJwtSigner` builds its list once. `jwks()` throws if a returned key is not a
+public key of its `alg` (for example an `x` that is not 32 bytes).
 
 ### Key rotation
 
@@ -1498,7 +1508,11 @@ same rules. `verify`:
 
 - takes the key by `kid` from the signer's public keys and the algorithm from that key, never from
   the header. The header's `alg` must name the key's algorithm, so `none`, HMAC with the public key
-  as secret, and an algorithm swap are refused (`bad_signature` or `malformed`);
+  as secret, and an algorithm swap are refused (`bad_signature` or `malformed`). It reads and
+  imports only the key named by `kid`; if that key is listed twice or is not a valid public key,
+  it refuses `unknown_key`. It keeps up to 64 imported keys per identkit instance;
+- refuses a segment that is not canonical base64url (padding, `+` or `/`, or set unused bits) as
+  `malformed`, so one token has one string;
 - refuses a header with `crit` (`malformed`), an unknown `kid` (`unknown_key`), a wrong signature
   (`bad_signature`), another `iss` (`wrong_issuer`), an `aud` that is not the audience or an array
   without it (`wrong_audience`), `exp` at or before now minus `clockSkewSeconds` (`expired`), and
@@ -1506,9 +1520,10 @@ same rules. `verify`:
 - throws `InvalidArgumentError` for an audience that is not configured.
 
 Exposure window: a token is self-contained. Without `checkSource`, a revoked session, a sign-out
-everywhere or a disabled account reaches a holder of a token only when the token expires, at most
-the audience's `maxTtlSeconds` later (300 seconds with the default lifetime). New tokens are
-refused at once. With `checkSource: true`, `verify` reads the session named by `sid` (or, for a
+everywhere or a disabled account reaches a holder of a token only when `verify` refuses it as
+expired: at most the audience's `maxTtlSeconds` plus `clockSkewSeconds` later (360 seconds with
+the default lifetime and skew). "A token never outlives its source" holds for `exp`; `verify`
+accepts it up to `clockSkewSeconds` after that. New tokens are refused at once. With `checkSource: true`, `verify` reads the session named by `sid` (or, for a
 token without `sid`, the account named by `sub`) and refuses `source_ended` if it is no longer
 live; that costs a store read per call. `checkSource` reads `sid` as an identkit session id: a
 token from `sign` with a `sessionId` of your own system always refuses with it. A token with
@@ -1522,7 +1537,9 @@ It never carries the token, its signature or the custom claims. By default it is
 event goes to the sink before the token is returned, and if the sink refuses it, the call throws
 the sink's error and no token leaves. With `auditIssued: "best_effort"`, a refused event goes to
 `onAuditError` and the token is returned; use it for a high-volume audience. One token per
-session every 300 seconds is 288 events per session and day.
+session every 300 seconds is 288 events per session and day. For `sign`, `sessionId` is the id
+your caller passed, which may be an id of your own system; `method: "subject"` tells those events
+apart from identkit sessions in an audit query by session id.
 
 ## Identity verification port
 
