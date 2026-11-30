@@ -370,7 +370,6 @@ function toDeviceBinding(r: Row): DeviceBindingRecord {
     previousTokenDigest: textOrNull(r["previous_token_digest"]),
     tokenUsedAt: dateOrNull(r["token_used_at"]),
     refreshedAt: dateOrNull(r["refreshed_at"]),
-    discardedTokenDigest: textOrNull(r["discarded_token_digest"]),
   };
 }
 
@@ -467,7 +466,7 @@ const SESSION_INSERT_COLUMNS =
 const SESSION_COLUMNS =
   `${SESSION_INSERT_COLUMNS}, kind, device_id, device_name, device_platform, ` +
   "device_public_key, device_key_algorithm, chain_started_at, previous_token_digest, " +
-  "token_used_at, refreshed_at, discarded_token_digest";
+  "token_used_at, refreshed_at";
 const CREDENTIAL_COLUMNS =
   "id, account_id, public_key, counter, transports, device_type, backed_up, created_at, " +
   "last_used_at, activated_at";
@@ -891,7 +890,7 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
               .prepare(
                 `INSERT INTO identkit_sessions (${SESSION_COLUMNS})
                  SELECT ?8, ?1, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, 'device', ?2,
-                   ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27
+                   ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26
                  WHERE ${guard}
                  RETURNING id`,
               )
@@ -916,7 +915,6 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
                 device.previousTokenDigest,
                 msOrNull(device.tokenUsedAt),
                 msOrNull(device.refreshedAt),
-                device.discardedTokenDigest,
               ),
             ...endSource,
           ]);
@@ -957,17 +955,20 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
         return { status: "limit_reached" };
       },
       async findByAnyDigest(digest) {
+        // Each of the three terms is an indexed lookup: the unique token digest, the previous
+        // digest index, and the primary key of the retired digest table.
         const rows = await all(
           `SELECT ${SESSION_COLUMNS} FROM identkit_sessions
-           WHERE token_digest = ?1 OR previous_token_digest = ?1 OR discarded_token_digest = ?1`,
+           WHERE token_digest = ?1 OR previous_token_digest = ?1
+             OR id = (SELECT session_id FROM identkit_device_retired_digests WHERE digest = ?1)`,
           digest,
         );
         const current = rows.find((r) => r["token_digest"] === digest);
         if (current) return { record: toSession(current), matched: "current" };
         const previous = rows.find((r) => r["previous_token_digest"] === digest);
         if (previous) return { record: toSession(previous), matched: "previous" };
-        const [discarded] = rows;
-        return discarded ? { record: toSession(discarded), matched: "discarded" } : null;
+        const [retired] = rows;
+        return retired ? { record: toSession(retired), matched: "retired" } : null;
       },
       async listLive(accountId, at, limit, idleSince) {
         const rows = await all(
@@ -998,32 +999,47 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
         );
         return row !== null;
       },
-      async refresh(id, presented, u) {
-        // Atomic: one UPDATE that matches only the live session that still holds the token.
-        // A lost-response refresh keeps the digest of the unused token it replaces (the SET
-        // reads the row before the update).
-        const lostResponse = presented.matched === "previous";
-        const match = lostResponse
-          ? `previous_token_digest = ?2 AND token_used_at IS NULL
-             AND (discarded_token_digest IS NULL OR device_public_key IS NOT NULL)`
-          : "token_digest = ?2";
-        const discarded = lostResponse ? "token_digest" : "discarded_token_digest";
-        const row = await one(
-          `UPDATE identkit_sessions
-           SET token_digest = ?3, previous_token_digest = ?4, absolute_expires_at = ?5,
-             last_seen_at = ?6, refreshed_at = ?7, token_used_at = NULL,
-             discarded_token_digest = ${discarded}
-           WHERE id = ?1 AND kind = 'device' AND revoked_at IS NULL AND ${match}
-           RETURNING id`,
-          id,
-          presented.digest,
-          u.tokenDigest,
-          u.previousTokenDigest,
-          ms(u.absoluteExpiresAt),
-          ms(u.lastSeenAt),
-          ms(u.refreshedAt),
-        );
-        return row !== null;
+      async refresh(id, read, u) {
+        // Atomic: one batch, which D1 runs as one transaction. The UPDATE matches only the live
+        // session whose digests are still the ones read. The retired digest is written only if
+        // the row now holds the new token digest, that is if this UPDATE won.
+        const lostResponse = read.matched === "previous";
+        const retired = lostResponse ? read.tokenDigest : read.previousTokenDigest;
+        const retire =
+          retired === null
+            ? []
+            : [
+                db
+                  .prepare(
+                    `INSERT INTO identkit_device_retired_digests (digest, session_id, retired_at)
+                     SELECT ?1, id, ?2 FROM identkit_sessions WHERE id = ?3 AND token_digest = ?4`,
+                  )
+                  .bind(retired, ms(u.refreshedAt), id, u.tokenDigest),
+              ];
+        const [updated] = await db.batch([
+          db
+            .prepare(
+              `UPDATE identkit_sessions
+               SET token_digest = ?4, previous_token_digest = ?5, absolute_expires_at = ?6,
+                 last_seen_at = ?7, refreshed_at = ?8, token_used_at = NULL
+               WHERE id = ?1 AND kind = 'device' AND revoked_at IS NULL AND token_digest = ?2
+                 AND previous_token_digest IS ?3
+                 ${lostResponse ? "AND token_used_at IS NULL" : ""}
+               RETURNING id`,
+            )
+            .bind(
+              id,
+              read.tokenDigest,
+              read.previousTokenDigest,
+              u.tokenDigest,
+              u.previousTokenDigest,
+              ms(u.absoluteExpiresAt),
+              ms(u.lastSeenAt),
+              ms(u.refreshedAt),
+            ),
+          ...retire,
+        ]);
+        return batchRows(updated).length === 1;
       },
     },
 

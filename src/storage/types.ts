@@ -88,13 +88,6 @@ export interface DeviceBindingRecord {
   /** When the current token was first used by `devices.validate`; null while it is unused. */
   tokenUsedAt: Date | null;
   refreshedAt: Date | null;
-  /**
-   * Digest of the unused token that a lost-response refresh replaced; else null. Kept for the
-   * life of the session: presenting that token is reuse. Without a bound key it is never
-   * overwritten, and a second lost-response refresh is refused while it is set; with a key a
-   * later lost-response refresh overwrites it.
-   */
-  discardedTokenDigest: string | null;
 }
 
 export interface SessionRecord {
@@ -139,10 +132,24 @@ export type InsertDeviceSessionResult =
   | { status: "id_taken" }
   | { status: "source_revoked" };
 
-/** A device session found by digest, and which of its three digests matched. */
+/**
+ * A device session found by digest, and which of its digests matched. `retired`: a token that
+ * the session gave up at a refresh (the token before the previous one, or the unused token that
+ * a lost-response refresh replaced). The session keeps every retired digest for its life.
+ */
 export interface DeviceSessionLookup {
   record: SessionRecord;
-  matched: "current" | "previous" | "discarded";
+  matched: "current" | "previous" | "retired";
+}
+
+/**
+ * The digests of a device session as `refresh` read them, and which one the caller presented.
+ * `previous`: a lost-response refresh.
+ */
+export interface DeviceSessionRefreshMatch {
+  matched: "current" | "previous";
+  tokenDigest: string;
+  previousTokenDigest: string | null;
 }
 
 export interface SessionUpdate {
@@ -717,8 +724,8 @@ export interface IdentkitStore {
       },
     ): Promise<InsertDeviceSessionResult>;
     /**
-     * One read: the device session whose current, previous or discarded token digest is
-     * `digest`.
+     * One read: the device session whose current, previous or one of whose retired token
+     * digests is `digest`.
      */
     findByAnyDigest(digest: string): Promise<DeviceSessionLookup | null>;
     /**
@@ -739,16 +746,18 @@ export interface IdentkitStore {
      */
     markSeen(id: string, tokenDigest: string, at: Date, notAfter: Date): Promise<boolean>;
     /**
-     * Compare-and-set of a refresh: matches the unrevoked device session `id` whose current
-     * digest is `presented.digest` (`matched: "current"`), or whose previous digest is it while
-     * the current token is unused and, for a session without a public key, no token was
-     * discarded yet (`matched: "previous"`, a lost-response refresh). Writes `update` and sets
-     * `tokenUsedAt` to null. A lost-response refresh also sets `discardedTokenDigest` to the
-     * current digest it replaces. Of concurrent refreshes with one token exactly one returns true.
+     * Compare-and-set of a refresh, atomic: matches the unrevoked device session `id` whose
+     * current and previous digests are still `read.tokenDigest` and `read.previousTokenDigest`
+     * and, for `matched: "previous"` (a lost-response refresh), whose current token is unused.
+     * Writes `update`, sets `tokenUsedAt` to null and retires one digest in the same step (at
+     * `update.refreshedAt`): the previous one (if any) for `matched: "current"`, the current one
+     * for `matched: "previous"`.
+     * A retired digest stays findable by `findByAnyDigest` for the life of the session. Of
+     * concurrent refreshes from one read exactly one returns true.
      */
     refresh(
       id: string,
-      presented: { digest: string; matched: "current" | "previous" },
+      read: DeviceSessionRefreshMatch,
       update: DeviceSessionRefresh,
     ): Promise<boolean>;
   };

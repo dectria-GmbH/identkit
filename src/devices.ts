@@ -187,8 +187,10 @@ export type CreateDeviceSessionResult =
  * race with a concurrent refresh. `proof_required`: the session has a key and no proof came.
  * `proof_failed`: the challenge is unknown, used, expired or of another session, or the
  * signature is wrong. `chain_ended`: the session's end is the refresh chain's end
- * (`refresh.maxChainSeconds` after its first creation) already; only a new sign-in helps. `reused`: the previous token came back after the current one was used;
- * the session is revoked. `refused_by_policy`: `admit` said no.
+ * (`refresh.maxChainSeconds` after its first creation) already; only a new sign-in helps.
+ * `reused`: a token that the session retired at an earlier refresh came back, or the previous
+ * token after the current one was used; the session is revoked. `refused_by_policy`: `admit`
+ * said no.
  */
 export type RefreshDeviceSessionRefusal =
   | "not_enabled"
@@ -257,7 +259,10 @@ export interface Devices {
     token: string;
     proof?: { challenge: string; signature: string };
   }): Promise<RefreshDeviceSessionResult>;
-  /** Sign-out on the device itself. Returns true if this call ended the session. */
+  /**
+   * Sign-out on the device itself, with the current token. Returns true if this call ended the
+   * session. A retired token ends the session as reuse (`refresh_reuse`) and returns false.
+   */
   signOut(token: string): Promise<boolean>;
   /** Administrative, bare id. Live device sessions of the account, oldest first. */
   list(accountId: string, options?: { limit?: number }): Promise<DeviceSessionView[]>;
@@ -378,6 +383,15 @@ export function deviceProofInput(sessionId: string, challenge: string): Uint8Arr
   return utf8(`${DEVICE_PROOF_CONTEXT}\u0000${sessionId}\u0000${challenge}`);
 }
 
+/**
+ * Whether presenting this token at `refresh` means that two parties hold tokens of the session
+ * (RFC 9700 section 4.14.2): a retired token, or the previous token after the current one was
+ * used.
+ */
+const isReuse = (found: DeviceSessionLookup) =>
+  found.matched === "retired" ||
+  (found.matched === "previous" && found.record.device?.tokenUsedAt !== null);
+
 export function createDevices(
   ctx: Context,
   sessions: SessionInternals,
@@ -449,6 +463,22 @@ export function createDevices(
     if (failure) throw failure.error;
   }
 
+  /**
+   * Revokes the new session of a `create` that failed after the insert. Its token was never
+   * handed out. A store error gets one more attempt, so a single failed write does not leave
+   * the session live (counting toward the cap and, with `exclusiveDeviceIds`, holding the
+   * device id). Every other way to end it is a write to the same store, so if the second
+   * attempt fails too, its error goes up and the unusable session stands until its fixed end
+   * or the next `create` for the device replaces it.
+   */
+  async function rollBack(record: SessionRecord): Promise<boolean> {
+    try {
+      return await ctx.store.sessions.revoke(record.id, clock.now(), "rolled_back");
+    } catch {
+      return ctx.store.sessions.revoke(record.id, clock.now(), "rolled_back");
+    }
+  }
+
   /** Revokes one session and records it. Returns true if this call revoked it. */
   async function revokeOne(record: SessionRecord, reason: string): Promise<boolean> {
     const revoked = await ctx.store.sessions.revoke(record.id, clock.now(), reason);
@@ -503,8 +533,8 @@ export function createDevices(
   }
 
   /**
-   * A discarded token came back: a lost-response refresh replaced it while it was unused, so
-   * the device never had it unless two parties hold the previous token. Ends the session.
+   * A retired token came back: the session gave it up at a refresh, so whoever presents it is
+   * not the current holder, or two parties hold tokens of the session. Ends the session.
    */
   async function revokeForReuse(record: SessionRecord) {
     if (record.revokedAt === null) await revokeOne(record, "refresh_reuse");
@@ -515,7 +545,7 @@ export function createDevices(
     if (!isTokenShaped(token)) return null;
     const digest = await digestOf(token);
     const found = await store.findByAnyDigest(digest);
-    if (found?.matched === "discarded") await revokeForReuse(found.record);
+    if (found?.matched === "retired") await revokeForReuse(found.record);
     if (!found || found.matched !== "current") return null;
     const record = await checkLive(found.record);
     return record ? { record, digest } : null;
@@ -693,7 +723,6 @@ export function createDevices(
           previousTokenDigest: null,
           tokenUsedAt: null,
           refreshedAt: null,
-          discardedTokenDigest: null,
         },
       };
       // The source must still be live in the same atomic step as the insert: a revoke-all
@@ -727,7 +756,7 @@ export function createDevices(
         });
       } catch (error) {
         // No device session stands without its audit record.
-        await ctx.store.sessions.revoke(record.id, clock.now(), "rolled_back");
+        await rollBack(record);
         await emitRevoked(record.accountId, replaced, "replaced").catch(() => undefined);
         if (settings.endSourceSession) {
           await emitRevoked(record.accountId, [source.id], "device_session_created").catch(
@@ -753,7 +782,7 @@ export function createDevices(
         }
       }
       if (failure) {
-        if (await ctx.store.sessions.revoke(record.id, clock.now(), "rolled_back")) {
+        if (await rollBack(record)) {
           await emitRevoked(record.accountId, [record.id], "rolled_back").catch(() => undefined);
         }
         throw failure.error;
@@ -768,7 +797,7 @@ export function createDevices(
     async challenge(token) {
       if (!settings.refresh.enabled || !isTokenShaped(token)) return null;
       const found = await store.findByAnyDigest(await digestOf(token));
-      if (found?.matched === "discarded") {
+      if (found?.matched === "retired") {
         await revokeForReuse(found.record);
         return null;
       }
@@ -807,24 +836,18 @@ export function createDevices(
         return { status: "refused", reason: "no_session" };
       }
       if (found.record.revokedAt !== null) return { status: "refused", reason: "no_session" };
-      // Each of these means that two parties hold tokens of this session, so the session ends
-      // and neither works (RFC 9700 section 4.14.2):
-      // - the previous token after its successor was used;
-      // - a discarded token: the device that lost the answer never had it;
-      // - without a bound key, the previous token again after a lost-response refresh: a
-      //   second retry would overwrite the discarded digest and hide the other party's token.
-      //   With a key only the key holder refreshes, so its retries may repeat.
-      const device = found.record.device;
-      if (
-        found.matched === "discarded" ||
-        (found.matched === "previous" &&
-          (device.tokenUsedAt !== null ||
-            (device.publicKey === null && (device.discardedTokenDigest ?? null) !== null)))
-      ) {
+      // Two parties hold tokens of this session, so it ends and neither token works. A retired
+      // token stays known for the life of the session, so no number of refreshes hides it.
+      if (found.matched === "retired" || isReuse(found)) {
         await revokeOne(found.record, "refresh_reuse");
         return { status: "refused", reason: "reused" };
       }
       const matched = found.matched;
+      const read = {
+        matched,
+        tokenDigest: found.record.tokenDigest,
+        previousTokenDigest: found.record.device.previousTokenDigest,
+      };
       const record = await checkLive(found.record);
       if (!record?.device) return { status: "refused", reason: "no_session" };
       const live = record.device;
@@ -858,9 +881,21 @@ export function createDevices(
         lastSeenAt: now,
         refreshedAt: now,
       };
-      const won = await store.refresh(record.id, { digest, matched }, update);
-      // A concurrent refresh with the same token won: this token is no longer current.
-      if (!won) return { status: "refused", reason: "no_session" };
+      const won = await store.refresh(record.id, read, update);
+      if (!won) {
+        // A concurrent write won. Read again: if that write retired this token (a lost-response
+        // refresh by another holder of the previous token), two parties hold tokens and the
+        // session ends, as a new call with this token would decide. Else (a refresh with the
+        // same token won, or a revoke) this token is just no longer current.
+        const again = await store.findByAnyDigest(digest);
+        if (again && again.record.id === record.id && again.record.revokedAt === null) {
+          if (isReuse(again)) {
+            await revokeOne(again.record, "refresh_reuse");
+            return { status: "refused", reason: "reused" };
+          }
+        }
+        return { status: "refused", reason: "no_session" };
+      }
       await ctx.emit({
         type: "device_session.refreshed",
         accountId: record.accountId,
@@ -878,8 +913,6 @@ export function createDevices(
           previousTokenDigest: digest,
           tokenUsedAt: null,
           refreshedAt: now,
-          discardedTokenDigest:
-            matched === "previous" ? record.tokenDigest : live.discardedTokenDigest,
         },
       };
       return { status: "refreshed", token: next, session: view(refreshed) };
@@ -888,6 +921,11 @@ export function createDevices(
     async signOut(token) {
       if (!isTokenShaped(token)) return false;
       const found = await store.findByAnyDigest(await digestOf(token));
+      if (found?.matched === "retired") {
+        // As at `validate`: a retired token ends the session. It is not a sign-out.
+        await revokeForReuse(found.record);
+        return false;
+      }
       if (!found || found.matched !== "current" || found.record.kind !== "device") return false;
       return revokeOne(found.record, "signed_out");
     },

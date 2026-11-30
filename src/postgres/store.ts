@@ -220,7 +220,6 @@ function toDeviceBinding(r: Row<"identkit_sessions">): DeviceBindingRecord {
     previousTokenDigest: r.previous_token_digest,
     tokenUsedAt: r.token_used_at,
     refreshedAt: r.refreshed_at,
-    discardedTokenDigest: r.discarded_token_digest,
   };
 }
 
@@ -897,7 +896,6 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
                   previous_token_digest: device.previousTokenDigest,
                   token_used_at: device.tokenUsedAt,
                   refreshed_at: device.refreshedAt,
-                  discarded_token_digest: device.discardedTokenDigest,
                 })
                 .execute();
               return { status: "inserted", replaced: replaced.map((r) => r.id) } as const;
@@ -920,11 +918,20 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
         const rows = await db
           .selectFrom("identkit_sessions")
           .selectAll()
+          // Each term is an indexed lookup: the unique token digest, the previous digest index,
+          // and the primary key of the retired digest table.
           .where((eb) =>
             eb.or([
               eb("token_digest", "=", digest),
               eb("previous_token_digest", "=", digest),
-              eb("discarded_token_digest", "=", digest),
+              eb(
+                "id",
+                "=",
+                eb
+                  .selectFrom("identkit_device_retired_digests")
+                  .select("session_id")
+                  .where("digest", "=", digest),
+              ),
             ]),
           )
           .execute();
@@ -932,8 +939,8 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
         if (current) return { record: toSession(current), matched: "current" };
         const previous = rows.find((r) => r.previous_token_digest === digest);
         if (previous) return { record: toSession(previous), matched: "previous" };
-        const [discarded] = rows;
-        return discarded ? { record: toSession(discarded), matched: "discarded" } : null;
+        const [retired] = rows;
+        return retired ? { record: toSession(retired), matched: "retired" } : null;
       },
       async listLive(accountId, at, limit, idleSince) {
         let query = db
@@ -968,39 +975,44 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
           .executeTakeFirst();
         return row !== undefined;
       },
-      async refresh(id, presented, u) {
-        // Atomic: one UPDATE that matches only the live session that still holds the token.
-        const lostResponse = presented.matched === "previous";
-        let query = db
+      async refresh(id, read, u) {
+        // Atomic: one statement. The UPDATE matches only the live session whose digests are
+        // still the ones read; the INSERT of the retired digest runs only on its returned row.
+        const lostResponse = read.matched === "previous";
+        const retired = lostResponse ? read.tokenDigest : read.previousTokenDigest;
+        let update = db
           .updateTable("identkit_sessions")
-          .set((eb) => ({
+          .set({
             token_digest: u.tokenDigest,
             previous_token_digest: u.previousTokenDigest,
             absolute_expires_at: u.absoluteExpiresAt,
             last_seen_at: u.lastSeenAt,
             refreshed_at: u.refreshedAt,
             token_used_at: null,
-            // A lost-response refresh keeps the digest of the unused token it replaces (the
-            // SET reads the row before the update).
-            discarded_token_digest: lostResponse
-              ? eb.ref("token_digest")
-              : eb.ref("discarded_token_digest"),
-          }))
+          })
           .where("id", "=", id)
           .where("kind", "=", "device")
-          .where("revoked_at", "is", null);
-        query = lostResponse
-          ? query
-              .where("previous_token_digest", "=", presented.digest)
-              .where("token_used_at", "is", null)
-              .where((eb) =>
-                eb.or([
-                  eb("discarded_token_digest", "is", null),
-                  eb("device_public_key", "is not", null),
-                ]),
-              )
-          : query.where("token_digest", "=", presented.digest);
-        const row = await query.returning("id").executeTakeFirst();
+          .where("revoked_at", "is", null)
+          .where("token_digest", "=", read.tokenDigest)
+          .where("previous_token_digest", "is not distinct from", read.previousTokenDigest);
+        if (lostResponse) update = update.where("token_used_at", "is", null);
+        if (retired === null) {
+          return (await update.returning("id").executeTakeFirst()) !== undefined;
+        }
+        const row = await db
+          .with("won", () => update.returning("id"))
+          .insertInto("identkit_device_retired_digests")
+          .columns(["digest", "session_id", "retired_at"])
+          .expression((eb) =>
+            eb.selectFrom("won").select((s) => [
+              // Explicit types: a bare parameter in a select list has none.
+              s.cast<string>(s.val(retired), "text").as("digest"),
+              "won.id",
+              s.cast<Date>(s.val(u.refreshedAt), "timestamptz").as("retired_at"),
+            ]),
+          )
+          .returning("session_id")
+          .executeTakeFirst();
         return row !== undefined;
       },
     },

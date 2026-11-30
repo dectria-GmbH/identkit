@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { DeviceOptions } from "../src/index.js";
+import { createMemoryStore, type DeviceOptions } from "../src/index.js";
 import { createSoftwareDeviceKey, type SoftwareDeviceKey } from "../src/testing/index.js";
+import { runDeviceReuseCases } from "./device-reuse-cases.js";
 import { setup } from "./helpers.js";
 
 /** A device session with refresh on, made from a fresh sign-in. */
@@ -348,13 +349,17 @@ describe("device session refresh", () => {
   });
 });
 
-describe("device session refresh: discarded tokens (review r1 M1)", () => {
+describe("device session refresh: retired tokens (review r2 L1, L2, L4, N1, N3)", () => {
+  runDeviceReuseCases("memory", () => createMemoryStore());
+});
+
+describe("device session refresh: retired tokens (review r1 M1)", () => {
   it("M1: a holder of the previous token takes the lost-response path; the device's token then revokes the session", async () => {
     const { t, token: t1, session } = await deviceWithRefresh();
     expect(await t.ik.devices.validate(t1)).not.toBeNull();
     // The device refreshes ahead and keeps T2 unused.
     const device = await refreshed(t, t1);
-    // A copy of T1 refreshes: the lost-response path discards T2.
+    // A copy of T1 refreshes: the lost-response path retires T2.
     const attacker = await refreshed(t, t1);
     expect(t.audit.ofType("device_session.refreshed").at(-1)).toMatchObject({
       reason: "lost_response",
@@ -369,7 +374,7 @@ describe("device session refresh: discarded tokens (review r1 M1)", () => {
     });
   });
 
-  it("M1: the discarded token at refresh answers reused, also after the other holder refreshed on", async () => {
+  it("M1: the retired token at refresh answers reused, also after the other holder refreshed on", async () => {
     const { t, token: t1, session } = await deviceWithRefresh();
     expect(await t.ik.devices.validate(t1)).not.toBeNull();
     const device = await refreshed(t, t1);
@@ -385,18 +390,20 @@ describe("device session refresh: discarded tokens (review r1 M1)", () => {
     expect((await t.store.sessions.findById(session.id))?.revokeReason).toBe("refresh_reuse");
   });
 
-  it("M1: without a key, a second lost-response refresh in a session is reuse", async () => {
-    const { t, token: t1 } = await deviceWithRefresh();
+  it("R2-L4: without a key, a second lost-response refresh in a session is allowed; the replaced token revokes", async () => {
+    const { t, token: t1, session } = await deviceWithRefresh();
     await refreshed(t, t1);
     const retry = await refreshed(t, t1);
-    expect(await t.ik.devices.refresh({ token: t1 })).toEqual({
-      status: "refused",
-      reason: "reused",
+    const again = await refreshed(t, t1);
+    expect(t.audit.ofType("device_session.refreshed").at(-1)).toMatchObject({
+      reason: "lost_response",
     });
     expect(await t.ik.devices.validate(retry.token)).toBeNull();
+    expect((await t.store.sessions.findById(session.id))?.revokeReason).toBe("refresh_reuse");
+    expect(await t.ik.devices.validate(again.token)).toBeNull();
   });
 
-  it("M1: with a key, lost-response refreshes may repeat; a discarded token still revokes", async () => {
+  it("M1: with a key, lost-response refreshes may repeat; every replaced token still revokes", async () => {
     const key = await createSoftwareDeviceKey();
     const { t, token: t1, session } = await deviceWithRefresh({}, key);
     const proved = async (token: string) => {
@@ -414,8 +421,31 @@ describe("device session refresh: discarded tokens (review r1 M1)", () => {
     const kept = await proved(t1);
     expect(await t.ik.devices.validate(kept)).not.toBeNull();
     expect(lost1).not.toBe(lost2);
-    // lost2 is the discarded token now: a challenge for it ends the session.
+    // lost2 is a retired token now: a challenge for it ends the session.
     expect(await t.ik.devices.challenge(lost2)).toBeNull();
+    expect(await t.ik.devices.validate(kept)).toBeNull();
+    expect((await t.store.sessions.findById(session.id))?.revokeReason).toBe("refresh_reuse");
+  });
+
+  it("R2-L1: with a key, the first replaced token of several lost-response refreshes still revokes", async () => {
+    const key = await createSoftwareDeviceKey();
+    const { t, token: t1, session } = await deviceWithRefresh({}, key);
+    const proved = async (token: string) => {
+      const c = await t.ik.devices.challenge(token);
+      if (!c) throw new Error("no challenge");
+      const result = await t.ik.devices.refresh({
+        token,
+        proof: { challenge: c.challenge, signature: await key.prove(session.id, c.challenge) },
+      });
+      if (result.status !== "refreshed") throw new Error(result.reason);
+      return result.token;
+    };
+    const lost1 = await proved(t1);
+    await proved(t1);
+    const kept = await proved(t1);
+    expect(await t.ik.devices.validate(kept)).not.toBeNull();
+    // In r1 a later lost-response refresh overwrote lost1; now it stays retired.
+    expect(await t.ik.devices.validate(lost1)).toBeNull();
     expect(await t.ik.devices.validate(kept)).toBeNull();
     expect((await t.store.sessions.findById(session.id))?.revokeReason).toBe("refresh_reuse");
   });

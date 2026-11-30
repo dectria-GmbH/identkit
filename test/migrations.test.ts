@@ -91,29 +91,32 @@ describe("migrations", () => {
       "CREATE UNIQUE INDEX",
       "CREATE INDEX identkit_sessions_device_id_idx",
       "CREATE UNIQUE INDEX",
-      "CREATE UNIQUE INDEX",
+      "CREATE TABLE identkit_device_retired_digests",
+      "CREATE INDEX identkit_device_retired_digests_session_idx",
       "ALTER TABLE identkit_challenges",
       "ALTER TABLE identkit_challenges",
     ]);
+    // The retired digest table: one row per digest, deleted with its session.
+    expect(statements[4]).toMatch(/digest text PRIMARY KEY/);
+    expect(statements[4]).toMatch(/REFERENCES identkit_sessions \(id\) ON DELETE CASCADE/);
     // Every added session column is nullable or has a default; nothing is dropped but the
     // challenge check, which comes back wider.
     const added = (statements[0] ?? "").split(/,\s*/).map((part) => part.trim());
-    expect(added).toHaveLength(11);
+    expect(added).toHaveLength(10);
     for (const column of added) {
       expect(column).toMatch(/ADD COLUMN \w+ \w+/);
       if (/NOT NULL/.test(column)) expect(column).toMatch(/DEFAULT 'interactive'$/);
     }
     expect(text.match(/\bDROP\b/g)).toHaveLength(1);
-    expect(statements[5]).toBe(
+    expect(statements[6]).toBe(
       "ALTER TABLE identkit_challenges DROP CONSTRAINT identkit_challenges_purpose_check",
     );
-    expect(statements[6]).toMatch(/'approval_code', 'device_proof'\)\)$/);
+    expect(statements[7]).toMatch(/'approval_code', 'device_proof'\)\)$/);
     expect(text).not.toMatch(/\bRENAME\b/i);
     // The unique indexes are partial and match no row that an earlier release writes.
     expect(statements.filter((s) => /UNIQUE INDEX/.test(s))).toEqual([
       expect.stringMatching(/WHERE revoked_at IS NULL AND kind = 'device'$/),
       expect.stringMatching(/WHERE previous_token_digest IS NOT NULL$/),
-      expect.stringMatching(/WHERE discarded_token_digest IS NOT NULL$/),
     ]);
   });
 });

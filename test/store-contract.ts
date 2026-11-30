@@ -86,11 +86,17 @@ function deviceSession(
       previousTokenDigest: null,
       tokenUsedAt: null,
       refreshedAt: null,
-      discardedTokenDigest: null,
     },
     ...overrides,
   });
 }
+
+/** The `read` argument of `deviceSessions.refresh` for a refresh with `matched`. */
+const asRead = (
+  matched: "current" | "previous",
+  tokenDigest: string,
+  previousTokenDigest: string | null,
+) => ({ matched, tokenDigest, previousTokenDigest });
 
 const deviceInsert = (
   overrides: Partial<{ maxLive: number; exclusiveDeviceId: boolean }> = {},
@@ -776,7 +782,7 @@ export function runStoreContract(
         Array.from({ length: 10 }, (_, i) =>
           devices.refresh(
             d.id,
-            { digest: d.tokenDigest, matched: "current" },
+            asRead("current", d.tokenDigest, null),
             update(`${d.tokenDigest}-next-${i}`, d.tokenDigest),
           ),
         ),
@@ -792,33 +798,46 @@ export function runStoreContract(
         matched: "previous",
       });
 
-      // Lost response: the previous token refreshes while the current one is unused.
-      const t3Digest = `${d.tokenDigest}-lost`;
+      // Lost response: the previous token refreshes while the current one is unused. Of ten
+      // parallel lost-response refreshes from one read exactly one wins.
+      const lost = await Promise.all(
+        Array.from({ length: 10 }, (_, i) =>
+          devices.refresh(
+            d.id,
+            asRead("previous", t2Digest, d.tokenDigest),
+            update(`${d.tokenDigest}-lost-${i}`, d.tokenDigest),
+          ),
+        ),
+      );
+      expect(lost.filter(Boolean)).toHaveLength(1);
+      const t3Digest = (await store.sessions.findById(d.id))?.tokenDigest ?? "";
+      expect(t3Digest).toMatch(/-lost-\d$/);
+      // The unused token that the lost-response refresh replaced is retired.
+      expect(await devices.findByAnyDigest(t2Digest)).toEqual({
+        record: expect.objectContaining({ id: d.id }),
+        matched: "retired",
+      });
+      // A read that is out of date (the current digest changed) wins nothing.
       expect(
         await devices.refresh(
           d.id,
-          { digest: d.tokenDigest, matched: "previous" },
-          update(t3Digest, d.tokenDigest),
+          asRead("previous", t2Digest, d.tokenDigest),
+          update(`${d.tokenDigest}-stale`, d.tokenDigest),
         ),
-      ).toBe(true);
-      // The unused token that the lost-response refresh replaced is kept as discarded.
-      expect(await devices.findByAnyDigest(t2Digest)).toEqual({
-        record: expect.objectContaining({ id: d.id }),
-        matched: "discarded",
-      });
+      ).toBe(false);
       // Once the current token was used, the previous one no longer refreshes.
       expect(await devices.markSeen(d.id, t3Digest, t1, T0)).toBe(true);
       expect(
         await devices.refresh(
           d.id,
-          { digest: d.tokenDigest, matched: "previous" },
+          asRead("previous", t3Digest, d.tokenDigest),
           update(`${d.tokenDigest}-late`, d.tokenDigest),
         ),
       ).toBe(false);
       expect(
         await devices.refresh(
           d.id,
-          { digest: t3Digest, matched: "current" },
+          asRead("current", t3Digest, d.tokenDigest),
           update(`${t3Digest}-next`, t3Digest),
         ),
       ).toBe(true);
@@ -827,13 +846,13 @@ export function runStoreContract(
       expect(
         await devices.refresh(
           d.id,
-          { digest: `${t3Digest}-next`, matched: "current" },
+          asRead("current", `${t3Digest}-next`, t3Digest),
           update(`${t3Digest}-again`, `${t3Digest}-next`),
         ),
       ).toBe(false);
     });
 
-    it("device sessions: a lost-response refresh keeps the discarded digest; without a key a second one is refused", async () => {
+    it("device sessions: every digest that a refresh gives up stays retired for the life of the session", async () => {
       const store = await factory();
       const devices = store.deviceSessions;
       if (!devices) throw new Error("store has no deviceSessions");
@@ -854,58 +873,48 @@ export function runStoreContract(
           device: base.device ? { ...base.device, publicKey } : null,
         };
         await devices.insert(d, deviceInsert());
-        const first = `${d.tokenDigest}-1`;
-        const lost = `${d.tokenDigest}-2`;
-        const second = `${d.tokenDigest}-3`;
+        const g = (n: number) => `${d.tokenDigest}-${n}`;
+        // A chain: d -> 1 -> 2 (normal refreshes), then 3 and 4 from 1 as lost-response
+        // refreshes (2 and 3 unused), then 5 from 4.
         expect(
           await devices.refresh(
             d.id,
-            { digest: d.tokenDigest, matched: "current" },
-            update(first, d.tokenDigest),
+            asRead("current", d.tokenDigest, null),
+            update(g(1), d.tokenDigest),
           ),
         ).toBe(true);
-        expect((await store.sessions.findById(d.id))?.device?.discardedTokenDigest).toBeNull();
-        // The answer of `first` was lost: the previous token refreshes, `first` is discarded.
+        // The first refresh retires nothing: there was no previous token.
+        expect(await devices.findByAnyDigest(d.tokenDigest)).toMatchObject({ matched: "previous" });
         expect(
-          await devices.refresh(
-            d.id,
-            { digest: d.tokenDigest, matched: "previous" },
-            update(lost, d.tokenDigest),
-          ),
+          await devices.refresh(d.id, asRead("current", g(1), d.tokenDigest), update(g(2), g(1))),
         ).toBe(true);
-        expect((await store.sessions.findById(d.id))?.device?.discardedTokenDigest).toBe(first);
-        expect(await devices.findByAnyDigest(first)).toEqual({
-          record: expect.objectContaining({ id: d.id }),
-          matched: "discarded",
-        });
-        expect(await devices.findByAnyDigest(lost)).toEqual({
-          record: expect.objectContaining({ id: d.id }),
-          matched: "current",
-        });
-        // A second lost-response refresh: refused without a key, allowed (and overwriting)
-        // with one.
-        const again = await devices.refresh(
-          d.id,
-          { digest: d.tokenDigest, matched: "previous" },
-          update(second, d.tokenDigest),
+        expect(
+          await devices.refresh(d.id, asRead("previous", g(2), g(1)), update(g(3), g(1))),
+        ).toBe(true);
+        // A second lost-response refresh in one session wins too, with and without a key.
+        expect(
+          await devices.refresh(d.id, asRead("previous", g(3), g(1)), update(g(4), g(1))),
+        ).toBe(true);
+        expect(await devices.refresh(d.id, asRead("current", g(4), g(1)), update(g(5), g(4)))).toBe(
+          true,
         );
-        const current = publicKey === null ? lost : second;
-        expect(again).toBe(publicKey !== null);
-        expect((await store.sessions.findById(d.id))?.tokenDigest).toBe(current);
-        expect((await store.sessions.findById(d.id))?.device?.discardedTokenDigest).toBe(
-          publicKey === null ? first : lost,
-        );
-        // A refresh with the current token keeps the discarded digest.
-        expect(
-          await devices.refresh(
-            d.id,
-            { digest: current, matched: "current" },
-            update(`${current}-next`, current),
-          ),
-        ).toBe(true);
-        const after = await store.sessions.findById(d.id);
-        expect(after?.device?.discardedTokenDigest).toBe(publicKey === null ? first : lost);
-        expect(after?.device?.previousTokenDigest).toBe(current);
+        const matched = async (digest: string) => (await devices.findByAnyDigest(digest))?.matched;
+        expect(await matched(g(5))).toBe("current");
+        expect(await matched(g(4))).toBe("previous");
+        for (const retired of [d.tokenDigest, g(1), g(2), g(3)]) {
+          expect(await devices.findByAnyDigest(retired)).toEqual({
+            record: expect.objectContaining({ id: d.id }),
+            matched: "retired",
+          });
+        }
+        // The control: a digest that the session never had matches nothing.
+        expect(await devices.findByAnyDigest(g(9))).toBeNull();
+        // A revoked session keeps its retired digests, so its tokens stay recognised.
+        await store.sessions.revoke(d.id, t1, "test");
+        expect(await devices.findByAnyDigest(g(2))).toEqual({
+          record: expect.objectContaining({ id: d.id, revokedAt: t1 }),
+          matched: "retired",
+        });
       }
     });
 

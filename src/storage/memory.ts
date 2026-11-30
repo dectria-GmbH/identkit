@@ -53,6 +53,8 @@ export function createMemoryStore(): IdentkitStore {
   const sendGates = new Map<string, Date>();
   const throttles = new Map<string, ThrottleState>();
   const sessions = new Map<string, SessionRecord>();
+  /** Retired device session token digests: digest to session id. */
+  const retiredDigests = new Map<string, string>();
   const credentials = new Map<string, CredentialRecord>();
   const challenges = new Map<string, ChallengeRecord>();
   const enrollment = new Map<string, EnrollmentTokenRecord>();
@@ -369,11 +371,12 @@ export function createMemoryStore(): IdentkitStore {
           if (session.device?.previousTokenDigest === digest) {
             return Promise.resolve({ record: readSession(session), matched: "previous" });
           }
-          if (session.device?.discardedTokenDigest === digest) {
-            return Promise.resolve({ record: readSession(session), matched: "discarded" });
-          }
         }
-        return Promise.resolve(null);
+        const retiredBy = retiredDigests.get(digest);
+        const retired = retiredBy === undefined ? undefined : sessions.get(retiredBy);
+        return Promise.resolve(
+          retired ? { record: readSession(retired), matched: "retired" } : null,
+        );
       },
       listLive(accountId, at, limit, idleSince) {
         return Promise.resolve(
@@ -407,21 +410,21 @@ export function createMemoryStore(): IdentkitStore {
         if (found.lastSeenAt.getTime() <= notAfter.getTime()) found.lastSeenAt = at;
         return Promise.resolve(true);
       },
-      refresh(id, presented, update) {
+      refresh(id, read, update) {
         const found = sessions.get(id);
-        if (!found?.device || found.kind !== "device" || found.revokedAt !== null) {
+        if (
+          !found?.device ||
+          found.kind !== "device" ||
+          found.revokedAt !== null ||
+          found.tokenDigest !== read.tokenDigest ||
+          found.device.previousTokenDigest !== read.previousTokenDigest ||
+          (read.matched === "previous" && found.device.tokenUsedAt !== null)
+        ) {
           return Promise.resolve(false);
         }
-        const matches =
-          presented.matched === "current"
-            ? found.tokenDigest === presented.digest
-            : found.device.previousTokenDigest === presented.digest &&
-              found.device.tokenUsedAt === null &&
-              ((found.device.discardedTokenDigest ?? null) === null ||
-                found.device.publicKey !== null);
-        if (!matches) return Promise.resolve(false);
-        // A lost-response refresh keeps the digest of the unused token it replaces.
-        if (presented.matched === "previous") found.device.discardedTokenDigest = found.tokenDigest;
+        // The token that this refresh gives up stays known for the life of the session.
+        const retired = read.matched === "previous" ? read.tokenDigest : read.previousTokenDigest;
+        if (retired !== null) retiredDigests.set(retired, id);
         found.tokenDigest = update.tokenDigest;
         found.absoluteExpiresAt = update.absoluteExpiresAt;
         found.lastSeenAt = update.lastSeenAt;

@@ -264,6 +264,7 @@ describe.skipIf(!url)("postgresql", () => {
       "0004_oidc_links.sql",
       "0005_api_tokens.sql",
       "0006_oauth.sql",
+      "0007_device_sessions.sql",
     ]);
     expect(await migrateIdentkit(db)).toEqual([]);
     store = createPostgresStore(db);
@@ -299,11 +300,49 @@ describe.skipIf(!url)("postgresql", () => {
     const row = deviceRow(id, `${id}-digest`, at);
     const options = { maxLive: 10, at, idleSince: null, exclusiveDeviceId: false };
     expect((await devices.insert(row, options)).status).toBe("inserted");
-    // The control: the row exists before the delete.
+    // Two refreshes retire the first digest.
+    const update = (tokenDigest: string, previousTokenDigest: string) => ({
+      tokenDigest,
+      previousTokenDigest,
+      absoluteExpiresAt: new Date(at.getTime() + 3_600_000),
+      lastSeenAt: at,
+      refreshedAt: at,
+    });
+    const read = { matched: "current" as const };
+    expect(
+      await devices.refresh(
+        row.id,
+        { ...read, tokenDigest: `${id}-digest`, previousTokenDigest: null },
+        update(`${id}-digest-2`, `${id}-digest`),
+      ),
+    ).toBe(true);
+    expect(
+      await devices.refresh(
+        row.id,
+        { ...read, tokenDigest: `${id}-digest-2`, previousTokenDigest: `${id}-digest` },
+        update(`${id}-digest-3`, `${id}-digest-2`),
+      ),
+    ).toBe(true);
+    const k = db;
+    const retiredRows = async () =>
+      Number(
+        (
+          await k
+            .selectFrom("identkit_device_retired_digests")
+            .select((eb) => eb.fn.countAll<string>().as("n"))
+            .where("session_id", "=", row.id)
+            .executeTakeFirstOrThrow()
+        ).n,
+      );
+    // The control: the rows exist before the delete.
     expect((await s.sessions.findById(row.id))?.kind).toBe("device");
+    expect(await retiredRows()).toBe(1);
+    expect((await devices.findByAnyDigest(`${id}-digest`))?.matched).toBe("retired");
     await db.deleteFrom("identkit_accounts").where("id", "=", id).execute();
     expect(await s.sessions.findById(row.id)).toBeNull();
+    expect(await devices.findByAnyDigest(`${id}-digest-3`)).toBeNull();
     expect(await devices.findByAnyDigest(`${id}-digest`)).toBeNull();
+    expect(await retiredRows()).toBe(0);
   });
 
   it("oauth row 28: deleting an account row removes its grants, access tokens and codes", async () => {

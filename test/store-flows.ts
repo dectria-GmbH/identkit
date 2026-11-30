@@ -5,6 +5,7 @@ import { mfaPolicy, otherCode, setup, STEP, testConfig } from "./helpers.js";
 import { googleClaims, guid, msClaims, oidcSetup, TENANT } from "./oidc-helpers.js";
 import { oauthSetup, RESOURCE } from "./oauth-helpers.js";
 import { createOAuthTestClient } from "../src/testing/index.js";
+import { runDeviceReuseCases } from "./device-reuse-cases.js";
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -349,7 +350,7 @@ export function runStoreFlows(name: string, store: () => IdentkitStore) {
     expect(await t.ik.devices.list(other.account.id)).toHaveLength(10);
   });
 
-  it(`flows: device refresh, a discarded token after a lost-response refresh ends the session against ${name}`, async () => {
+  it(`flows: device refresh, a retired token after a lost-response refresh ends the session against ${name}`, async () => {
     const t = setup({
       store: store(),
       devices: { endSourceSession: false, refresh: { enabled: true } },
@@ -367,23 +368,15 @@ export function runStoreFlows(name: string, store: () => IdentkitStore) {
     const device = await refresh(t1);
     const attacker = await refresh(t1);
     expect(await t.ik.devices.validate(attacker)).not.toBeNull();
-    // Without a key a second lost-response refresh is reuse; here the device's token decides.
+    // The device's token was retired by the lost-response refresh: it ends the session.
     expect(await t.ik.devices.validate(device)).toBeNull();
     expect(await t.ik.devices.validate(attacker)).toBeNull();
     expect((await store().sessions.findById(result.session.id))?.revokeReason).toBe(
       "refresh_reuse",
     );
-
-    // Parallel lost-response refreshes with one previous token: at most one wins.
-    const second = await t.ik.devices.create({ sessionToken: user.token, deviceId: "flows-m1b" });
-    if (second.status !== "created") throw new Error(second.status);
-    expect(await t.ik.devices.validate(second.token)).not.toBeNull();
-    await refresh(second.token);
-    const retries = await Promise.all(
-      Array.from({ length: 6 }, () => t.ik.devices.refresh({ token: second.token })),
-    );
-    expect(retries.filter((r) => r.status === "refreshed").length).toBeLessThanOrEqual(1);
   });
+
+  runDeviceReuseCases(name, store);
 
   it(`flows: oauth exchange, single-use code, rotation, cap, revoke and disable against ${name}`, async () => {
     const t = oauthSetup({ store: store(), oauth: { maxGrantsPerAccount: 3 } });

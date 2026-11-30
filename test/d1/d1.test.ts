@@ -118,11 +118,47 @@ describe("d1", { timeout: 30_000 }, () => {
     const row = deviceRow(account.id, "d18-digest", T0);
     const options = { maxLive: 10, at: T0, idleSince: null, exclusiveDeviceId: false };
     expect((await devices.insert(row, options)).status).toBe("inserted");
-    // The control: the row exists before the delete.
+    // Two refreshes retire the first digest.
+    const update = (tokenDigest: string, previousTokenDigest: string) => ({
+      tokenDigest,
+      previousTokenDigest,
+      absoluteExpiresAt: addSeconds(T0, 3600),
+      lastSeenAt: T0,
+      refreshedAt: T0,
+    });
+    const read = { matched: "current" as const };
+    expect(
+      await devices.refresh(
+        row.id,
+        { ...read, tokenDigest: "d18-digest", previousTokenDigest: null },
+        update("d18-digest-2", "d18-digest"),
+      ),
+    ).toBe(true);
+    expect(
+      await devices.refresh(
+        row.id,
+        { ...read, tokenDigest: "d18-digest-2", previousTokenDigest: "d18-digest" },
+        update("d18-digest-3", "d18-digest-2"),
+      ),
+    ).toBe(true);
+    const retiredRows = async () =>
+      (
+        await db
+          .prepare(
+            "SELECT count(*) AS n FROM identkit_device_retired_digests WHERE session_id = ?1",
+          )
+          .bind(row.id)
+          .first()
+      )?.["n"];
+    // The control: the rows exist before the delete.
     expect((await s.sessions.findById(row.id))?.kind).toBe("device");
+    expect(await retiredRows()).toBe(1);
+    expect((await devices.findByAnyDigest("d18-digest"))?.matched).toBe("retired");
     await db.prepare("DELETE FROM identkit_accounts WHERE id = ?1").bind(account.id).run();
     expect(await s.sessions.findById(row.id)).toBeNull();
+    expect(await devices.findByAnyDigest("d18-digest-3")).toBeNull();
     expect(await devices.findByAnyDigest("d18-digest")).toBeNull();
+    expect(await retiredRows()).toBe(0);
   });
 
   it("oauth row 28: deleting an account row removes its grants, access tokens and codes", async () => {
