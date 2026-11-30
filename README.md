@@ -724,10 +724,14 @@ no-referrer`, and never redirect from it to a value from the query: a code that 
   sign-in sees a refusal, and it names only their own address's state, so identkit returns the
   reason.
 - Behaviour change: `unclassified_idp` is new. A Microsoft guest whose `idp` is not exactly a
-  Microsoft STS URI (for example a SAML/WS-Fed guest or any other identity provider) was refused
-  with `guest_account` before and now gets `unclassified_idp`. A guest with `acct` 1 or the STS
-  URI of another tenant keeps `guest_account`. An exhaustive `switch` over `OidcRefusal` needs the
-  new case.
+  Microsoft STS URI and not `google.com`, `facebook.com` or `mail` (for example a SAML/WS-Fed
+  guest) was refused with `guest_account` before and now gets `unclassified_idp`. A guest with
+  `acct` 1, the STS URI of another tenant, or one of those three values keeps `guest_account`. An
+  exhaustive `switch` over `OidcRefusal` needs the new case. Two more changes: `acct` 0 with such
+  an unknown `idp` form now binds by `email` with `xms_edov` true without `allowGuests` (before:
+  `guest_account`). And spellings of the own tenant's STS URI that identkit accepted before (for
+  example without the trailing slash, without `/v2.0`, or with an upper-case host) were members
+  and are now refused with `unclassified_idp`.
 
 Links, never the address:
 
@@ -756,7 +760,10 @@ First binding (no link for the subject yet), in this order:
    1. The optional claim `acct` is 1 (number or string): a guest. Microsoft's optional claims
       reference: "If the user is a member of the tenant, the value is `0`. If they're a guest,
       the value is `1`." Other values than 0 and 1 are ignored.
-   2. `idp` is exactly the STS URI of another tenant: a guest, also with `acct` 0.
+   2. `idp` is exactly the STS URI of another tenant, or exactly `google.com`, `facebook.com` or
+      `mail` (ASCII case ignored; Microsoft lists these as the Identities of Google, Facebook and
+      email one-time-passcode users, and identkit infers that `idp` carries the same value): a
+      guest, also with `acct` 0.
    3. `idp` is absent or equal to `iss` (Microsoft documents `idp` as equal to the issuer except
       for users from another tenant), or exactly the STS URI of the token's own tenant: a member.
    4. Any other `idp`: unclassified. Without `acct` 0 the first binding is refused with
@@ -796,6 +803,11 @@ First binding (no link for the subject yet), in this order:
      be true and it binds by `email`.
    - Import a link for the person (`oidc.importLink`; a linked subject signs in).
    - Set `allowGuests: true`, which also lets real guests bind by a verified address.
+
+   Limit: if a tenant administrator could configure a SAML/WS-Fed identity provider whose Issuer
+   URI equals the tenant's own issuer or STS URI, and its users' `idp` carried that URI, identkit
+   would classify them as members, which with `upnAsAddress` bind by `preferred_username`
+   (Microsoft does not document that Entra allows such an Issuer URI).
 
 4. The address must be verified by the provider (`unverified_address` otherwise): Google and
    other providers by `email_verified` true. Microsoft by `email` with the optional claim
