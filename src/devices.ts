@@ -469,13 +469,17 @@ export function createDevices(
    * the session live (counting toward the cap and, with `exclusiveDeviceIds`, holding the
    * device id). Every other way to end it is a write to the same store, so if the second
    * attempt fails too, its error goes up and the unusable session stands until its fixed end
-   * or the next `create` for the device replaces it.
+   * or the next `create` for the device replaces it. Returns true if this rollback revoked it,
+   * also when the first attempt committed and lost its reply (the second then finds the
+   * session revoked as `rolled_back`).
    */
   async function rollBack(record: SessionRecord): Promise<boolean> {
     try {
       return await ctx.store.sessions.revoke(record.id, clock.now(), "rolled_back");
     } catch {
-      return ctx.store.sessions.revoke(record.id, clock.now(), "rolled_back");
+      if (await ctx.store.sessions.revoke(record.id, clock.now(), "rolled_back")) return true;
+      const stored = await ctx.store.sessions.findById(record.id);
+      return stored?.revokeReason === "rolled_back";
     }
   }
 
@@ -580,8 +584,18 @@ export function createDevices(
         await reportStoreError(error, record.id);
         written = true;
       }
-      // The session was revoked or refreshed since the read: the token is no longer current.
-      if (!written) return null;
+      if (!written) {
+        // A concurrent write won: the token is no longer current. Read again, as `refresh`
+        // does after a lost compare-and-set: if that write retired this token (a lost-response
+        // refresh by another holder of the previous token), two parties hold tokens and the
+        // session ends, as the next call with this token would decide. Else (a revoke, or a
+        // refresh with this token) nothing more happens.
+        const again = await store.findByAnyDigest(digest);
+        if (again?.matched === "retired" && again.record.id === record.id) {
+          await revokeForReuse(again.record);
+        }
+        return null;
+      }
       seen = {
         ...record,
         lastSeenAt: record.lastSeenAt.getTime() <= notAfter.getTime() ? now : record.lastSeenAt,
@@ -755,14 +769,22 @@ export function createDevices(
           method: key?.alg ?? "none",
         });
       } catch (error) {
-        // No device session stands without its audit record.
-        await rollBack(record);
+        // No device session stands without its audit record. The store ended the replaced and
+        // the source session in the insert, so their events are recorded (best effort) also
+        // when the rollback fails; then the rollback's error goes up.
+        let rollbackFailure: { error: unknown } | null = null;
+        try {
+          await rollBack(record);
+        } catch (rollbackError) {
+          rollbackFailure = { error: rollbackError };
+        }
         await emitRevoked(record.accountId, replaced, "replaced").catch(() => undefined);
         if (settings.endSourceSession) {
           await emitRevoked(record.accountId, [source.id], "device_session_created").catch(
             () => undefined,
           );
         }
+        if (rollbackFailure) throw rollbackFailure.error;
         throw new OperationRolledBackError(record.accountId, { cause: error, hookFailed: false });
       }
       // After the writes: a refused event goes up. The new session is revoked too, so no live
@@ -795,12 +817,15 @@ export function createDevices(
     },
 
     async challenge(token) {
-      if (!settings.refresh.enabled || !isTokenShaped(token)) return null;
+      if (!isTokenShaped(token)) return null;
       const found = await store.findByAnyDigest(await digestOf(token));
+      // As at `validate` and `signOut`: a retired token ends the session, also when refresh is
+      // off now (retired tokens of an earlier configuration stay known).
       if (found?.matched === "retired") {
         await revokeForReuse(found.record);
         return null;
       }
+      if (!settings.refresh.enabled) return null;
       // The previous token only on the lost-response path: its successor was never used.
       if (!found || (found.matched === "previous" && found.record.device?.tokenUsedAt !== null)) {
         return null;

@@ -1,12 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { expect, it } from "vitest";
 import {
+  createIdentkit,
   OperationRolledBackError,
   type DeviceAdmitRequest,
   type DeviceOptions,
 } from "../src/index.js";
 import type { IdentkitStore } from "../src/storage/types.js";
-import { setup } from "./helpers.js";
+import { emailFirstPolicy, setup, testConfig } from "./helpers.js";
 
 /**
  * Device session refresh chains and reuse (review r2), against any store. `store` returns the
@@ -37,6 +38,38 @@ function admitPause() {
     return { atAdmit: atAdmit.promise, release: () => gate.resolve() };
   };
   return { admit, arm };
+}
+
+/**
+ * A store whose device `markSeen` can be held: `arm()` returns `atWrite` (the next first-use or
+ * `lastSeenAt` write waits there, after the read of `validate`) and `release`.
+ */
+function markSeenPause(inner: IdentkitStore) {
+  let pause: { reached: () => void; gate: Promise<void> } | null = null;
+  const sessions = inner.deviceSessions;
+  if (!sessions) throw new Error("the store has no device sessions");
+  const store: IdentkitStore = {
+    ...inner,
+    deviceSessions: {
+      ...sessions,
+      markSeen: async (...args: Parameters<typeof sessions.markSeen>) => {
+        const current = pause;
+        if (current) {
+          pause = null;
+          current.reached();
+          await current.gate;
+        }
+        return sessions.markSeen(...args);
+      },
+    },
+  };
+  const arm = () => {
+    const gate = Promise.withResolvers<void>();
+    const atWrite = Promise.withResolvers<void>();
+    pause = { reached: () => atWrite.resolve(), gate: gate.promise };
+    return { atWrite: atWrite.promise, release: () => gate.resolve() };
+  };
+  return { store, arm };
 }
 
 export function runDeviceReuseCases(name: string, store: () => IdentkitStore) {
@@ -179,6 +212,59 @@ export function runDeviceReuseCases(name: string, store: () => IdentkitStore) {
     expect(await t.ik.devices.validate(winner)).not.toBeNull();
   });
 
+  it(`R3-L1: a validate whose first-use write loses to another holder's lost-response refresh ends the session against ${name}`, async () => {
+    const pause = markSeenPause(store());
+    const { t, token: t1, refresh, revokeReason } = await device({ store: pause.store });
+    const t2 = await refresh(t1); // the device holds T2, unused; a copy of T1 is elsewhere
+    const { atWrite, release } = pause.arm();
+    // The device's first use of T2 reads T2 as current and waits before its first-use write.
+    const deviceValidate = t.ik.devices.validate(t2);
+    await atWrite;
+    // The other holder of T1 takes the lost-response path: T2 is retired.
+    const other = await refresh(t1);
+    release();
+    expect(await deviceValidate).toBeNull();
+    expect(await revokeReason()).toBe("refresh_reuse");
+    expect(await t.ik.devices.validate(other)).toBeNull();
+  });
+
+  it(`R3-L1: a validate whose first-use write loses to a refresh with the same token ends nothing against ${name}`, async () => {
+    const pause = markSeenPause(store());
+    const { t, token: t1, refresh, revokeReason } = await device({ store: pause.store });
+    const t2 = await refresh(t1);
+    const { atWrite, release } = pause.arm();
+    const slow = t.ik.devices.validate(t2);
+    await atWrite;
+    // The device refreshes with T2 meanwhile: T2 becomes the previous token, not retired.
+    const t3 = await refresh(t2);
+    release();
+    expect(await slow).toBeNull();
+    expect(await revokeReason()).toBeNull();
+    expect(await t.ik.devices.validate(t3)).not.toBeNull();
+  });
+
+  it(`R3-N3: challenge with a retired token ends the session also after refresh is turned off against ${name}`, async () => {
+    const { t, token: t1, refresh, revokeReason } = await device();
+    const t2 = await refresh(t1);
+    await refresh(t2); // T1 is retired
+    const refreshOff = createIdentkit({
+      config: testConfig,
+      policy: emailFirstPolicy,
+      isPrivilegedAccount: () => false,
+      store: t.store,
+      hasher: t.hasher,
+      sealer: t.sealer,
+      mail: t.mail,
+      audit: t.audit,
+      clock: t.clock,
+      devices: { endSourceSession: false },
+    });
+    expect(await refreshOff.devices.challenge(t2)).toBeNull(); // previous: nothing ends
+    expect(await revokeReason()).toBeNull();
+    expect(await refreshOff.devices.challenge(t1)).toBeNull();
+    expect(await revokeReason()).toBe("refresh_reuse");
+  });
+
   it(`R2-N1: signOut with a retired token ends the session as reuse against ${name}`, async () => {
     const { t, token: t1, refresh, revokeReason } = await device();
     const t2 = await refresh(t1);
@@ -242,5 +328,71 @@ export function runDeviceReuseCases(name: string, store: () => IdentkitStore) {
     expect((await t.ik.devices.list(user.account.id)).map((s) => s.device.id)).not.toContain(
       second,
     );
+  });
+
+  it(`R3-N2: create records the revoked sessions when its rollback fails or loses its reply against ${name}`, async () => {
+    const inner = store();
+    let failures = 0;
+    let commitThenFail = false;
+    const flaky: IdentkitStore = {
+      ...inner,
+      sessions: {
+        ...inner.sessions,
+        revoke: async (id, at, reason) => {
+          if (reason === "rolled_back" && commitThenFail) {
+            commitThenFail = false;
+            await inner.sessions.revoke(id, at, reason);
+            throw new Error("reply lost");
+          }
+          if (reason === "rolled_back" && failures > 0) {
+            failures -= 1;
+            throw new Error("store down");
+          }
+          return inner.sessions.revoke(id, at, reason);
+        },
+      },
+    };
+    const t = setup({ store: flaky, devices: { endSourceSession: false } });
+    const user = await t.signIn(`reuse-r3n2-${unique()}@example.org`);
+    const deviceId = unique();
+    const first = await t.ik.devices.create({ sessionToken: user.token, deviceId });
+    if (first.status !== "created") throw new Error(first.status);
+    const emit = t.audit.emit.bind(t.audit);
+    let refuseOnce: string | null = null;
+    t.audit.emit = (event) => {
+      if (event.type === refuseOnce) {
+        refuseOnce = null;
+        throw new Error("sink down");
+      }
+      return emit(event);
+    };
+    const revoked = () =>
+      t.audit.ofType("session.revoked").map((e) => [e.sessionId, e.reason] as const);
+
+    // Both rollback attempts fail: the store's error goes up, the replaced session is recorded.
+    refuseOnce = "device_session.created";
+    failures = 2;
+    await expect(t.ik.devices.create({ sessionToken: user.token, deviceId })).rejects.toThrow(
+      "store down",
+    );
+    expect(failures).toBe(0);
+    expect(revoked()).toContainEqual([first.session.id, "replaced"]);
+
+    // The first rollback attempt commits and loses its reply: the rollback is recorded.
+    const second = unique();
+    expect((await t.ik.devices.create({ sessionToken: user.token, deviceId: second })).status).toBe(
+      "created",
+    );
+    const before = new Set(revoked().map(([id]) => id));
+    refuseOnce = "session.revoked";
+    commitThenFail = true;
+    await expect(
+      t.ik.devices.create({ sessionToken: user.token, deviceId: second }),
+    ).rejects.toThrow("sink down");
+    expect(commitThenFail).toBe(false);
+    const rolledBack = revoked().filter(
+      ([id, reason]) => !before.has(id) && reason === "rolled_back",
+    );
+    expect(rolledBack).toHaveLength(1);
   });
 }
