@@ -212,7 +212,7 @@ export function runDeviceReuseCases(name: string, store: () => IdentkitStore) {
     expect(await t.ik.devices.validate(winner)).not.toBeNull();
   });
 
-  it(`R3-L1: a validate whose first-use write loses to another holder's lost-response refresh ends the session against ${name}`, async () => {
+  it(`validate whose first-use write loses to another holder's lost-response refresh ends the session against ${name}`, async () => {
     const pause = markSeenPause(store());
     const { t, token: t1, refresh, revokeReason } = await device({ store: pause.store });
     const t2 = await refresh(t1); // the device holds T2, unused; a copy of T1 is elsewhere
@@ -228,7 +228,7 @@ export function runDeviceReuseCases(name: string, store: () => IdentkitStore) {
     expect(await t.ik.devices.validate(other)).toBeNull();
   });
 
-  it(`R3-L1: a validate whose first-use write loses to a refresh with the same token ends nothing against ${name}`, async () => {
+  it(`validate whose first-use write loses to a refresh with the same token ends nothing against ${name}`, async () => {
     const pause = markSeenPause(store());
     const { t, token: t1, refresh, revokeReason } = await device({ store: pause.store });
     const t2 = await refresh(t1);
@@ -243,7 +243,7 @@ export function runDeviceReuseCases(name: string, store: () => IdentkitStore) {
     expect(await t.ik.devices.validate(t3)).not.toBeNull();
   });
 
-  it(`R3-N3: challenge with a retired token ends the session also after refresh is turned off against ${name}`, async () => {
+  it(`challenge with a retired token ends the session also after refresh is turned off against ${name}`, async () => {
     const { t, token: t1, refresh, revokeReason } = await device();
     const t2 = await refresh(t1);
     await refresh(t2); // T1 is retired
@@ -330,7 +330,7 @@ export function runDeviceReuseCases(name: string, store: () => IdentkitStore) {
     );
   });
 
-  it(`R3-N2: create records the revoked sessions when its rollback fails or loses its reply against ${name}`, async () => {
+  it(`create records the revoked sessions when its rollback fails or loses its reply against ${name}`, async () => {
     const inner = store();
     let failures = 0;
     let commitThenFail = false;
