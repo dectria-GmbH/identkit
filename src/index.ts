@@ -36,6 +36,15 @@ export type {
   StartTotpEnrolmentResult,
   ConfirmTotpEnrolmentResult,
 } from "./totp.js";
+export {
+  createWebCryptoJwtSigner,
+  JWT_ALGORITHMS,
+  type JwtAlgorithm,
+  type JwtSigner,
+  type JwtSigningJwk,
+  type PublicJwk,
+  type WebCryptoJwtSignerOptions,
+} from "./jwt-signer.js";
 export { systemClock, type Clock } from "./clock.js";
 export {
   createHmacHasher,

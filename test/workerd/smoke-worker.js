@@ -11,6 +11,7 @@ import {
   createIdentkit,
   createJwksCache,
   createMemoryStore,
+  createWebCryptoJwtSigner,
   hashPayload,
   microsoftProvider,
   hashPayloadAsync,
@@ -117,6 +118,25 @@ async function authenticator(env, action, options) {
   });
   check(response.ok, `authenticator ${action} failed: ${response.status}`);
   return response.json();
+}
+
+/** A fresh private JWK, generated in this runtime. */
+async function generatedJwk(alg) {
+  const params = alg === "EdDSA" ? { name: "Ed25519" } : { name: "ECDSA", namedCurve: "P-256" };
+  const pair = await crypto.subtle.generateKey(params, true, ["sign", "verify"]);
+  return crypto.subtle.exportKey("jwk", pair.privateKey);
+}
+
+/** Verifies a JWS signature with Web Crypto and a published JWK, not with identkit. */
+async function webCryptoVerifies(jwk, data, signature) {
+  const material = jwk.y
+    ? { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y }
+    : { kty: jwk.kty, crv: jwk.crv, x: jwk.x };
+  const params = jwk.alg === "EdDSA" ? { name: "Ed25519" } : { name: "ECDSA", namedCurve: "P-256" };
+  const key = await crypto.subtle.importKey("jwk", material, params, false, ["verify"]);
+  const verifyParams =
+    jwk.alg === "EdDSA" ? { name: "Ed25519" } : { name: "ECDSA", hash: "SHA-256" };
+  return crypto.subtle.verify(verifyParams, key, signature, data);
 }
 
 const checks = {
@@ -363,6 +383,14 @@ const checks = {
     }
   },
 
+  async jwtSignerEdDSA() {
+    await jwtSignerCheck("EdDSA");
+  },
+
+  async jwtSignerES256() {
+    await jwtSignerCheck("ES256");
+  },
+
   async fakeIdentityCallback() {
     const adapter = createFakeIdentityVerificationAdapter({ outcome: "succeed" });
     const { vendorReference } = await adapter.start({ verificationId: "v1" });
@@ -370,6 +398,24 @@ const checks = {
     check(parsed.vendorReference === vendorReference, "callback does not verify");
   },
 };
+
+/** The signer signs with `alg` here; Web Crypto verifies it, and refuses a broken signature. */
+async function jwtSignerCheck(alg) {
+  const signer = createWebCryptoJwtSigner({
+    keys: { k1: { alg, privateKey: await generatedJwk(alg) } },
+    activeKeyId: "k1",
+  });
+  const data = new TextEncoder().encode("header.payload");
+  const signature = await signer.sign("k1", data);
+  check(signature.byteLength === 64, `${alg} signature length ${signature.byteLength}`);
+  const [jwk] = await signer.publicKeys();
+  check(jwk.alg === alg && jwk.kid === "k1" && jwk.d === undefined, `${alg} public key`);
+  check(await webCryptoVerifies(jwk, data, signature), `${alg} signature does not verify`);
+  const broken = new Uint8Array(signature);
+  broken[0] ^= 1;
+  check(!(await webCryptoVerifies(jwk, data, broken)), `${alg} broken signature verifies`);
+  return { signer, jwk };
+}
 
 async function smoke(env) {
   const results = [];
