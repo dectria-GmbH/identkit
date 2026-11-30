@@ -801,7 +801,11 @@ export function runStoreContract(
           update(t3Digest, d.tokenDigest),
         ),
       ).toBe(true);
-      expect(await devices.findByAnyDigest(t2Digest)).toBeNull();
+      // The unused token that the lost-response refresh replaced is kept as discarded.
+      expect(await devices.findByAnyDigest(t2Digest)).toEqual({
+        record: expect.objectContaining({ id: d.id }),
+        matched: "discarded",
+      });
       // Once the current token was used, the previous one no longer refreshes.
       expect(await devices.markSeen(d.id, t3Digest, t1, T0)).toBe(true);
       expect(

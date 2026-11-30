@@ -99,7 +99,8 @@ describe("device session refresh", () => {
     const lost = await refreshed(t, token);
     const retry = await t.ik.devices.refresh({ token });
     if (retry.status !== "refreshed") throw new Error(retry.reason);
-    expect(await t.ik.devices.validate(lost.token)).toBeNull();
+    expect(retry.token).not.toBe(lost.token);
+    // The device never received `lost`; presenting it would be reuse (see the M1 tests).
     expect(await t.ik.devices.validate(retry.token)).not.toBeNull();
     expect(t.audit.ofType("device_session.refreshed").at(-1)).toMatchObject({
       reason: "lost_response",
