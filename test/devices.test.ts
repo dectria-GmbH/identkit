@@ -64,8 +64,8 @@ const refusedEverywhere = {
   approvalVerify: { status: "failed", reason: "no_session" },
 };
 
-describe("device sessions on the interactive paths (D2)", () => {
-  it("D2 shape: a prefixed device token is refused before any read, even where an interactive row holds its digest", async () => {
+describe("device sessions on the interactive paths", () => {
+  it("shape: a prefixed device token is refused before any read, even where an interactive row holds its digest", async () => {
     const t = setup(bothLevels);
     const user = await t.signIn("shape@example.org");
     // The control first: a 43-character token of an interactive row passes every check.
@@ -88,7 +88,7 @@ describe("device sessions on the interactive paths (D2)", () => {
     expect((await t.store.sessions.findById(row.id))?.revokedAt).toBeNull();
   });
 
-  it("D2 kind: a device row found by a 43-character token is refused by every interactive path", async () => {
+  it("kind: a device row found by a 43-character token is refused by every interactive path", async () => {
     const t = setup(bothLevels);
     const user = await t.signIn("kind@example.org");
     const token = token43();
@@ -107,8 +107,8 @@ describe("device sessions on the interactive paths (D2)", () => {
   });
 });
 
-describe("revocation paths end device sessions (D5)", () => {
-  it("D5 disable: accounts.disable revokes the account's device sessions", async () => {
+describe("revocation paths end device sessions", () => {
+  it("disable: accounts.disable revokes the account's device sessions", async () => {
     const t = setup();
     const user = await t.signIn("disable@example.org");
     const row = deviceRow(user.account.id, token43(), t.clock.now());
@@ -119,7 +119,7 @@ describe("revocation paths end device sessions (D5)", () => {
     expect(after?.revokeReason).toBe("revoked_all");
   });
 
-  it("D5 sign-out everywhere: sessions.revokeAll ends device sessions; the hook names them; a device session can be the one kept", async () => {
+  it("sign-out everywhere: sessions.revokeAll ends device sessions; the hook names them; a device session can be the one kept", async () => {
     const events: AllSessionsRevokedEvent[] = [];
     const t = setup({ onAllSessionsRevoked: (event) => void events.push(event) });
     const user = await t.signIn("everywhere@example.org");
@@ -139,7 +139,7 @@ describe("revocation paths end device sessions (D5)", () => {
     expect(await t.ik.sessions.validate(user.token)).toBeNull();
   });
 
-  it("D5 credential change: a passkey registration ends device sessions by default", async () => {
+  it("credential change: a passkey registration ends device sessions by default", async () => {
     const t = setup();
     const user = await t.signIn("passkey@example.org");
     const row = deviceRow(user.account.id, token43(), t.clock.now());
@@ -220,8 +220,8 @@ describe("device sessions: options and setup", () => {
   });
 });
 
-describe("device sessions: create (D1, D3, D7, D14, D16)", () => {
-  it("D1 freshness: a source older than maxSourceAgeSeconds is refused; a step-up makes it fresh; the source ends", async () => {
+describe("device sessions: create", () => {
+  it("freshness: a source older than maxSourceAgeSeconds is refused; a step-up makes it fresh; the source ends", async () => {
     const { t, user } = await deviceUser();
     t.clock.advanceSeconds(660);
     expect(await t.ik.devices.create({ sessionToken: user.token, deviceId: "d1" })).toEqual({
@@ -245,14 +245,14 @@ describe("device sessions: create (D1, D3, D7, D14, D16)", () => {
     expect(await t.ik.devices.validate(result.token)).not.toBeNull();
   });
 
-  it("D1 endSourceSession false keeps the interactive session", async () => {
+  it("endSourceSession false keeps the interactive session", async () => {
     const { t, user } = await deviceUser({ devices: { endSourceSession: false } });
     const result = await created(t, { sessionToken: user.token });
     expect(await t.ik.sessions.validate(user.token)).not.toBeNull();
     expect(await t.ik.devices.validate(result.token)).not.toBeNull();
   });
 
-  it("D1 race: a source revoked between its check and the insert leaves no device session", async () => {
+  it("race: a source revoked between its check and the insert leaves no device session", async () => {
     for (const endSourceSession of [true, false]) {
       const inner = createMemoryStore();
       const devicesStore = inner.deviceSessions;
@@ -280,7 +280,7 @@ describe("device sessions: create (D1, D3, D7, D14, D16)", () => {
     }
   });
 
-  it("D3 rollback: a device token fails the shape check of the released 0.2.x", async () => {
+  it("rollback: a device token fails the shape check of the released 0.2.x", async () => {
     const { t, user } = await deviceUser();
     const result = await created(t, { sessionToken: user.token });
     expect(RELEASED_SESSION_TOKEN_PATTERN.test(result.token)).toBe(false);
@@ -289,7 +289,7 @@ describe("device sessions: create (D1, D3, D7, D14, D16)", () => {
     expect(RELEASED_SESSION_TOKEN_PATTERN.test(other.token)).toBe(true);
   });
 
-  it("D2: a session token is not a device token", async () => {
+  it("a session token is not a device token", async () => {
     const { t, user } = await deviceUser({ devices: { endSourceSession: false } });
     const result = await created(t, { sessionToken: user.token });
     expect(await t.ik.devices.validate(user.token)).toBeNull();
@@ -298,7 +298,7 @@ describe("device sessions: create (D1, D3, D7, D14, D16)", () => {
     expect(await t.ik.sessions.validate(result.token)).toBeNull();
   });
 
-  it("D7 exclusive device ids: another account's live device id is refused only with the option", async () => {
+  it("exclusive device ids: another account's live device id is refused only with the option", async () => {
     for (const exclusiveDeviceIds of [true, false]) {
       const t = setup({ devices: { exclusiveDeviceIds } });
       const a = await t.signIn("a@example.org");
@@ -309,7 +309,7 @@ describe("device sessions: create (D1, D3, D7, D14, D16)", () => {
     }
   });
 
-  it("D14 keys: private members, other curves and key types, and disallowed algorithms are refused", async () => {
+  it("keys: private members, other curves and key types, and disallowed algorithms are refused", async () => {
     const { t, user } = await deviceUser({ devices: { endSourceSession: false } });
     const ec = generateKeyPairSync("ec", { namedCurve: "P-256" });
     const p384 = generateKeyPairSync("ec", { namedCurve: "P-384" });
@@ -371,7 +371,7 @@ describe("device sessions: create (D1, D3, D7, D14, D16)", () => {
     ).toBe("created");
   });
 
-  it("D16 input: a hostile name or platform throws; ids are visible ASCII", async () => {
+  it("input: a hostile name or platform throws; ids are visible ASCII", async () => {
     const { t, user } = await deviceUser();
     const bad = [
       { name: "phone‮gnp.exe" },
@@ -477,10 +477,108 @@ describe("device sessions: create (D1, D3, D7, D14, D16)", () => {
     const rows = await t.store.deviceSessions?.listLive(user.account.id, new Date(0), 10, null);
     expect(rows).toEqual([]);
   });
+
+  it("a create that answers no_session leaves the device's earlier session live", async () => {
+    const inner = createMemoryStore();
+    const devicesStore = inner.deviceSessions;
+    if (!devicesStore) throw new Error("no device store");
+    let beforeInsert: (() => Promise<void>) | null = null;
+    const store = {
+      ...inner,
+      deviceSessions: {
+        ...devicesStore,
+        insert: async (...args: Parameters<typeof devicesStore.insert>) => {
+          await beforeInsert?.();
+          return devicesStore.insert(...args);
+        },
+      },
+    };
+    const t = setup({
+      store,
+      devices: { endSourceSession: false, endOnCredentialChange: false },
+    });
+    const user = await t.signIn("l1@example.org");
+    const phone = await created(t, { sessionToken: user.token, deviceId: "phone" });
+    // The interactive sessions end between the source check and the insert, as a passkey
+    // registration in the office does with endOnCredentialChange false.
+    beforeInsert = async () => {
+      await inner.sessions.revokeAllForAccount(user.account.id, t.clock.now(), "test", undefined, {
+        kinds: ["interactive"],
+      });
+    };
+    expect(await t.ik.devices.create({ sessionToken: user.token, deviceId: "phone" })).toEqual({
+      status: "no_session",
+    });
+    expect(await t.ik.devices.validate(phone.token)).not.toBeNull();
+    expect((await t.ik.devices.list(user.account.id)).map((s) => s.id)).toEqual([phone.session.id]);
+    expect(
+      t.audit.ofType("session.revoked").filter((e) => e.sessionId === phone.session.id),
+    ).toEqual([]);
+  });
+
+  it("a refused session.revoked after create revokes the new session too", async () => {
+    const { t, user } = await deviceUser({ devices: { exclusiveDeviceIds: true } });
+    const emit = t.audit.emit.bind(t.audit);
+    let failing = true;
+    t.audit.emit = (event) => {
+      if (failing && event.type === "session.revoked") throw new Error("sink down");
+      return emit(event);
+    };
+    await expect(
+      t.ik.devices.create({ sessionToken: user.token, deviceId: "shared" }),
+    ).rejects.toThrow("sink down");
+    failing = false;
+    expect(await t.ik.devices.list(user.account.id)).toEqual([]);
+    const rows = await t.store.deviceSessions?.listLive(user.account.id, new Date(0), 10, null);
+    expect(rows).toEqual([]);
+    const [event] = t.audit.ofType("device_session.created");
+    const row = await t.store.sessions.findById(event?.sessionId ?? "");
+    expect(row?.revokeReason).toBe("rolled_back");
+    // The device id is free: another account takes it.
+    const other = await t.signIn("l2-other@example.org");
+    expect(
+      (await t.ik.devices.create({ sessionToken: other.token, deviceId: "shared" })).status,
+    ).toBe("created");
+  });
+
+  it("a missing account row at admit answers no_session, not refused_by_policy", async () => {
+    const inner = createMemoryStore();
+    let missingAfter = Number.POSITIVE_INFINITY;
+    let reads = 0;
+    const store = {
+      ...inner,
+      accounts: {
+        ...inner.accounts,
+        findById: async (id: string) => {
+          reads += 1;
+          return reads > missingAfter ? null : inner.accounts.findById(id);
+        },
+      },
+    };
+    let asked = 0;
+    const t = setup({
+      store,
+      devices: {
+        endSourceSession: false,
+        admit: () => {
+          asked += 1;
+          return true;
+        },
+      },
+    });
+    const user = await t.signIn("n5@example.org");
+    // The source load reads the account once; the read at admit finds no row.
+    reads = 0;
+    missingAfter = 1;
+    expect(await t.ik.devices.create({ sessionToken: user.token, deviceId: "phone" })).toEqual({
+      status: "no_session",
+    });
+    expect(asked).toBe(0);
+  });
 });
 
-describe("device sessions: validate, list, revoke (D4, D5, D15, D17)", () => {
-  it("D4 revoke: one revoke and revokeAll end device sessions at the next validate; interactive sessions stay", async () => {
+describe("device sessions: validate, list, revoke", () => {
+  it("revoke: one revoke and revokeAll end device sessions at the next validate; interactive sessions stay", async () => {
     const { t, user } = await deviceUser({ devices: { endSourceSession: false } });
     const phone = await created(t, { sessionToken: user.token, deviceId: "phone" });
     const tablet = await created(t, { sessionToken: user.token, deviceId: "tablet" });
@@ -517,7 +615,7 @@ describe("device sessions: validate, list, revoke (D4, D5, D15, D17)", () => {
     expect(await t.ik.devices.signOut(laptop.token)).toBe(false);
   });
 
-  it("D5 disable and sign-out everywhere end device sessions", async () => {
+  it("disable and sign-out everywhere end device sessions", async () => {
     const { t, user } = await deviceUser({ devices: { endSourceSession: false } });
     const phone = await created(t, { sessionToken: user.token, deviceId: "phone" });
     await t.ik.sessions.revokeAll(user.account.id);
@@ -530,7 +628,7 @@ describe("device sessions: validate, list, revoke (D4, D5, D15, D17)", () => {
     expect(await t.ik.devices.validate(tablet.token)).toBeNull();
   });
 
-  it("D5 credential change: endOnCredentialChange true ends device sessions, false keeps them", async () => {
+  it("credential change: endOnCredentialChange true ends device sessions, false keeps them", async () => {
     for (const endOnCredentialChange of [true, false]) {
       const { t, user } = await deviceUser({
         devices: { endSourceSession: false, endOnCredentialChange },
@@ -596,7 +694,7 @@ describe("device sessions: validate, list, revoke (D4, D5, D15, D17)", () => {
     );
   });
 
-  it("D15 first use: a failed first-use write fails validate; a later lastSeenAt write error goes to onStoreError", async () => {
+  it("first use: a failed first-use write fails validate; a later lastSeenAt write error goes to onStoreError", async () => {
     const inner = createMemoryStore();
     const devicesStore = inner.deviceSessions;
     if (!devicesStore) throw new Error("no device store");
@@ -631,7 +729,7 @@ describe("device sessions: validate, list, revoke (D4, D5, D15, D17)", () => {
     ]);
   });
 
-  it("D17 secrets: no token, key, name or platform in any event", async () => {
+  it("secrets: no token, key, name or platform in any event", async () => {
     const { t, user } = await deviceUser({ devices: { endSourceSession: false } });
     const key = p256();
     const phone = await created(t, {
@@ -660,73 +758,8 @@ describe("device sessions: validate, list, revoke (D4, D5, D15, D17)", () => {
       expect(events).not.toContain(secret);
     }
   });
-});
 
-describe("device sessions: review r1 fixes (L1, L2, L4, N5)", () => {
-  it("L1: a create that answers no_session leaves the device's earlier session live", async () => {
-    const inner = createMemoryStore();
-    const devicesStore = inner.deviceSessions;
-    if (!devicesStore) throw new Error("no device store");
-    let beforeInsert: (() => Promise<void>) | null = null;
-    const store = {
-      ...inner,
-      deviceSessions: {
-        ...devicesStore,
-        insert: async (...args: Parameters<typeof devicesStore.insert>) => {
-          await beforeInsert?.();
-          return devicesStore.insert(...args);
-        },
-      },
-    };
-    const t = setup({
-      store,
-      devices: { endSourceSession: false, endOnCredentialChange: false },
-    });
-    const user = await t.signIn("l1@example.org");
-    const phone = await created(t, { sessionToken: user.token, deviceId: "phone" });
-    // The interactive sessions end between the source check and the insert, as a passkey
-    // registration in the office does with endOnCredentialChange false.
-    beforeInsert = async () => {
-      await inner.sessions.revokeAllForAccount(user.account.id, t.clock.now(), "test", undefined, {
-        kinds: ["interactive"],
-      });
-    };
-    expect(await t.ik.devices.create({ sessionToken: user.token, deviceId: "phone" })).toEqual({
-      status: "no_session",
-    });
-    expect(await t.ik.devices.validate(phone.token)).not.toBeNull();
-    expect((await t.ik.devices.list(user.account.id)).map((s) => s.id)).toEqual([phone.session.id]);
-    expect(
-      t.audit.ofType("session.revoked").filter((e) => e.sessionId === phone.session.id),
-    ).toEqual([]);
-  });
-
-  it("L2: a refused session.revoked after create revokes the new session too", async () => {
-    const { t, user } = await deviceUser({ devices: { exclusiveDeviceIds: true } });
-    const emit = t.audit.emit.bind(t.audit);
-    let failing = true;
-    t.audit.emit = (event) => {
-      if (failing && event.type === "session.revoked") throw new Error("sink down");
-      return emit(event);
-    };
-    await expect(
-      t.ik.devices.create({ sessionToken: user.token, deviceId: "shared" }),
-    ).rejects.toThrow("sink down");
-    failing = false;
-    expect(await t.ik.devices.list(user.account.id)).toEqual([]);
-    const rows = await t.store.deviceSessions?.listLive(user.account.id, new Date(0), 10, null);
-    expect(rows).toEqual([]);
-    const [event] = t.audit.ofType("device_session.created");
-    const row = await t.store.sessions.findById(event?.sessionId ?? "");
-    expect(row?.revokeReason).toBe("rolled_back");
-    // The device id is free: another account takes it.
-    const other = await t.signIn("l2-other@example.org");
-    expect(
-      (await t.ik.devices.create({ sessionToken: other.token, deviceId: "shared" })).status,
-    ).toBe("created");
-  });
-
-  it("L4: list leaves out sessions past their idle end, as validate does", async () => {
+  it("list leaves out sessions past their idle end, as validate does", async () => {
     const { t, user } = await deviceUser({
       devices: { endSourceSession: false, idleTimeoutSeconds: 3600 },
     });
@@ -745,40 +778,5 @@ describe("device sessions: review r1 fixes (L1, L2, L4, N5)", () => {
       active.session.id,
     ]);
     expect(await t.ik.devices.validate(idle.token)).toBeNull();
-  });
-
-  it("N5: a missing account row at admit answers no_session, not refused_by_policy", async () => {
-    const inner = createMemoryStore();
-    let missingAfter = Number.POSITIVE_INFINITY;
-    let reads = 0;
-    const store = {
-      ...inner,
-      accounts: {
-        ...inner.accounts,
-        findById: async (id: string) => {
-          reads += 1;
-          return reads > missingAfter ? null : inner.accounts.findById(id);
-        },
-      },
-    };
-    let asked = 0;
-    const t = setup({
-      store,
-      devices: {
-        endSourceSession: false,
-        admit: () => {
-          asked += 1;
-          return true;
-        },
-      },
-    });
-    const user = await t.signIn("n5@example.org");
-    // The source load reads the account once; the read at admit finds no row.
-    reads = 0;
-    missingAfter = 1;
-    expect(await t.ik.devices.create({ sessionToken: user.token, deviceId: "phone" })).toEqual({
-      status: "no_session",
-    });
-    expect(asked).toBe(0);
   });
 });

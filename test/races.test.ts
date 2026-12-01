@@ -1102,7 +1102,7 @@ describe("oauth races", () => {
 });
 
 describe("device session races", () => {
-  it("D6: parallel creates leave one live session per device and never pass the cap", async () => {
+  it("parallel creates leave one live session per device and never pass the cap", async () => {
     const t = setup({ devices: { endSourceSession: false, maxPerAccount: 10 } });
     const user = await t.signIn("race-devices@example.org");
     const same = await Promise.all(
@@ -1128,7 +1128,7 @@ describe("device session races", () => {
     expect(await t.ik.devices.list(other.account.id)).toHaveLength(10);
   });
 
-  it("D1: parallel creates from one source with endSourceSession leave one device session", async () => {
+  it("parallel creates from one source with endSourceSession leave one device session", async () => {
     const t = setup({ devices: {} });
     const user = await t.signIn("race-source@example.org");
     const results = await Promise.all(

@@ -66,7 +66,7 @@ describe("device session refresh", () => {
     });
   });
 
-  it("D8 reuse: the previous token after the current one was used revokes the session", async () => {
+  it("reuse: the previous token after the current one was used revokes the session", async () => {
     const { t, token, session } = await deviceWithRefresh();
     const next = await refreshed(t, token);
     expect(await t.ik.devices.validate(next.token)).not.toBeNull();
@@ -83,7 +83,7 @@ describe("device session refresh", () => {
     });
   });
 
-  it("D8: validate with the previous token ends nothing; a token from an earlier generation is reuse (review r2 L1)", async () => {
+  it("validate with the previous token ends nothing; a token from an earlier generation is reuse", async () => {
     const { t, token, session } = await deviceWithRefresh();
     const second = await refreshed(t, token);
     expect(await t.ik.devices.validate(token)).toBeNull();
@@ -96,13 +96,13 @@ describe("device session refresh", () => {
     expect((await t.store.sessions.findById(session.id))?.revokeReason).toBe("refresh_reuse");
   });
 
-  it("D9 lost response: the previous token refreshes again while the current one is unused", async () => {
+  it("lost response: the previous token refreshes again while the current one is unused", async () => {
     const { t, token } = await deviceWithRefresh();
     const lost = await refreshed(t, token);
     const retry = await t.ik.devices.refresh({ token });
     if (retry.status !== "refreshed") throw new Error(retry.reason);
     expect(retry.token).not.toBe(lost.token);
-    // The device never received `lost`; presenting it would be reuse (see the M1 tests).
+    // The device never received `lost`; presenting it would be reuse (see the retired-token tests).
     expect(await t.ik.devices.validate(retry.token)).not.toBeNull();
     expect(t.audit.ofType("device_session.refreshed").at(-1)).toMatchObject({
       reason: "lost_response",
@@ -111,7 +111,7 @@ describe("device session refresh", () => {
     expect(await t.ik.devices.refresh({ token })).toEqual({ status: "refused", reason: "reused" });
   });
 
-  it("D10 parallel refreshes with one token: exactly one wins", async () => {
+  it("parallel refreshes with one token: exactly one wins", async () => {
     const { t, token } = await deviceWithRefresh();
     const results = await Promise.all(
       Array.from({ length: 10 }, () => t.ik.devices.refresh({ token })),
@@ -126,7 +126,7 @@ describe("device session refresh", () => {
     expect(await t.ik.devices.validate(winner.token)).not.toBeNull();
   });
 
-  it("D11 chain: refreshes never pass the chain's first creation plus maxChainSeconds", async () => {
+  it("chain: refreshes never pass the chain's first creation plus maxChainSeconds", async () => {
     const { t, token, session } = await deviceWithRefresh({
       lifetimeSeconds: 3600,
       refresh: { maxChainSeconds: 7200 },
@@ -149,7 +149,7 @@ describe("device session refresh", () => {
     expect(await t.ik.devices.validate(second.token)).toBeNull();
   });
 
-  it("D12 proof: a bound key needs a fresh single-use challenge of this session, signed by that key", async () => {
+  it("proof: a bound key needs a fresh single-use challenge of this session, signed by that key", async () => {
     const key = await createSoftwareDeviceKey();
     const { t, user, token, session } = await deviceWithRefresh({}, key);
     expect(await t.ik.devices.refresh({ token })).toEqual({
@@ -221,7 +221,7 @@ describe("device session refresh", () => {
     ]);
   });
 
-  it("D13 proof binding: a signature over this challenge with another session id fails", async () => {
+  it("proof binding: a signature over this challenge with another session id fails", async () => {
     const key = await createSoftwareDeviceKey("EdDSA");
     const { t, user, token, session } = await deviceWithRefresh({ keyAlgorithms: ["EdDSA"] }, key);
     const tablet = await t.ik.devices.create({
@@ -314,7 +314,7 @@ describe("device session refresh", () => {
     expect(await t.ik.devices.validate(again.token)).not.toBeNull();
   });
 
-  it("D17 secrets: refresh and proof events carry no token, challenge, signature or key", async () => {
+  it("secrets: refresh and proof events carry no token, challenge, signature or key", async () => {
     const key = await createSoftwareDeviceKey();
     const { t, token, session } = await deviceWithRefresh({}, key);
     const c1 = await t.ik.devices.challenge(token);
@@ -348,14 +348,37 @@ describe("device session refresh", () => {
       expect(events).not.toContain(secret);
     }
   });
+
+  it("a missing account row at admit answers no_session", async () => {
+    let asked = 0;
+    const { t, token } = await deviceWithRefresh({
+      admit: () => {
+        asked += 1;
+        return true;
+      },
+    });
+    const findById = t.store.accounts.findById.bind(t.store.accounts);
+    let reads = 0;
+    t.store.accounts.findById = async (id) => {
+      reads += 1;
+      // The live check reads the account; the read at admit finds no row.
+      return reads > 1 ? null : findById(id);
+    };
+    const before = asked;
+    expect(await t.ik.devices.refresh({ token })).toEqual({
+      status: "refused",
+      reason: "no_session",
+    });
+    expect(asked).toBe(before);
+  });
 });
 
-describe("device session refresh: retired tokens (review r2 L1, L2, L4, N1, N3)", () => {
+describe("device session refresh: refresh chains and reuse in the memory store", () => {
   runDeviceReuseCases("memory", () => createMemoryStore());
 });
 
-describe("device session refresh: retired tokens (review r1 M1)", () => {
-  it("M1: a holder of the previous token takes the lost-response path; the device's token then revokes the session", async () => {
+describe("device session refresh: retired tokens", () => {
+  it("a holder of the previous token takes the lost-response path; the device's token then revokes the session", async () => {
     const { t, token: t1, session } = await deviceWithRefresh();
     expect(await t.ik.devices.validate(t1)).not.toBeNull();
     // The device refreshes ahead and keeps T2 unused.
@@ -375,7 +398,7 @@ describe("device session refresh: retired tokens (review r1 M1)", () => {
     });
   });
 
-  it("M1: the retired token at refresh answers reused, also after the other holder refreshed on", async () => {
+  it("the retired token at refresh answers reused, also after the other holder refreshed on", async () => {
     const { t, token: t1, session } = await deviceWithRefresh();
     expect(await t.ik.devices.validate(t1)).not.toBeNull();
     const device = await refreshed(t, t1);
@@ -391,7 +414,7 @@ describe("device session refresh: retired tokens (review r1 M1)", () => {
     expect((await t.store.sessions.findById(session.id))?.revokeReason).toBe("refresh_reuse");
   });
 
-  it("R2-L4: without a key, a second lost-response refresh in a session is allowed; the replaced token revokes", async () => {
+  it("without a key, a second lost-response refresh in a session is allowed; the replaced token revokes", async () => {
     const { t, token: t1, session } = await deviceWithRefresh();
     await refreshed(t, t1);
     const retry = await refreshed(t, t1);
@@ -404,7 +427,7 @@ describe("device session refresh: retired tokens (review r1 M1)", () => {
     expect(await t.ik.devices.validate(again.token)).toBeNull();
   });
 
-  it("M1: with a key, lost-response refreshes may repeat; every replaced token still revokes", async () => {
+  it("with a key, lost-response refreshes may repeat; every replaced token still revokes", async () => {
     const key = await createSoftwareDeviceKey();
     const { t, token: t1, session } = await deviceWithRefresh({}, key);
     const proved = async (token: string) => {
@@ -428,7 +451,7 @@ describe("device session refresh: retired tokens (review r1 M1)", () => {
     expect((await t.store.sessions.findById(session.id))?.revokeReason).toBe("refresh_reuse");
   });
 
-  it("R2-L1: with a key, the first replaced token of several lost-response refreshes still revokes", async () => {
+  it("with a key, the first replaced token of several lost-response refreshes still revokes", async () => {
     const key = await createSoftwareDeviceKey();
     const { t, token: t1, session } = await deviceWithRefresh({}, key);
     const proved = async (token: string) => {
@@ -445,32 +468,9 @@ describe("device session refresh: retired tokens (review r1 M1)", () => {
     await proved(t1);
     const kept = await proved(t1);
     expect(await t.ik.devices.validate(kept)).not.toBeNull();
-    // In r1 a later lost-response refresh overwrote lost1; now it stays retired.
+    // The later lost-response refreshes leave lost1 retired.
     expect(await t.ik.devices.validate(lost1)).toBeNull();
     expect(await t.ik.devices.validate(kept)).toBeNull();
     expect((await t.store.sessions.findById(session.id))?.revokeReason).toBe("refresh_reuse");
-  });
-
-  it("N5: a missing account row at admit answers no_session", async () => {
-    let asked = 0;
-    const { t, token } = await deviceWithRefresh({
-      admit: () => {
-        asked += 1;
-        return true;
-      },
-    });
-    const findById = t.store.accounts.findById.bind(t.store.accounts);
-    let reads = 0;
-    t.store.accounts.findById = async (id) => {
-      reads += 1;
-      // The live check reads the account; the read at admit finds no row.
-      return reads > 1 ? null : findById(id);
-    };
-    const before = asked;
-    expect(await t.ik.devices.refresh({ token })).toEqual({
-      status: "refused",
-      reason: "no_session",
-    });
-    expect(asked).toBe(before);
   });
 });

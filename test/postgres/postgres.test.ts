@@ -280,7 +280,7 @@ describe.skipIf(!url)("postgresql", () => {
   runStoreContract("postgresql", () => requireStore());
   runStoreFlows("postgresql", requireStore);
 
-  it("D18: deleting an account row removes its device sessions", async () => {
+  it("deleting an account row removes its device sessions", async () => {
     if (!db) throw new Error("database not initialised");
     const s = requireStore();
     const devices = s.deviceSessions;

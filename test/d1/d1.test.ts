@@ -108,7 +108,7 @@ describe("d1", { timeout: 30_000 }, () => {
   runStoreContract("d1", () => requireStore());
   runStoreFlows("d1", requireStore);
 
-  it("D18: deleting an account row removes its device sessions", async () => {
+  it("deleting an account row removes its device sessions", async () => {
     const db = requireDb();
     const s = requireStore();
     const devices = s.deviceSessions;

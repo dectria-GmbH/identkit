@@ -10,7 +10,7 @@ import type { IdentkitStore } from "../src/storage/types.js";
 import { emailFirstPolicy, setup, testConfig } from "./helpers.js";
 
 /**
- * Device session refresh chains and reuse (review r2), against any store. `store` returns the
+ * Device session refresh chains and reuse, against any store. `store` returns the
  * store to use; a database store is shared between tests, so every case uses its own e-mail
  * address and device id.
  */
@@ -97,7 +97,7 @@ export function runDeviceReuseCases(name: string, store: () => IdentkitStore) {
     return { t, user, token: result.token, sessionId: result.session.id, refresh, revokeReason };
   }
 
-  it(`R2-L1: a thief who refreshes twice from the current token is caught by the device's token against ${name}`, async () => {
+  it(`a thief who refreshes twice from the current token is caught by the device's token against ${name}`, async () => {
     const { t, token: t1, refresh, revokeReason } = await device();
     // The thief copies T1 (current, used) and refreshes twice: T1 is two generations old.
     const t2 = await refresh(t1);
@@ -112,7 +112,7 @@ export function runDeviceReuseCases(name: string, store: () => IdentkitStore) {
     expect(await t.ik.devices.validate(t3)).toBeNull();
   });
 
-  it(`R2-L1: a retired token at validate or challenge ends the session against ${name}`, async () => {
+  it(`a retired token at validate or challenge ends the session against ${name}`, async () => {
     for (const call of ["validate", "challenge"] as const) {
       const { t, token: t1, refresh, revokeReason } = await device();
       // The thief intercepts the answer T2 and refreshes it once; the device keeps T1.
@@ -124,7 +124,7 @@ export function runDeviceReuseCases(name: string, store: () => IdentkitStore) {
     }
   });
 
-  it(`R2-L1: the previous token at validate ends nothing (the lost-response path stays open) against ${name}`, async () => {
+  it(`the previous token at validate ends nothing (the lost-response path stays open) against ${name}`, async () => {
     const { t, token: t1, refresh, revokeReason } = await device();
     const t2 = await refresh(t1);
     // T1 is the previous token, not retired: null, and nothing ends.
@@ -133,7 +133,7 @@ export function runDeviceReuseCases(name: string, store: () => IdentkitStore) {
     expect(await t.ik.devices.validate(t2)).not.toBeNull();
   });
 
-  it(`R2-L4: without a key, a device survives repeated lost answers, and each lost token still ends the session against ${name}`, async () => {
+  it(`without a key, a device survives repeated lost answers, and each lost token still ends the session against ${name}`, async () => {
     const { t, token: t1, refresh, revokeReason } = await device();
     await refresh(t1); // answer lost
     const t3 = await refresh(t1); // lost-response retry
@@ -150,7 +150,7 @@ export function runDeviceReuseCases(name: string, store: () => IdentkitStore) {
     expect(await t.ik.devices.validate(lostAgain)).toBeNull();
   });
 
-  it(`R2-L4: parallel lost-response retries leave at most one live token against ${name}`, async () => {
+  it(`parallel lost-response retries leave at most one live token against ${name}`, async () => {
     const { t, token: t1, refresh, revokeReason } = await device();
     await refresh(t1);
     const retries = await Promise.all(
@@ -169,7 +169,7 @@ export function runDeviceReuseCases(name: string, store: () => IdentkitStore) {
     if (tokens.length > 1) expect(await revokeReason()).toBe("refresh_reuse");
   });
 
-  it(`R2-L2: a refresh that loses to another holder's lost-response refresh ends the session against ${name}`, async () => {
+  it(`a refresh that loses to another holder's lost-response refresh ends the session against ${name}`, async () => {
     const pause = admitPause();
     const {
       t,
@@ -192,7 +192,7 @@ export function runDeviceReuseCases(name: string, store: () => IdentkitStore) {
     expect(await t.ik.devices.validate(other)).toBeNull();
   });
 
-  it(`R2-L2: a refresh that loses to a refresh with the same token answers no_session and ends nothing against ${name}`, async () => {
+  it(`a refresh that loses to a refresh with the same token answers no_session and ends nothing against ${name}`, async () => {
     const pause = admitPause();
     const {
       t,
@@ -265,7 +265,7 @@ export function runDeviceReuseCases(name: string, store: () => IdentkitStore) {
     expect(await revokeReason()).toBe("refresh_reuse");
   });
 
-  it(`R2-N1: signOut with a retired token ends the session as reuse against ${name}`, async () => {
+  it(`signOut with a retired token ends the session as reuse against ${name}`, async () => {
     const { t, token: t1, refresh, revokeReason } = await device();
     const t2 = await refresh(t1);
     // The control: the previous token signs nothing out and ends nothing.
@@ -278,7 +278,7 @@ export function runDeviceReuseCases(name: string, store: () => IdentkitStore) {
     expect(await t.ik.devices.validate(t3)).toBeNull();
   });
 
-  it(`R2-N3: a store error at the rollback revoke of create gets a second attempt against ${name}`, async () => {
+  it(`a store error at the rollback revoke of create gets a second attempt against ${name}`, async () => {
     const inner = store();
     let failures = 0;
     const flaky: IdentkitStore = {

@@ -71,7 +71,7 @@ describe("jwt from device sessions", () => {
     ).toEqual({ status: "refused", reason: "source_not_allowed" });
   });
 
-  it("J3 for devices: the token never outlives the device session", async () => {
+  it("the token never outlives the device session", async () => {
     const { t, token, session } = await deviceJwt({ lifetimeSeconds: 3600 });
     t.clock.advanceSeconds(3540);
     const issued = await t.ik.jwt.issue({
@@ -84,7 +84,7 @@ describe("jwt from device sessions", () => {
     expect(payloadOf(issued.token)["exp"]).toBe(session.expiresAt.getTime() / 1000);
   });
 
-  it("J4 for devices: a revoked device session or a disabled account mints nothing", async () => {
+  it("a revoked device session or a disabled account mints nothing", async () => {
     const { t, user, token, session } = await deviceJwt();
     await t.ik.devices.revoke({
       accountId: user.account.id,
