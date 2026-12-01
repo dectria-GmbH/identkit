@@ -38,8 +38,8 @@ export interface Accounts {
   findByEmail(email: string): Promise<AccountView | null>;
   /**
    * Disables the account, revokes all its sessions, personal API tokens and delegated agents,
-   * and ends all its OAuth grants and codes. Records `account.disabled` only if the account was not disabled
-   * yet, so a retry after an error does not record it twice.
+   * and ends all its OAuth grants and codes. Records `account.disabled` only if the account was
+   * not disabled yet, so a retry after an error does not record it twice.
    */
   disable(accountId: string): Promise<void>;
   /**
@@ -196,15 +196,15 @@ export function createAccounts(
       }
       // Hook last: a throwing hook must not skip the audit events, nor a throwing sink the hook.
       // Which error goes up: the hook's, then the sink's, then the token store's, then the grant
-      // store's, then the agent store's. Only a failed hook leaves something live, and a refused event is lost for good:
-      // a retry of `disable` repeats the token revocation and the end of the grants, their
-      // events and the hook, but records neither `account.disabled` (the account is disabled
-      // already) nor `session.revoked` (the sessions are revoked already). The tokens and grants
-      // stay unusable while the account is disabled, but a retry is the only call that removes
-      // them. The hook's error carries the store errors as `tokenRevocationError`,
-      // `grantRevocationError` and `agentRevocationError`; the sink's error is not changed, so
-      // after it the store errors show only on the retry. With several store errors and no other,
-      // the first in that order goes up.
+      // store's, then the agent store's. Only a failed hook leaves something live, and a refused
+      // event is lost for good: a retry of `disable` repeats the token revocation and the end of
+      // the grants, their events and the hook, but records neither `account.disabled` (the
+      // account is disabled already) nor `session.revoked` (the sessions are revoked already). The
+      // tokens and grants stay unusable while the account is disabled, but a retry is the only
+      // call that removes them. The hook's error carries the store errors as
+      // `tokenRevocationError`, `grantRevocationError` and `agentRevocationError`; the sink's
+      // error is not changed, so after it the store errors show only on the retry. With several
+      // store errors and no other, the first in that order goes up.
       const finished = finishThenRunHook(revoked, async () => {
         let failure: { error: unknown } | null = null;
         try {

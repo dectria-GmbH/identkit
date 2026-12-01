@@ -5,6 +5,7 @@ import type { StepUpMethod } from "./config.js";
 import type { Context } from "./context.js";
 import { randomId, randomToken } from "./crypto.js";
 import { InvalidArgumentError, NotConfiguredError, OperationRolledBackError } from "./errors.js";
+import { isRecord } from "./oidc-jwt.js";
 import type { Sessions, SessionView } from "./sessions.js";
 import type {
   AgentDigestAlgorithm,
@@ -298,7 +299,9 @@ export interface Agents {
   ): Promise<AgentView[]>;
   /** Administrative, bare id. */
   get(agentId: string): Promise<AgentView | null>;
-  /** Administrative, bare ids. Returns true if this call revoked the agent. `by` sets the reason. */
+  /**
+   * Administrative, bare ids. Returns true if this call revoked the agent. `by` sets the reason.
+   */
   revoke(input: {
     accountId: string;
     agentId: string;
@@ -437,9 +440,6 @@ function requireVisibleId(value: unknown, what: string): string {
   }
   return value;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 function requireBy(value: unknown): "principal" | "administrator" {
   if (value !== "principal" && value !== "administrator") {

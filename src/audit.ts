@@ -147,8 +147,8 @@ export interface AuditEvent {
  * `api_token.used` is best effort, and `apiTokens.verify` still succeeds (see the option
  * `apiTokens.onAuditError`); `oauth.token_refreshed` is best effort, and the refresh still
  * succeeds (see the option `oauth.onAuditError`); `agent.used` is best effort, and
- * `agents.validate` still succeeds (see the option `agents.onAuditError`). `jwt.issued` is strict unless the option
- * `jwt.auditIssued` is `best_effort` (see `jwt.onAuditError`).
+ * `agents.validate` still succeeds (see the option `agents.onAuditError`). `jwt.issued` is
+ * strict unless the option `jwt.auditIssued` is `best_effort` (see `jwt.onAuditError`).
  */
 export interface AuditSink {
   emit(event: AuditEvent): void | Promise<void>;
