@@ -1560,9 +1560,9 @@ token from `sign` with a `sessionId` of your own system always refuses with it. 
 revoked, not expired, account active, one stored scope still in `allowedScopes`, and no legacy
 digest while `acceptLegacyDigests` is off), to act for `sub`, and an `agent_token_binding` that
 matches the agent's current token, so a `rotateToken` ends the tokens minted from the old token.
-`checkSource` does not check custom claims again: scopes that your claims function copied at issue
-stay in the token until it expires. If you need the current set, take the stored scopes from
-`agents.get` and keep only those still in your `allowedScopes`.
+`checkSource` does not check custom claims again: any scopes that your claims function copied at
+issue stay in the token until it expires. If you need the current set, take the stored scopes from
+`agents.get` and keep only those still in the `allowedScopes` of the `agents` option.
 This needs the option `agents` (without it, `NotConfiguredError`). A token from `sign` with an
 `agentId` has no binding and always refuses, also if the id names a live identkit agent of the
 same account.
