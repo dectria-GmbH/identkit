@@ -136,6 +136,13 @@ async function refreshed(t: ReturnType<typeof setup>, token: string) {
   return result;
 }
 
+/** The signature with one bit of its first byte flipped, so it always differs from the input. */
+function flippedSignature(signature: string): string {
+  const bytes = Buffer.from(signature, "base64url");
+  bytes[0] = (bytes[0] ?? 0) ^ 1;
+  return bytes.toString("base64url");
+}
+
 describe("device session refresh", () => {
   it("is off by default; challenge answers null then", async () => {
     const t = setup({ devices: { endSourceSession: false } });
@@ -466,7 +473,7 @@ describe("device session refresh", () => {
     const signature = await key.prove(session.id, c1.challenge);
     const bad = await t.ik.devices.refresh({
       token,
-      proof: { challenge: c1.challenge, signature: `${signature.slice(0, -2)}AA` },
+      proof: { challenge: c1.challenge, signature: flippedSignature(signature) },
     });
     expect(bad.status).toBe("refused");
     const c2 = await t.ik.devices.challenge(token);
