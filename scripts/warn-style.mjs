@@ -39,20 +39,63 @@ function findingsOf(file, text) {
   return found;
 }
 
-/** Added lines of a zero-context diff, with their file and line number. */
+/**
+ * The path of a `+++` header: `b/<path>`, or C-quoted as git writes unusual paths. Git adds a tab
+ * after a path that contains a space.
+ */
+function headerPath(spec) {
+  if (spec.startsWith("/dev/null")) return null;
+  if (!spec.startsWith('"')) return spec.replace(/\t$/, "").slice("b/".length);
+  const bytes = [];
+  for (let i = 1; i < spec.length && spec[i] !== '"'; i += 1) {
+    const char = spec[i];
+    if (char !== "\\") {
+      bytes.push(...Buffer.from(char, "utf8"));
+      continue;
+    }
+    const octal = /^[0-7]{3}/.exec(spec.slice(i + 1));
+    if (octal) {
+      bytes.push(Number.parseInt(octal[0], 8));
+      i += 3;
+      continue;
+    }
+    const escaped = spec[i + 1] ?? "";
+    const named = { n: "\n", t: "\t", a: "\x07", b: "\b", f: "\f", r: "\r", v: "\v" };
+    bytes.push(...Buffer.from(named[escaped] ?? escaped, "utf8"));
+    i += 1;
+  }
+  return Buffer.from(bytes).toString("utf8").slice("b/".length);
+}
+
+/**
+ * Added lines of a zero-context diff, with their file and line number. The hunk header counts
+ * say where a hunk ends, so an added line that starts with "++ " is never read as a file header.
+ */
 function addedLines(diff) {
   const lines = [];
   let file = null;
   let next = 0;
+  let oldLeft = 0;
+  let newLeft = 0;
   for (const raw of diff.split("\n")) {
+    if (oldLeft > 0 || newLeft > 0) {
+      if (raw.startsWith("+")) {
+        if (file !== null) lines.push({ file, line: next, text: raw.slice(1) });
+        next += 1;
+        newLeft -= 1;
+      } else if (raw.startsWith("-")) {
+        oldLeft -= 1;
+      }
+      continue;
+    }
     if (raw.startsWith("+++ ")) {
-      file = raw === "+++ /dev/null" ? null : raw.slice("+++ b/".length);
+      file = headerPath(raw.slice("+++ ".length));
     } else if (raw.startsWith("@@")) {
-      const match = /\+(\d+)/.exec(raw);
-      next = match ? Number(match[1]) : 0;
-    } else if (raw.startsWith("+") && file !== null) {
-      lines.push({ file, line: next, text: raw.slice(1) });
-      next += 1;
+      const match = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(raw);
+      if (!match) continue;
+      oldLeft = match[1] === undefined ? 1 : Number(match[1]);
+      next = Number(match[2]);
+      newLeft = match[3] === undefined ? 1 : Number(match[3]);
     }
   }
   return lines;
@@ -60,11 +103,19 @@ function addedLines(diff) {
 
 function main() {
   const base = process.argv[2] ?? "origin/main";
+  if (base.startsWith("-")) {
+    const message = `style warnings skipped: the base ${base} looks like an option`;
+    console.log(inActions ? `::warning::${message}` : message);
+    return;
+  }
   let diff;
   try {
     diff = execFileSync(
       "git",
-      ["diff", "-U0", "--no-color", "--no-ext-diff", base, "--", ...PATHS],
+      ["-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", base].concat([
+        "--",
+        ...PATHS,
+      ]),
       { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
     );
   } catch (error) {
