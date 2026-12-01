@@ -80,8 +80,8 @@ const identkit = createIdentkit({
   audit: { emit: (event) => auditLog.write(event) },
 });
 
-// Route "request code"
-const requested = await identkit.emailSignIn.requestCode({ email });
+// Route "request code": answer `rate_limited` with HTTP 429
+const requested = await identkit.emailSignIn.requestCode({ email, clientKey: clientIp });
 // Route "verify code"
 const result = await identkit.emailSignIn.verifyCode({ flowId, code });
 if (result.status === "signed_in") setSessionCookie(result.token);
@@ -94,7 +94,8 @@ const session = await identkit.sessions.validate(tokenFromCookie);
 
 `createIdentkit(options)` returns these services:
 
-- `emailSignIn`: `requestCode({ email })`, `verifyCode({ flowId, code })`.
+- `emailSignIn`: `requestCode({ email, clientKey? })`, `verifyCode({ flowId, code })`.
+- `sendLimits`: `purge({ limit? })`. See "Send limits".
 - `passkeys`: `startRegistration(grant)`, `finishRegistration(grant, response)`,
   `startSignIn()`, `finishSignIn(response)`, `startSecondFactor(pendingToken)`,
   `finishSecondFactor(pendingToken, response)`, `list(accountId)`, `remove(sessionToken, id)`,
@@ -149,7 +150,8 @@ or check ownership yourself before you pass client input: all of `accounts`,
 `identityVerification.get`, `oidc.importLink`, `oidc.listLinks`, `oidc.removeLink`, every
 `apiTokens` call except `verify`, and `oauth.listGrants`, `oauth.revokeGrant`, `oauth.revokeAll`,
 `oauth.getClient`, `oauth.deleteClient`, `oauth.importClient`, `oauth.importGrant`,
-`oauth.purge`, `jwt.sign`, `devices.list`, `devices.revoke` and `devices.revokeAll`, and every
+`oauth.purge`, `sendLimits.purge`, `jwt.sign`, `devices.list`, `devices.revoke` and
+`devices.revokeAll`, and every
 `agents` call except `create`, `validate` and `rotateToken`.
 
 Standalone functions: `checkApprovalEvidence({ evidence, verifier | hasher })`, `hashPayload(payload)`,
@@ -159,7 +161,7 @@ Standalone functions: `checkApprovalEvidence({ evidence, verifier | hasher })`, 
 `microsoftProvider(options)`, `googleProvider(options)`, `oidcProvider(options)`,
 `createJwksCache()`, `parseBearerToken(header)`, `apiTokenOptionsSchema`, `oauthOptionsSchema`,
 `createWebCryptoJwtSigner(options)`, `jwtOptionsSchema`, `deviceOptionsSchema`,
-`agentOptionsSchema`,
+`agentOptionsSchema`, `sendLimitOptionsSchema`,
 `deviceProofInput(sessionId, challenge)` and the constants `DEVICE_PROOF_CONTEXT`,
 `MICROSOFT_CONSUMER_TENANT_ID`, `JWT_ALGORITHMS` and `RESERVED_JWT_CLAIMS`. Constant `TOTP_INTEROPERABLE_PARAMETERS`
 (`{ algorithm: "SHA1", digits: 6 }`).
@@ -184,7 +186,9 @@ Subpath `identkit/d1`: `createD1Store(db, options?)`, `migrateIdentkitD1(db)`, `
 `D1_DEFAULT_THROTTLE_RETRIES`, `D1ThrottleContentionError` and the types `D1DatabaseLike`,
 `D1StoreOptions`, `D1Migration`.
 
-Subpath `identkit/testing`: `createFakeClock`, `createRecordingMailSender`,
+Subpath `identkit/testing`: `createFakeClock`, `createRecordingMailSender({ defer? })` (with
+`defer: true` it collects deferred tasks; `runDeferred()` runs them and `assertSettled()` throws
+if one has not run, so a test cannot pass with a mail that never went out),
 `createRecordingAuditSink`, `createFakeIdentityVerificationAdapter`,
 `createSoftwareAuthenticator`, `createTestSealer`, `generateTotpCode`, `generateTotpCodeAsync`,
 `createFakeOidcProvider`, `createOAuthTestClient` (registers a client and drives the
@@ -200,7 +204,7 @@ Passkey options and responses use the WebAuthn JSON forms, so a browser can pass
 The operator chooses the methods. identkit enforces the policy on every call; it does not store
 the policy or decide who may change it. Pass a function to apply policy changes at once.
 
-Every field is required; there is no default.
+Every field is required, except `signInMailRecipients`, whose default is `any`.
 
 | Field                        | Values                                         | Effect                                                                                                                                                                                     |
 | ---------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -210,6 +214,21 @@ Every field is required; there is no default.
 | `stepUpMethods`              | `email_otp`, `passkey`, `totp`                 | Methods that may satisfy a step-up. `requireStepUp` can narrow the list, never widen it.                                                                                                   |
 | `approvalEvidenceLevels`     | `signature`, `code-confirmation` (one or both) | Approval evidence levels accepted, exactly as listed. `["signature"]` refuses code confirmations; a code-only list refuses signatures. A call can narrow it with `levels`, never widen it. |
 | `createAccountOnFirstSignIn` | `true`, `false`                                | If false, an e-mail code sign-in for an unknown address fails like a wrong code.                                                                                                           |
+| `signInMailRecipients`       | `any`, `known`                                 | `any` (default): a sign-in code goes to every valid address. `known`: it goes only to an active account. The answer is the same for every address.                                         |
+
+Recipients of sign-in codes:
+
+- With `known`, an address without an active account never gets a code. Its request still
+  answers `sent`, runs the same store calls and records one audit event (`otp.send_refused` with
+  reason `not_eligible`). The flow it stores has the digest of a random 256-bit value, so no code
+  verifies it.
+- With `known`, `createAccountOnFirstSignIn: true` creates no account: an unknown address never
+  gets a code. identkit accepts the combination.
+- With `known`, set `mail.defer`, or make the sender return before delivery. Otherwise the
+  response time shows whether a mail went out. See "Operator duties".
+- The policy is the place for this, not an option: a policy function can switch it at once, for
+  example during a mail-bombing attack. Step-up codes are not affected; they go to the account
+  of a live session.
 
 Second factor after an e-mail code:
 
@@ -239,8 +258,9 @@ step-up: `sessions.requireStepUp(token, { methods: ["passkey"] })`.
 
 ## Configuration
 
-Every time and limit value is required configuration. identkit has no hidden defaults. The
-example values below are what the tests use. Values marked "assumption" are not confirmed by a
+Every time and limit value is required configuration. identkit has no hidden defaults; the
+option `sendLimits` is the one exception (see "Send limits" below). The example values below are
+what the tests use. Values marked "assumption" are not confirmed by a
 standard or an owner decision; choose your own from your risk analysis.
 
 | Setting                                          | Example | Bounds enforced                          | Source                                                                                                                                                                    |
@@ -300,13 +320,40 @@ or `code-confirmation` in `approvalEvidenceLevels`). With a policy object, a mis
 `webauthn` also needs `rpId` (your host name), `rpName` and `origins` (full origins, https only,
 plain http only for `localhost`).
 
+### Send limits
+
+The option `createIdentkit({ sendLimits })` limits sign-in mails per client. Unlike the values
+above it has a default, so a deployment cannot forget it.
+
+- `sendLimits.perClient`: default `{ max: 30, windowSeconds: 900 }` (an assumption). Bounds:
+  `max` 1 to 10000, `windowSeconds` 60 to 86400. `null` turns the limit off.
+- `perClient` applies only when the call passes a `clientKey` to `emailSignIn.requestCode`. The
+  request after `max` in one window answers `{ status: "rate_limited", retryAfterSeconds }`,
+  before identkit reads or writes anything for the address, so the answer is the same for every
+  address. Answer it with HTTP 429. The store keeps a keyed hash of the `clientKey`, never the
+  key itself.
+- Everyone behind one address shares one budget: an office behind NAT, a carrier-grade NAT, or
+  every request if your proxy's IP reaches identkit instead of the client's. Pass the client IP
+  from a header that your own proxy sets, and the IPv6 /64, not the full address. Fixed windows
+  allow up to twice `max` across a window edge.
+- identkit offers no deployment-wide limit on sign-in mails. A limit that refuses requests locks
+  out every user once someone fills it; a limit that drops mails silently tells an attacker who
+  counts the mails to their own account which addresses can receive one. Your mail provider's
+  sending quota is the cost ceiling: alert on it.
+- Step-up codes are not counted: they need a live session of the account, and the per-address
+  cooldown and lockout apply.
+- Call `sendLimits.purge({ limit? })` on a schedule. It deletes counters whose window started
+  more than one day ago (a window is at most one day, so it never resets a running one), at most
+  `limit` rows (default 1000, at most 10000), and returns how many.
+
 ## How the rules work
 
 E-mail codes:
 
-- The request path never reads account data. A known and an unknown address get the same
-  answer and the same work: a code goes to both. An account is created or found only after a
-  correct code.
+- With `signInMailRecipients: "any"` (the default), the request path never reads account data.
+  With `known`, it reads the account of every address in the same way. A known and an unknown
+  address get the same answer and the same store calls; with `any` a code goes to both, with
+  `known` only to an active account. An account is created or found only after a correct code.
 - A code is stored as an HMAC over the flow id, purpose, address, session and code. It works
   once, for the flow that requested it, until it expires. Attempts are counted before the
   comparison, so concurrent guesses cannot exceed the limit. After the limit the flow locks.
@@ -346,9 +393,10 @@ E-mail codes:
   lasting lockout cheaper: once the consecutive limit is reached, two attempts at the end of
   each lock keep the address locked. Set `maxLockSeconds` equal to `lockSeconds` to turn
   escalation off; the consecutive limit still applies.
-- identkit limits per address only. Add rate limits per client and in total in your HTTP layer:
-  an attacker who guesses against many addresses at once is not limited by the per-address
-  count.
+- identkit limits guesses per address, and sign-in mails per client when you pass a `clientKey`
+  (see "Send limits"). Add rate limits per client and in total for the verify routes in your
+  HTTP layer: an attacker who guesses against many addresses at once is not limited by the
+  per-address count.
 - A new code for the same address and purpose supersedes the previous one. The resend cooldown
   applies per address and purpose. Both apply to every address, so they reveal no account, but a
   `cooldown` answer shows that someone requested a code for the address in the last seconds. The
@@ -2025,6 +2073,15 @@ Agent events carry `agentId`, never the token, its digest, the agent's name or i
 `agents.onAuditError`, and `agents.validate` still answers `valid`. `AuditEvent.agentId`, added
 for `jwt.issued`, names the agent.
 
+E-mail code events carry `flowId` where a flow exists, `addressDigest` and `purpose`, never the
+code or the address: `otp.sent`, `otp.send_refused` (reason `locked`, `cooldown`, `client_limit`
+or `not_eligible`) and `otp.send_failed`. With `signInMailRecipients: "known"`, a sender error
+records `otp.send_failed` instead of `otp.sent`; with `mail.defer`, `otp.sent` means "accepted for
+delivery", and a sender error in the deferred task adds `otp.send_failed` later for the same
+flow. That event runs after the response: a sink error there is dropped. The reasons
+`client_limit` and `not_eligible` and the type `otp.send_failed` are new: an exhaustive `switch`
+stops compiling.
+
 ## Cookies
 
 identkit returns tokens; your HTTP layer stores them. Recommendations:
@@ -2143,6 +2200,20 @@ not use agents: `accounts.disable` revokes the agents of the account in every st
 `agents`, and the built-in stores all have it. Without the table, every `accounts.disable`
 disables the account, revokes its sessions and runs `onAllSessionsRevoked`, and then throws the
 database error, until the migration runs.
+
+Migration `0009_window_counts.sql` (D1: `0007_window_counts.sql`) adds the table
+`identkit_window_counts`: one row per counter key with its window start and count. Keys hold a
+keyed hash, never a client key in plain text. It changes nothing else, so the previous release
+runs on the new schema. Upgrade note: apply it before you deploy this release. The per-client
+limit is on by default, so without the table every `requestCode` with a `clientKey` throws the
+database error until the migration runs.
+
+A custom store needs the member `windowCounts` (`reserve`, `purge`) for the send limits. It is
+optional in the type; because `sendLimits.perClient` is on by default, `createIdentkit` throws
+`NotConfiguredError("store.windowCounts")` for a store without it, also if you never pass a
+`clientKey`, unless you set `sendLimits.perClient: null`. `reserve` takes keys in order and
+stops at the first key at its `max`: earlier keys keep their count. A key whose stored window is
+older starts again at 1. Each key is one atomic step.
 
 A custom store needs the member `agents` (`insert`, `findByDigests`, `findById`,
 `listByAccount`, `markUsed`, `replaceDigest`, `revoke`, `revokeAllForAccount`, `delete`,
@@ -2279,9 +2350,11 @@ identkit leaves these to the consumer:
   included. The OAuth tables are the exception: call `oauth.purge()` on a schedule, for example
   daily; it deletes expired grants, codes and access tokens, old registration counts and unused
   or idle clients, and records the ends. Call `agents.purge()` on a schedule too, if you use
-  agents; it deletes agents that ended `retentionDays` ago. Each `passkeys.startSignIn` and
-  each `emailSignIn.requestCode` writes rows without authentication (a challenge; a flow, a send
-  gate and a mail), so without a scheduled job these tables grow with every call.
+  agents; it deletes agents that ended `retentionDays` ago. Call `sendLimits.purge()` on a
+  schedule; it deletes old send counters. Each `passkeys.startSignIn` and each
+  `emailSignIn.requestCode` writes rows without authentication (a challenge; a flow, a send gate
+  and a mail, in both recipient modes), so without a scheduled job these tables grow with every
+  call.
 - Purge `identkit_throttles` only by this rule, or not at all. A deleted row resets the failure
   counts and the lock length of its address or account, and gives an attacker a fresh set of
   guesses. The rule deletes rows that are idle: their last window started and their last lock
@@ -2322,12 +2395,38 @@ identkit leaves these to the consumer:
   deadlock (SQLSTATE 40001 or 40P01) as a lost race: no write, no event, and `verify` still
   returns `valid`.
 
-- Limit unauthenticated calls in your HTTP layer: per client and in total, for `requestCode`,
-  `startSignIn`, every verify route, every route that calls `apiTokens.verify` or
-  `agents.validate`, and the OAuth
-  token, revocation and authorization routes. identkit limits per address and per account
-  only, and for OAuth only registrations. Pass `addressKey` to `oauth.register` (for example the
+- Pass a `clientKey` to every `emailSignIn.requestCode` (the client IP or its IPv6 /64, see
+  "Send limits"). identkit then limits sign-in mails per client; there is no total limit, so
+  alert on your mail provider's quota. Limit the other unauthenticated calls in your HTTP layer,
+  per client and in total: `startSignIn`, every verify route, every route that calls
+  `apiTokens.verify` or `agents.validate`, and the OAuth token, revocation and authorization
+  routes. identkit limits guesses per address and per account, sign-in mails per client, and
+  for OAuth only registrations. Pass `addressKey` to `oauth.register` (for example the
   IPv4 address or the IPv6 /64) so the per-address limit applies.
+- With `signInMailRecipients: "known"`, give the mail sender a `defer(task)` that runs the task
+  after the response, so the response time does not show whether a mail went out. identkit then
+  calls `defer` once for every address and returns before any send. The task never throws; a
+  sender error becomes `otp.send_failed`. Tasks run in no fixed order, so a superseded code can
+  arrive after the newer one (only the newest works). A task that never runs, because the
+  process ends first, loses the mail without a trace; use a durable queue if that matters. In a
+  Worker, `waitUntil` belongs to one request, so create identkit per request (it holds no state
+  of its own) and pass that request's context:
+
+  ```ts
+  export default {
+    async fetch(request, env, ctx) {
+      const identkit = createIdentkit({
+        ...options(env),
+        mail: { ...mailSender(env), defer: (task) => ctx.waitUntil(task()) },
+      });
+      return handle(request, identkit);
+    },
+  };
+  ```
+
+  identkit uses `defer` only in this mode. With `any`, the sender is awaited and its error goes
+  up, as before.
+
 - OAuth: set a static `issuer` (your public URL) in production, never one from the request.
   Cap request bodies before you read them. To move from an earlier system, import clients and
   grants before the switch, at low traffic (a re-run is safe), set `legacy.until` to the latest
@@ -2401,6 +2500,10 @@ After a change in `migrations-d1/`, run `pnpm generate:d1-migrations`. A test fa
   account.
 - A rule that requires a second factor at step-up for privileged accounts: the hook applies to
   sign-in after an e-mail code only.
+- A deployment-wide limit on sign-in mails. A limit that refuses locks out every user once it is
+  full; a limit that drops mails silently tells an attacker who counts the mails to their own
+  account which addresses can receive one. Your mail provider's quota is the cost ceiling.
+- A send limit for step-up codes.
 - Tests with real authenticator apps and real devices. The TOTP code is checked against the RFC
   test vectors and a software generator only.
 
