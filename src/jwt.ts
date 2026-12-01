@@ -13,7 +13,8 @@ import {
   type JwtSigner,
   type PublicJwk,
 } from "./jwt-signer.js";
-import { decodeJwt, isRecord } from "./oidc-jwt.js";
+import { decodeJwt } from "./oidc-jwt.js";
+import { isRecord } from "./records.js";
 import type { AgentInternals } from "./agents.js";
 import type { DeviceInternals } from "./devices.js";
 import type { SessionInternals } from "./sessions.js";

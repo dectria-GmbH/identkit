@@ -2,7 +2,7 @@ import { z } from "zod";
 import { addSeconds, secondsUntil } from "./clock.js";
 import type { Context } from "./context.js";
 import { InvalidArgumentError, NotConfiguredError } from "./errors.js";
-import { isRecord } from "./oidc-jwt.js";
+import { isRecord } from "./records.js";
 import type { IdentkitStore } from "./storage/types.js";
 import { boundedLimit } from "./token-parts.js";
 

@@ -1,6 +1,6 @@
 import type { Context } from "../context.js";
 import { InvalidArgumentError } from "../errors.js";
-import { isRecord } from "../oidc-jwt.js";
+import { isRecord } from "../records.js";
 import type { SecretSealer } from "../sealer.js";
 import type { IdentkitStore, OAuthClientRecord } from "../storage/types.js";
 import type { OAuthAdmitRequest, OAuthClientView, OAuthSettings } from "./options.js";

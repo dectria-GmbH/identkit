@@ -5,7 +5,7 @@ import type { StepUpMethod } from "./config.js";
 import type { Context } from "./context.js";
 import { randomId, randomToken } from "./crypto.js";
 import { InvalidArgumentError, NotConfiguredError, OperationRolledBackError } from "./errors.js";
-import { isRecord } from "./oidc-jwt.js";
+import { isRecord } from "./records.js";
 import type { Sessions, SessionView } from "./sessions.js";
 import type {
   AgentDigestAlgorithm,
