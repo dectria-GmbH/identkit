@@ -228,11 +228,15 @@ describe("device session refresh", () => {
     expect(await t.ik.devices.validate(winner.token)).not.toBeNull();
   });
 
-  it("one-by-one or mixed refresh rounds keep one current token and retire the rest", async () => {
-    // One by one, each later call reads after the earlier write: it sees the token as previous
-    // with an unused current token, so it is a lost-response refresh and wins.
-    const orders = { "one by one": Array.from({ length: 10 }, () => 1), mixed: [3, 4, 3] };
-    for (const [order, sizes] of Object.entries(orders)) {
+  // One by one, each later call reads after the earlier write: it sees the token as previous
+  // with an unused current token, so it is a lost-response refresh and wins.
+  const refreshOrders: [string, number[]][] = [
+    ["one by one", Array.from({ length: 10 }, () => 1)],
+    ["in mixed rounds", [3, 4, 3]],
+  ];
+  it.each(refreshOrders)(
+    "refreshes %s: one current token, the original previous, every other answer retired",
+    async (_, sizes) => {
       const rounds = refreshRounds();
       const { t, token, session } = await deviceWithRefresh(
         { admit: rounds.admit },
@@ -242,17 +246,17 @@ describe("device session refresh", () => {
       const results = await refreshInRounds(t, token, rounds, sizes);
       const answers = results.flatMap((r) => (r.status === "refreshed" ? [r.token] : []));
       // One winner per round; every other call answers no_session.
-      expect(answers, order).toHaveLength(sizes.length);
+      expect(answers).toHaveLength(sizes.length);
       expect(results.filter((r) => r.status === "refused" && r.reason !== "no_session")).toEqual(
         [],
       );
       const last = answers.at(-1);
       if (last === undefined) throw new Error("no winner");
       const earlier = answers.slice(0, -1);
-      expect(await tokenState(t, last), order).toBe("current");
-      for (const answer of earlier) expect(await tokenState(t, answer), order).toBe("retired");
-      expect(await tokenState(t, token), order).toBe("previous");
-      expect((await t.store.sessions.findById(session.id))?.revokedAt, order).toBeNull();
+      expect(await tokenState(t, last)).toBe("current");
+      for (const answer of earlier) expect(await tokenState(t, answer)).toBe("retired");
+      expect(await tokenState(t, token)).toBe("previous");
+      expect((await t.store.sessions.findById(session.id))?.revokedAt).toBeNull();
 
       // A retired answer comes back: two parties hold tokens, so the session ends.
       const [retired] = earlier;
@@ -261,12 +265,10 @@ describe("device session refresh", () => {
         status: "refused",
         reason: "reused",
       });
-      expect((await t.store.sessions.findById(session.id))?.revokeReason, order).toBe(
-        "refresh_reuse",
-      );
-      expect(await t.ik.devices.validate(last), order).toBeNull();
-    }
-  });
+      expect((await t.store.sessions.findById(session.id))?.revokeReason).toBe("refresh_reuse");
+      expect(await t.ik.devices.validate(last)).toBeNull();
+    },
+  );
 
   it("chain: refreshes never pass the chain's first creation plus maxChainSeconds", async () => {
     const { t, token, session } = await deviceWithRefresh({
