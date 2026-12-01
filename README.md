@@ -1791,7 +1791,7 @@ DER), `publicKeys()` returns the public JWKs. identkit publishes only the public
 `publicKeys()` returns. identkit calls `publicKeys()` on every `verify` and every `jwks()`, so it
 must be cheap: cache the list in your implementation, do not call the key service each time.
 `createWebCryptoJwtSigner` builds its list once. `jwks()` throws if a returned key is not a
-public key of its `alg` (for example an `x` that is not 32 bytes).
+public key of its `alg` (for example an `x` that is not 32 bytes or not canonical base64url).
 
 ### Key rotation
 
@@ -1818,7 +1818,8 @@ same rules. `verify`:
   as secret, and an algorithm swap are refused (`bad_signature` or `malformed`). It reads and
   imports only the key named by `kid`; if that key is listed twice or is not a valid public key,
   it refuses `unknown_key`. A signer bug in the active key therefore shows as `unknown_key` on
-  every `verify` and as a throw in `jwks()`. It keeps up to 64 imported keys per identkit instance;
+  every `verify` of a token it signed and as a throw in `jwks()`. It keeps up to 64 imported keys
+  per identkit instance;
 - refuses a segment that is not canonical base64url (padding, `+` or `/`, or set unused bits) as
   `malformed`, so one token has one string;
 - refuses a header with `crit` (`malformed`), an unknown `kid` (`unknown_key`), a wrong signature
