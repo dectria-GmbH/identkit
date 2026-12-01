@@ -228,7 +228,7 @@ describe("device session refresh", () => {
     expect(await t.ik.devices.validate(winner.token)).not.toBeNull();
   });
 
-  it("any refresh order leaves one current token and retires every other answer", async () => {
+  it("one-by-one or mixed refresh rounds keep one current token and retire the rest", async () => {
     // One by one, each later call reads after the earlier write: it sees the token as previous
     // with an unused current token, so it is a lost-response refresh and wins.
     const orders = { "one by one": Array.from({ length: 10 }, () => 1), mixed: [3, 4, 3] };
