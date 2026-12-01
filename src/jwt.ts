@@ -737,15 +737,14 @@ export function createJwt(
         throw new NotConfiguredError(`jwt.audiences["${rule.name}"].sources "subject"`);
       }
       if (!isRecord(subject)) throw new InvalidArgumentError("subject must be an object");
-      const accountId = requireSubjectId(subject["accountId"], "subject.accountId");
+      const rawAccountId = subject["accountId"];
+      const rawSessionId = subject["sessionId"];
+      const rawAgentId = subject["agentId"];
+      const accountId = requireSubjectId(rawAccountId, "subject.accountId");
       const sessionId =
-        subject["sessionId"] === undefined
-          ? null
-          : requireSubjectId(subject["sessionId"], "subject.sessionId");
+        rawSessionId === undefined ? null : requireSubjectId(rawSessionId, "subject.sessionId");
       const agentId =
-        subject["agentId"] === undefined
-          ? null
-          : requireSubjectId(subject["agentId"], "subject.agentId");
+        rawAgentId === undefined ? null : requireSubjectId(rawAgentId, "subject.agentId");
       const ttlSeconds = ttlFor(rule, ttlInput);
       let notAfterMs = Number.POSITIVE_INFINITY;
       if (notAfter !== undefined) {

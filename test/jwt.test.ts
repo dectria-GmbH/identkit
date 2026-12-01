@@ -1153,6 +1153,35 @@ describe("jwt: input snapshot", () => {
     ).rejects.toThrow(InvalidArgumentError);
   });
 
+  it("sign reads each subject id once, so a getter cannot swap it after the check", async () => {
+    const t = jwtSetup();
+    const user = await t.signIn();
+    const reads = { accountId: 0, sessionId: 0, agentId: 0 };
+    const subject = {
+      get accountId() {
+        reads.accountId += 1;
+        return reads.accountId === 1 ? user.account.id : "";
+      },
+      get sessionId() {
+        reads.sessionId += 1;
+        return reads.sessionId === 1 ? "first-session" : "second-session";
+      },
+      get agentId() {
+        reads.agentId += 1;
+        return reads.agentId === 1 ? "first-agent" : "second-agent";
+      },
+    };
+    const result = await t.ik.jwt.sign({ audience: "service", subject });
+    if (result.status !== "issued") throw new Error(result.reason);
+    const { payload } = parts(result.token);
+    expect(payload["sub"]).toBe(user.account.id);
+    expect(payload["sid"]).toBe("first-session");
+    expect(payload["act"]).toEqual({ sub: "first-agent" });
+    const event = t.events.filter((e) => e.type === "jwt.issued").at(-1);
+    expect(event).toMatchObject({ sessionId: "first-session", agentId: "first-agent" });
+    expect(reads).toEqual({ accountId: 1, sessionId: 1, agentId: 1 });
+  });
+
   it("sign reads expiresNotAfter once, with Date's own getTime", async () => {
     const t = jwtSetup();
     const user = await t.signIn();
