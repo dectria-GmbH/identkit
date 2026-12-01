@@ -7,7 +7,7 @@ import type { IdentkitStore } from "./storage/types.js";
 import { boundedLimit } from "./token-parts.js";
 
 const DAY_SECONDS = 86_400;
-const MAX_CLIENT_KEY_LENGTH = 256;
+const MAX_SEND_KEY_LENGTH = 256;
 const DEFAULT_PURGE_LIMIT = 1000;
 const MAX_PURGE_LIMIT = 10_000;
 
@@ -30,6 +30,18 @@ export const sendLimitOptionsSchema = z
      * `clientKey`. Default 30 per 900 seconds.
      */
     perClient: windowLimitSchema.nullable().default({ max: 30, windowSeconds: 900 }),
+    /**
+     * Invitation mails (`create` and `resend`) per `limitKey` and fixed window. Applies only when
+     * a call passes a `limitKey`. Default 50 per 3600 seconds.
+     */
+    invitationsPerLimitKey: windowLimitSchema.nullable().default({ max: 50, windowSeconds: 3600 }),
+    /**
+     * Invitation mails per `ref` and fixed window. Applies only to an invitation with a `ref`.
+     * Default 200 per 3600 seconds.
+     */
+    invitationsPerRef: windowLimitSchema.nullable().default({ max: 200, windowSeconds: 3600 }),
+    /** All invitation mails of the deployment per fixed window. Default null (off). */
+    invitationsCap: windowLimitSchema.nullable().default(null),
   })
   .strict();
 
@@ -43,6 +55,23 @@ export interface SendLimits {
    * `limit` (default 1000, at most 10000). Returns how many. Call it on a schedule.
    */
   purge(options?: { limit?: number }): Promise<number>;
+}
+
+/** The limits of invitation mails, as `invitations.create` and `invitations.resend` use them. */
+export interface InvitationSendLimit {
+  /**
+   * Counts one invitation mail: per `limitKey` (if given), per `ref` (if not null), then the
+   * deployment cap (if on), in this order. A refusal keeps the counts of the earlier keys.
+   * Pass a `limitKey` checked with `checkSendKey`.
+   */
+  reserve(input: { limitKey: string | undefined; ref: string | null }): Promise<
+    | { status: "reserved" }
+    | {
+        status: "refused";
+        reason: "limit_key_limit" | "ref_limit" | "invitations_limit";
+        retryAfterSeconds: number;
+      }
+  >;
 }
 
 /** The per-client limit of sign-in mails, as the sign-in calls use it. */
@@ -73,26 +102,69 @@ function windowStartAt(now: Date, windowSeconds: number): Date {
   return new Date(Math.floor(now.getTime() / length) * length);
 }
 
-function checkClientKey(value: unknown): string | undefined {
+/** A `clientKey` or `limitKey`: undefined, or a string of 1 to 256 characters. */
+export function checkSendKey(value: unknown, name: "clientKey" | "limitKey"): string | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== "string" || value.length === 0 || value.length > MAX_CLIENT_KEY_LENGTH) {
-    throw new InvalidArgumentError("clientKey must be a string of 1 to 256 characters");
+  if (typeof value !== "string" || value.length === 0 || value.length > MAX_SEND_KEY_LENGTH) {
+    throw new InvalidArgumentError(`${name} must be a string of 1 to 256 characters`);
   }
   return value;
 }
 
+type WindowRule = z.output<typeof windowLimitSchema>;
+
+/** One counter of a `reserve` call, with the rule that sets its window. */
+interface Counter<R extends string> {
+  key: string;
+  rule: WindowRule;
+  reason: R;
+}
+
+/**
+ * Counts one mail on each counter, in order. Returns the reason and the wait of the first
+ * counter at its max, or null when every counter took the mail.
+ */
+async function reserveCounters<R extends string>(
+  counts: WindowCounts,
+  now: Date,
+  counters: readonly Counter<R>[],
+): Promise<{ reason: R; retryAfterSeconds: number } | null> {
+  if (counters.length === 0) return null;
+  const windows = counters.map((counter) => ({
+    ...counter,
+    windowStart: windowStartAt(now, counter.rule.windowSeconds),
+  }));
+  const reserved = await counts.reserve(
+    windows.map(({ key, windowStart, rule }) => ({ key, windowStart, max: rule.max })),
+  );
+  if (reserved === "reserved") return null;
+  const refused = windows.find((window) => window.key === reserved.limitReached);
+  if (!refused) throw new Error("the store refused a key that the call did not pass");
+  // The end of this instance's window. If a faster clock already started the next window, the
+  // store counts this request there and the wait can be up to one window too short.
+  const windowEnd = addSeconds(refused.windowStart, refused.rule.windowSeconds);
+  return { reason: refused.reason, retryAfterSeconds: secondsUntil(now, windowEnd) };
+}
+
 /**
  * The send limits. Throws `NotConfiguredError("store.windowCounts")` if a limit is on and the
- * store has no `windowCounts`.
+ * store has no `windowCounts`; the invitation limits count only with `invitations` true.
  */
 export function createSendLimits(
   ctx: Context,
   settings: SendLimitSettings,
-): { sendLimits: SendLimits; clientLimit: ClientSendLimit } {
+  scope: { invitations: boolean },
+): { sendLimits: SendLimits; clientLimit: ClientSendLimit; invitationLimit: InvitationSendLimit } {
   const counts = ctx.store.windowCounts ?? null;
-  if (settings.perClient !== null && counts === null) {
-    throw new NotConfiguredError("store.windowCounts");
-  }
+  const invitationRules = [
+    settings.invitationsPerLimitKey,
+    settings.invitationsPerRef,
+    settings.invitationsCap,
+  ];
+  const limitOn =
+    settings.perClient !== null ||
+    (scope.invitations && invitationRules.some((rule) => rule !== null));
+  if (limitOn && counts === null) throw new NotConfiguredError("store.windowCounts");
   const requireCounts = (): WindowCounts => {
     if (counts === null) throw new NotConfiguredError("store.windowCounts");
     return counts;
@@ -100,20 +172,51 @@ export function createSendLimits(
 
   const clientLimit: ClientSendLimit = {
     async reserve(clientKey) {
-      const key = checkClientKey(clientKey);
+      const key = checkSendKey(clientKey, "clientKey");
       const rule = settings.perClient;
       if (key === undefined || rule === null) return { status: "reserved" };
-      const now = ctx.clock.now();
-      const windowStart = windowStartAt(now, rule.windowSeconds);
       const counterKey = `mail:client:${await ctx.hasher.digest("send-client-key", key)}`;
-      const reserved = await requireCounts().reserve([
-        { key: counterKey, windowStart, max: rule.max },
+      const refused = await reserveCounters(requireCounts(), ctx.clock.now(), [
+        { key: counterKey, rule, reason: "client_limit" },
       ]);
-      if (reserved === "reserved") return { status: "reserved" };
-      // The end of this instance's window. If a faster clock already started the next window, the
-      // store counts this request there and the wait can be up to one window too short.
-      const windowEnd = addSeconds(windowStart, rule.windowSeconds);
-      return { status: "refused", retryAfterSeconds: secondsUntil(now, windowEnd) };
+      return refused
+        ? { status: "refused", retryAfterSeconds: refused.retryAfterSeconds }
+        : { status: "reserved" };
+    },
+  };
+
+  const invitationLimit: InvitationSendLimit = {
+    async reserve({ limitKey, ref }) {
+      const { invitationsPerLimitKey, invitationsPerRef, invitationsCap } = settings;
+      type Reason = "limit_key_limit" | "ref_limit" | "invitations_limit";
+      const counters: Counter<Reason>[] = [];
+      // Hashed, so the store holds no inviter id and no ref of the host.
+      if (limitKey !== undefined && invitationsPerLimitKey !== null) {
+        const digest = await ctx.hasher.digest("send-client-key", limitKey);
+        counters.push({
+          key: `mail:invite-key:${digest}`,
+          rule: invitationsPerLimitKey,
+          reason: "limit_key_limit",
+        });
+      }
+      if (ref !== null && invitationsPerRef !== null) {
+        const digest = await ctx.hasher.digest("send-client-key", ref);
+        counters.push({
+          key: `mail:invite-ref:${digest}`,
+          rule: invitationsPerRef,
+          reason: "ref_limit",
+        });
+      }
+      if (invitationsCap !== null) {
+        counters.push({
+          key: "mail:invitations",
+          rule: invitationsCap,
+          reason: "invitations_limit",
+        });
+      }
+      if (counters.length === 0) return { status: "reserved" };
+      const refused = await reserveCounters(requireCounts(), ctx.clock.now(), counters);
+      return refused ? { status: "refused", ...refused } : { status: "reserved" };
     },
   };
 
@@ -129,5 +232,5 @@ export function createSendLimits(
     },
   };
 
-  return { sendLimits, clientLimit };
+  return { sendLimits, clientLimit, invitationLimit };
 }

@@ -4,14 +4,18 @@ import type { Clock } from "./clock.js";
 import type { IdentkitConfig, SignInPolicy } from "./config.js";
 import type { SecretHasher } from "./crypto.js";
 import type { IdentityVerificationAdapter } from "./identity-verification.js";
+import type { InvitationView } from "./invitation-records.js";
 import type { SecretSealer } from "./sealer.js";
 import type { IdentkitStore } from "./storage/types.js";
 
 export type OtpMailPurpose = "sign_in" | "step_up";
 
 /**
- * Delivers a one-time code by e-mail. identkit passes only the recipient, the code, the
- * purpose and the lifetime. The message must not carry other personal data.
+ * Delivers mails with a one-time secret. identkit passes only the recipient, the secret, its
+ * lifetime and, for an invitation, the invitation. The message must not carry other personal
+ * data. Build a link in your sender: put the token into the URL fragment
+ * (`https://app.example/invitation#<token>`), so it is not sent to a server, not logged and not
+ * in a `Referer` header.
  */
 export interface MailSender {
   sendCode(message: {
@@ -19,6 +23,13 @@ export interface MailSender {
     code: string;
     purpose: OtpMailPurpose;
     expiresInMinutes: number;
+  }): Promise<void>;
+  /** Required with the option `invitations`. Mails the invitation's link. */
+  sendInvitation?(message: {
+    to: string;
+    token: string;
+    invitation: InvitationView;
+    expiresAt: Date;
   }): Promise<void>;
   /**
    * Optional. Keeps `task` and starts it one macrotask after the handler returns: collect the

@@ -7,6 +7,7 @@ import {
   type AllSessionsRevokedHook,
   type ApiTokenOptions,
   type DeviceOptions,
+  type InvitationOptions,
   type JwtOptions,
   type OAuthOptions,
   type OidcOptions,
@@ -101,6 +102,7 @@ export interface SetupOptions {
   devices?: DeviceOptions;
   agents?: AgentOptions;
   sendLimits?: SendLimitOptions;
+  invitations?: InvitationOptions;
   /** Give the recording mail sender a `defer` that collects tasks. */
   deferMail?: boolean;
   /** Wraps the hasher, for example to record what it digests. */
@@ -140,6 +142,7 @@ export function setup(options: SetupOptions = {}) {
     ...(options.devices ? { devices: options.devices } : {}),
     ...(options.agents ? { agents: options.agents } : {}),
     ...(options.sendLimits ? { sendLimits: options.sendLimits } : {}),
+    ...(options.invitations ? { invitations: options.invitations } : {}),
   });
   const authenticator = createSoftwareAuthenticator({
     origin: ORIGIN,

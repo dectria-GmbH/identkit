@@ -78,6 +78,7 @@ export {
   AllSessionsRevokedHookError,
   IdentkitError,
   InvalidArgumentError,
+  InvitationHookError,
   MethodNotAllowedError,
   NotConfiguredError,
   OAuthClientRolledBackError,
@@ -90,6 +91,20 @@ export { normalizeEmail, InvalidEmailError } from "./email.js";
 export type { RequestCodeResult, CodeFailure } from "./email-otp.js";
 export type { EmailSignIn, EmailSignInResult, RequestSignInCodeResult } from "./email-sign-in.js";
 export { sendLimitOptionsSchema, type SendLimitOptions, type SendLimits } from "./send-limits.js";
+export {
+  invitationOptionsSchema,
+  type InvitationAcceptedEvent,
+  type InvitationAcceptedHook,
+  type InvitationOptions,
+  type InvitationView,
+} from "./invitation-records.js";
+export type { AcceptForSessionResult, AcceptInvitationResult } from "./invitation-accept.js";
+export type {
+  CreateInvitationResult,
+  InspectInvitationResult,
+  Invitations,
+  ResendInvitationResult,
+} from "./invitations.js";
 export type {
   Passkeys,
   PasskeyInfo,

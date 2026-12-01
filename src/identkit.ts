@@ -32,6 +32,8 @@ import {
   type IdentityVerification,
   type IdentityVerificationAdapter,
 } from "./identity-verification.js";
+import { parseInvitationOptions, type InvitationOptions } from "./invitation-records.js";
+import { createInvitations, unconfiguredInvitations, type Invitations } from "./invitations.js";
 import { createPasskeyCore } from "./passkey-core.js";
 import {
   createSendLimits,
@@ -150,6 +152,16 @@ export interface IdentkitOptions {
    * Apply the migrations (PostgreSQL 0009, D1 0007) before you deploy this release.
    */
   sendLimits?: SendLimitOptions;
+  /**
+   * Invitations: an administrator invites an address, identkit mails a single-use link, and its
+   * accept creates the account or asks the person to sign in first. Needs a store with
+   * `invitations` and `mail.sendInvitation`; `createIdentkit` throws `NotConfiguredError` if one
+   * is missing, and `InvalidArgumentError` for invalid options. Without this option, every
+   * `identkit.invitations` call throws `NotConfiguredError`.
+   *
+   * Apply the migrations (PostgreSQL 0010 and 0011, D1 0008) before you deploy this release.
+   */
+  invitations?: InvitationOptions;
 }
 
 export interface Identkit {
@@ -168,6 +180,7 @@ export interface Identkit {
   devices: Devices;
   agents: Agents;
   sendLimits: SendLimits;
+  invitations: Invitations;
 }
 
 export function createIdentkit(options: IdentkitOptions): Identkit {
@@ -212,9 +225,13 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
   };
 
   const otp = createOtpEngine(ctx);
-  const { sendLimits, clientLimit } = createSendLimits(
+  const invitationSettings = options.invitations
+    ? parseInvitationOptions(options.invitations)
+    : null;
+  const { sendLimits, clientLimit, invitationLimit } = createSendLimits(
     ctx,
     parseSendLimitOptions(options.sendLimits),
+    { invitations: invitationSettings !== null },
   );
   const onAllSessionsRevoked = options.onAllSessionsRevoked ?? null;
   if (onAllSessionsRevoked !== null && typeof onAllSessionsRevoked !== "function") {
@@ -258,6 +275,9 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
     : null;
   const devices = deviceSettings ? createDevices(ctx, internals, deviceSettings) : null;
   const agents = agentSettings ? createAgents(ctx, sessions, agentSettings) : null;
+  const invitations = invitationSettings
+    ? createInvitations(ctx, internals, invitationLimit, invitationSettings)
+    : null;
   const jwt = options.jwt
     ? createJwt(ctx, internals, options.jwt, devices?.internals ?? null, agents?.internals ?? null)
     : null;
@@ -278,5 +298,6 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
     devices: devices?.devices ?? unconfiguredDevices(),
     agents: agents?.agents ?? unconfiguredAgents(),
     sendLimits,
+    invitations: invitations ?? unconfiguredInvitations(),
   };
 }

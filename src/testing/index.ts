@@ -12,6 +12,7 @@ import { addSeconds, type Clock } from "../clock.js";
 import type { MailSender } from "../context.js";
 import { InvalidArgumentError } from "../errors.js";
 import type { IdentityVerificationAdapter, VendorResult } from "../identity-verification.js";
+import type { InvitationView } from "../invitation-records.js";
 import { nodeCrypto } from "../node-crypto.js";
 import { createAesGcmSealer, SealedSecretError, type SecretSealer } from "../sealer.js";
 import {
@@ -141,8 +142,17 @@ export interface SentCode {
   expiresInMinutes: number;
 }
 
+export interface SentInvitation {
+  to: string;
+  token: string;
+  invitation: InvitationView;
+  expiresAt: Date;
+}
+
 export interface RecordingMailSender extends MailSender {
   sent: SentCode[];
+  /** Invitation mails, oldest first. */
+  invitations: SentInvitation[];
   last(): SentCode | undefined;
   /** Tasks passed to `defer` that have not run yet. Always empty without the option `defer`. */
   pending: (() => Promise<void>)[];
@@ -161,12 +171,18 @@ export interface RecordingMailSender extends MailSender {
  */
 export function createRecordingMailSender(options: { defer?: boolean } = {}): RecordingMailSender {
   const sent: SentCode[] = [];
+  const invitations: SentInvitation[] = [];
   const pending: (() => Promise<void>)[] = [];
   return {
     sent,
+    invitations,
     pending,
     sendCode: (message) => {
       sent.push({ ...message });
+      return Promise.resolve();
+    },
+    sendInvitation: (message) => {
+      invitations.push({ ...message });
       return Promise.resolve();
     },
     last: () => sent.at(-1),
