@@ -867,12 +867,11 @@ The consent step is yours:
 `onAccepted({ invitation, account, accountCreated })` runs once per invitation, in the call that
 won, after the event `invitation.accepted`. It runs before the sign-in, so a role it grants
 counts in `isPrivilegedAccount`. If it throws, the call throws `InvitationHookError` (code
-`invitation_hook_failed`, with `accountId`, `invitationId` and `cause`): the account and the
-acceptance stand, and no session is issued. Run your logic again from `invitations.get(id)`. If
-the audit sink refuses `invitation.accepted`, the call throws the sink's error before `onAccepted`
-runs. If the policy source throws, it does so after `onAccepted`, and the call throws that error.
-In both cases the account and the acceptance stand, no session is issued, and you run your logic
-again from `invitations.get(id)`.
+`invitation_hook_failed`, with `accountId`, `invitationId` and `cause`). Any other error after the
+accept is stored (the audit sink, the policy source or the sign-in of a new account) reaches the
+caller unchanged. In both cases the account and the acceptance stand, and `accept` issues no
+session. If the audit sink refuses `account.created` or `invitation.accepted`, `onAccepted` did not
+run. In every such case, run your logic again from `invitations.get(id)`.
 
 An account is created at the first e-mail sign-in (code or link) if `createAccountOnFirstSignIn`
 is true or the address has an open invitation. The sign-in accepts no invitation: the person
