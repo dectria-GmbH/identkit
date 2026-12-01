@@ -330,6 +330,79 @@ export function runDeviceReuseCases(name: string, store: () => IdentkitStore) {
     );
   });
 
+  it(`create reports its own failure when the rollback cannot read an ended session against ${name}`, async () => {
+    const inner = store();
+    let armed = false;
+    let attempts = 0;
+    let readFails = false;
+    const flaky: IdentkitStore = {
+      ...inner,
+      sessions: {
+        ...inner.sessions,
+        revoke: async (id, at, reason) => {
+          if (reason === "rolled_back" && armed) {
+            attempts += 1;
+            if (attempts === 1) throw new Error("store down");
+            // Between the two attempts, another call ended the session.
+            armed = false;
+            await inner.sessions.revoke(id, at, "signed_out");
+            readFails = true;
+            return false;
+          }
+          return inner.sessions.revoke(id, at, reason);
+        },
+        findById: async (id) => {
+          if (readFails) {
+            readFails = false;
+            throw new Error("read down");
+          }
+          return inner.sessions.findById(id);
+        },
+      },
+    };
+    const t = setup({ store: flaky, devices: { endSourceSession: false } });
+    const user = await t.signIn(`reuse-rollback-read-${unique()}@example.org`);
+    const emit = t.audit.emit.bind(t.audit);
+    let refused: string | null = null;
+    t.audit.emit = (event) => {
+      if (event.type === refused) throw new Error("sink down");
+      return emit(event);
+    };
+    const arm = () => {
+      armed = true;
+      attempts = 0;
+    };
+
+    // The sink refuses device_session.created.
+    const first = unique();
+    refused = "device_session.created";
+    arm();
+    await expect(
+      t.ik.devices.create({ sessionToken: user.token, deviceId: first }),
+    ).rejects.toBeInstanceOf(OperationRolledBackError);
+    expect(attempts).toBe(2);
+    expect(readFails).toBe(false);
+    refused = null;
+    expect((await t.ik.devices.list(user.account.id)).map((s) => s.device.id)).not.toContain(first);
+
+    // The sink refuses session.revoked of the replaced session.
+    const second = unique();
+    expect((await t.ik.devices.create({ sessionToken: user.token, deviceId: second })).status).toBe(
+      "created",
+    );
+    refused = "session.revoked";
+    arm();
+    await expect(
+      t.ik.devices.create({ sessionToken: user.token, deviceId: second }),
+    ).rejects.toThrow("sink down");
+    expect(attempts).toBe(2);
+    expect(readFails).toBe(false);
+    refused = null;
+    expect((await t.ik.devices.list(user.account.id)).map((s) => s.device.id)).not.toContain(
+      second,
+    );
+  });
+
   it(`create records the revoked sessions when its rollback fails or loses its reply against ${name}`, async () => {
     const inner = store();
     let failures = 0;

@@ -471,14 +471,16 @@ export function createDevices(
    * attempt fails too, its error goes up and the unusable session stands until its fixed end
    * or the next `create` for the device replaces it. Returns true if this rollback revoked it,
    * also when the first attempt committed and lost its reply (the second then finds the
-   * session revoked as `rolled_back`).
+   * session revoked as `rolled_back`). If the second attempt finds the session ended and the
+   * read of its reason fails, it returns false: the session is ended either way, and `create`
+   * reports its own failure, not the store error of that read.
    */
   async function rollBack(record: SessionRecord): Promise<boolean> {
     try {
       return await ctx.store.sessions.revoke(record.id, clock.now(), "rolled_back");
     } catch {
       if (await ctx.store.sessions.revoke(record.id, clock.now(), "rolled_back")) return true;
-      const stored = await ctx.store.sessions.findById(record.id);
+      const stored = await ctx.store.sessions.findById(record.id).catch(() => null);
       return stored?.revokeReason === "rolled_back";
     }
   }
