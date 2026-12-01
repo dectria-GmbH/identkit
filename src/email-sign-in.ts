@@ -1,7 +1,8 @@
 import type { AccountView } from "./accounts.js";
-import type { SecondFactorMethod } from "./config.js";
+import type { SecondFactorMethod, SignInPolicy } from "./config.js";
 import type { Context } from "./context.js";
 import { normalizeEmail } from "./email.js";
+import { NotConfiguredError } from "./errors.js";
 import { completeFirstFactor } from "./first-factor.js";
 import {
   assertMethodAllowed,
@@ -10,9 +11,18 @@ import {
   type RequestCodeResult,
 } from "./email-otp.js";
 import type { InvitationStore } from "./invitation-records.js";
+import { isRecord } from "./records.js";
 import type { ClientSendLimit } from "./send-limits.js";
 import { accountForSignIn, knownRecipients } from "./sign-in-account.js";
 import type { IssuedSession, SessionInternals } from "./sessions.js";
+import {
+  checkLink,
+  inspectLink,
+  type InspectSignInLinkResult,
+  type RequestSignInLinkResult,
+  type SignInLinkSettings,
+} from "./sign-in-links.js";
+import type { OtpFlowRecord } from "./storage/types.js";
 
 export type EmailSignInResult =
   | ({ status: "signed_in"; account: AccountView; accountCreated: boolean } & IssuedSession)
@@ -50,36 +60,103 @@ export interface EmailSignIn {
   requestCode(input: { email: string; clientKey?: string }): Promise<RequestSignInCodeResult>;
   /** Verifies the code of a flow. A code works once, only for the flow that requested it. */
   verifyCode(input: { flowId: string; code: string }): Promise<EmailSignInResult>;
+  /**
+   * Sends a single-use sign-in link: the same recipient rule, cooldown and client limit as a
+   * code (one sign-in mail per address and cooldown, code or link). Returns no token and no
+   * flow id. Throws `NotConfiguredError` without the option `signInLinks`.
+   */
+  requestLink(input: { email: string; clientKey?: string }): Promise<RequestSignInLinkResult>;
+  /**
+   * Read only: whether the link can be redeemed, and its address, for a page that asks "Sign
+   * in as ...?". Never consumes and never writes.
+   */
+  inspectLink(token: string): Promise<InspectSignInLinkResult>;
+  /**
+   * Redeems a link. The device that calls this gets the session: call it only from a POST that
+   * the person starts. A link works once.
+   */
+  redeemLink(input: { token: string }): Promise<EmailSignInResult>;
+}
+
+/** What e-mail sign-in uses besides the engine. Null members are not configured. */
+export interface EmailSignInParts {
+  clientLimit: ClientSendLimit;
+  /** The invitation store if invitations are configured. */
+  invitations: InvitationStore | null;
+  signInLinks: SignInLinkSettings | null;
 }
 
 export function createEmailSignIn(
   ctx: Context,
   otp: OtpEngine,
   internals: SessionInternals,
-  clientLimit: ClientSendLimit,
-  /** The invitation store if invitations are configured, else null. */
-  invitations: InvitationStore | null,
+  parts: EmailSignInParts,
 ): EmailSignIn {
   const { clock, hasher } = ctx;
+  const { clientLimit, invitations, signInLinks } = parts;
   const toKnownRecipients = knownRecipients(ctx, invitations);
+
+  /**
+   * The per-client send limit, before any account read and any write: the refusal cannot depend
+   * on the account, and a refused request leaves no flow, no send gate and no mail.
+   */
+  async function reserveClient(
+    email: string,
+    clientKey: unknown,
+    purpose: "sign_in" | "sign_in_link",
+  ): Promise<{ status: "rate_limited"; retryAfterSeconds: number } | null> {
+    const limited = await clientLimit.reserve(clientKey);
+    if (limited.status === "reserved") return null;
+    await ctx.emit({
+      type: "otp.send_refused",
+      addressDigest: await hasher.digest("address", email),
+      purpose,
+      reason: "client_limit",
+    });
+    return { status: "rate_limited", retryAfterSeconds: limited.retryAfterSeconds };
+  }
+
+  /** The first factor of a verified code or redeemed link. */
+  async function signInWith(flow: OtpFlowRecord, policy: SignInPolicy): Promise<EmailSignInResult> {
+    const found = await accountForSignIn(
+      ctx,
+      flow.email,
+      policy.createAccountOnFirstSignIn,
+      invitations,
+    );
+    if (!found || found.account.status !== "active") {
+      // Only the holder of a valid code or link reaches this point; the answer stays generic.
+      await ctx.emit({
+        type: "otp.verify_failed",
+        flowId: flow.id,
+        addressDigest: flow.addressDigest,
+        purpose: flow.purpose,
+        reason: found ? "account_disabled" : "no_account",
+      });
+      return { status: "failed", reason: "invalid" };
+    }
+    const { account, created } = found;
+    const result = await completeFirstFactor(ctx, internals, {
+      account,
+      policy,
+      method: "email_otp",
+      stepUp: { method: "email_otp", at: clock.now() },
+    });
+    return result.status === "signed_in" ? { ...result, accountCreated: created } : result;
+  }
+
+  function requireLinks(): SignInLinkSettings {
+    if (!signInLinks) throw new NotConfiguredError("signInLinks");
+    return signInLinks;
+  }
 
   return {
     async requestCode(input) {
       const policy = await ctx.getPolicy();
       assertMethodAllowed(policy.signInMethods, "email_otp");
       const email = normalizeEmail(input.email);
-      // Before any account read and any write: the refusal cannot depend on the account, and a
-      // refused request leaves no flow, no send gate and no mail.
-      const limited = await clientLimit.reserve(input.clientKey);
-      if (limited.status === "refused") {
-        await ctx.emit({
-          type: "otp.send_refused",
-          addressDigest: await hasher.digest("address", email),
-          purpose: "sign_in",
-          reason: "client_limit",
-        });
-        return { status: "rate_limited", retryAfterSeconds: limited.retryAfterSeconds };
-      }
+      const limited = await reserveClient(email, input.clientKey, "sign_in");
+      if (limited) return limited;
       return otp.issue({
         kind: "code",
         gate: "sign_in",
@@ -93,32 +170,44 @@ export function createEmailSignIn(
       assertMethodAllowed(policy.signInMethods, "email_otp");
       const checked = await otp.check({ ...input, purpose: "sign_in", sessionId: null });
       if (checked.status !== "verified") return checked;
+      return signInWith(checked.flow, policy);
+    },
 
-      const found = await accountForSignIn(
-        ctx,
-        checked.flow.email,
-        policy.createAccountOnFirstSignIn,
-        invitations,
-      );
-      if (!found || found.account.status !== "active") {
-        // Only the holder of a valid code reaches this point; the answer stays generic.
-        await ctx.emit({
-          type: "otp.verify_failed",
-          flowId: checked.flow.id,
-          addressDigest: checked.flow.addressDigest,
-          purpose: "sign_in",
-          reason: found ? "account_disabled" : "no_account",
-        });
-        return { status: "failed", reason: "invalid" };
-      }
-      const { account, created } = found;
-      const result = await completeFirstFactor(ctx, internals, {
-        account,
-        policy,
-        method: "email_otp",
-        stepUp: { method: "email_otp", at: clock.now() },
+    async requestLink(input) {
+      const { ttlSeconds } = requireLinks();
+      const policy = await ctx.getPolicy();
+      assertMethodAllowed(policy.signInMethods, "email_otp");
+      const email = normalizeEmail(input.email);
+      const limited = await reserveClient(email, input.clientKey, "sign_in_link");
+      if (limited) return limited;
+      const issued = await otp.issue({
+        kind: "link",
+        gate: "sign_in",
+        email,
+        ttlSeconds,
+        ...(policy.signInMailRecipients === "known" ? { deliver: toKnownRecipients } : {}),
       });
-      return result.status === "signed_in" ? { ...result, accountCreated: created } : result;
+      // No flow id: the link reaches only the mailbox, and no caller can wait for its redeem.
+      if (issued.status === "sent") {
+        return { status: "sent", expiresAt: issued.expiresAt, resendAfter: issued.resendAfter };
+      }
+      if (issued.status === "cooldown") return issued;
+      throw new Error("a sign-in link has no address lock");
+    },
+
+    async inspectLink(token) {
+      requireLinks();
+      return inspectLink(ctx, token);
+    },
+
+    async redeemLink(input) {
+      requireLinks();
+      const policy = await ctx.getPolicy();
+      assertMethodAllowed(policy.signInMethods, "email_otp");
+      const { token } = isRecord(input) ? input : { token: undefined };
+      const checked = await checkLink(ctx, token);
+      if (checked.status !== "verified") return checked;
+      return signInWith(checked.flow, policy);
     },
   };
 }

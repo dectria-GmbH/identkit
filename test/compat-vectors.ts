@@ -430,6 +430,27 @@ export const LATER_DIGESTS: [string, string, string][] = [
     "lone \ud800 surrogate",
     "016257a31f02b97a375fa57b82375067ef2ed17d0e02114b6422254965a24abd",
   ],
+  ["sign-in-link-token", "", "f64e0b7286c87f7db89b61560652d839e7749b9f9fa3090f21fe7c2a483cd559"],
+  [
+    "sign-in-link-token",
+    "123456",
+    "1bfebda2c0cd6d27dd2dd72ca46150132dd77ab597a341917b145bf807d49127",
+  ],
+  [
+    "sign-in-link-token",
+    "person@example.org",
+    "a129dcd757c06b113fc6646a00415cb019ca937d46d957e19b09ec8beb4db002",
+  ],
+  [
+    "sign-in-link-token",
+    "Grüße 🔑 \u0000 end",
+    "98c79adb17efacce8d69a342cf53db569c2040a359bbe01299d13581b3838a89",
+  ],
+  [
+    "sign-in-link-token",
+    "lone \ud800 surrogate",
+    "43ca73835d4de1a041bbb71765863dae128972361ca80746b7ce86c13641705e",
+  ],
 ];
 
 /** [plaintext hex, context, sealed] for createAesGcmSealer({ k1, old }). */

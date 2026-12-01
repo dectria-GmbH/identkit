@@ -8,6 +8,7 @@ import {
   type ApiTokenOptions,
   type DeviceOptions,
   type InvitationOptions,
+  type SignInLinkOptions,
   type JwtOptions,
   type OAuthOptions,
   type OidcOptions,
@@ -103,6 +104,7 @@ export interface SetupOptions {
   agents?: AgentOptions;
   sendLimits?: SendLimitOptions;
   invitations?: InvitationOptions;
+  signInLinks?: SignInLinkOptions;
   /** Give the recording mail sender a `defer` that collects tasks. */
   deferMail?: boolean;
   /** Wraps the hasher, for example to record what it digests. */
@@ -143,6 +145,7 @@ export function setup(options: SetupOptions = {}) {
     ...(options.agents ? { agents: options.agents } : {}),
     ...(options.sendLimits ? { sendLimits: options.sendLimits } : {}),
     ...(options.invitations ? { invitations: options.invitations } : {}),
+    ...(options.signInLinks ? { signInLinks: options.signInLinks } : {}),
   });
   const authenticator = createSoftwareAuthenticator({
     origin: ORIGIN,

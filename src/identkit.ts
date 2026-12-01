@@ -35,6 +35,7 @@ import {
 import { parseInvitationOptions, type InvitationOptions } from "./invitation-records.js";
 import { createInvitations, unconfiguredInvitations, type Invitations } from "./invitations.js";
 import { createPasskeyCore } from "./passkey-core.js";
+import { parseSignInLinkOptions, type SignInLinkOptions } from "./sign-in-links.js";
 import {
   createSendLimits,
   parseSendLimitOptions,
@@ -162,6 +163,13 @@ export interface IdentkitOptions {
    * Apply the migrations (PostgreSQL 0010 and 0011, D1 0008) before you deploy this release.
    */
   invitations?: InvitationOptions;
+  /**
+   * Single-use sign-in links by e-mail, next to codes. Needs `mail.sendSignInLink`;
+   * `createIdentkit` throws `NotConfiguredError` if it is missing, and `InvalidArgumentError`
+   * for invalid options. Without this option, `requestLink`, `inspectLink` and `redeemLink`
+   * throw `NotConfiguredError`. Deploy this release to every instance before you set it.
+   */
+  signInLinks?: SignInLinkOptions;
 }
 
 export interface Identkit {
@@ -275,6 +283,10 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
     : null;
   const devices = deviceSettings ? createDevices(ctx, internals, deviceSettings) : null;
   const agents = agentSettings ? createAgents(ctx, sessions, agentSettings) : null;
+  const signInLinks = options.signInLinks ? parseSignInLinkOptions(options.signInLinks) : null;
+  if (signInLinks && !ctx.mail.sendSignInLink) {
+    throw new NotConfiguredError("mail.sendSignInLink");
+  }
   const invitations = invitationSettings
     ? createInvitations(ctx, internals, invitationLimit, invitationSettings)
     : null;
@@ -283,13 +295,11 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
     : null;
 
   return {
-    emailSignIn: createEmailSignIn(
-      ctx,
-      otp,
-      internals,
+    emailSignIn: createEmailSignIn(ctx, otp, internals, {
       clientLimit,
-      invitations ? (ctx.store.invitations ?? null) : null,
-    ),
+      invitations: invitations ? (ctx.store.invitations ?? null) : null,
+      signInLinks,
+    }),
     passkeys: createPasskeys(ctx, core, sessions, internals),
     stepUp: createStepUp(ctx, otp, core, totpEngine, internals),
     sessions,

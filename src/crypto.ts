@@ -35,7 +35,8 @@ export type HashPurpose =
   | "agent-token"
   | "agent-jwt-binding"
   | "send-client-key"
-  | "invitation-token";
+  | "invitation-token"
+  | "sign-in-link-token";
 
 /**
  * Computes keyed one-way hashes of secrets and identifiers. identkit stores only these

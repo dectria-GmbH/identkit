@@ -2,7 +2,7 @@ import { addSeconds, secondsUntil } from "./clock.js";
 import type { Context } from "./context.js";
 import { digestsEqual, randomId, randomNumericCode, randomToken, OTP_DIGITS } from "./crypto.js";
 import { normalizeEmail } from "./email.js";
-import { MethodNotAllowedError } from "./errors.js";
+import { MethodNotAllowedError, NotConfiguredError } from "./errors.js";
 import type { OtpFlowRecord, OtpPurpose } from "./storage/types.js";
 
 export type RequestCodeResult =
@@ -32,15 +32,27 @@ export type Delivery = (address: {
 
 /**
  * What the engine issues. `gate` names the send cooldown (`<gate>:<address digest>`) and, for a
- * code, the flow purpose.
+ * code, the flow purpose. A link shares the cooldown of the sign-in code.
  */
 export type IssueInput =
   /** Sign-in code: no session; `deliver` with the recipient policy `known`. */
   | { kind: "code"; gate: "sign_in"; email: string; deliver?: Delivery }
   /** Step-up code: bound to the live session. */
-  | { kind: "code"; gate: "step_up"; email: string; sessionId: string };
+  | { kind: "code"; gate: "step_up"; email: string; sessionId: string }
+  /** Sign-in link: single use, no address lock; `deliver` with the recipient policy `known`. */
+  | { kind: "link"; gate: "sign_in"; email: string; ttlSeconds: number; deliver?: Delivery };
 
-type CodeMail = Parameters<Context["mail"]["sendCode"]>[0];
+/** The digest of a sign-in link token. It binds the link's id and address. */
+export function signInLinkDigest(
+  ctx: Context,
+  input: { id: string; addressDigest: string; secret: string },
+): Promise<string> {
+  return ctx.hasher.digest(
+    "sign-in-link-token",
+    [input.id, "sign_in_link", input.addressDigest, input.secret].join("\u0000"),
+  );
+}
+
 type FlowEvent = { flowId: string; addressDigest: string; purpose: OtpPurpose };
 
 export interface OtpEngine {
@@ -51,6 +63,16 @@ export interface OtpEngine {
     purpose: OtpPurpose;
     sessionId: string | null;
   }): Promise<CheckCodeResult>;
+}
+
+/** True if the sender took the mail; a sender error, also a synchronous one, is false. */
+async function trySend(send: () => Promise<void>): Promise<boolean> {
+  try {
+    await send();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -86,16 +108,6 @@ export function createOtpEngine(ctx: Context): OtpEngine {
     return { status: "failed", reason };
   }
 
-  /** True if the sender took the mail; a sender error, also a synchronous one, is false. */
-  async function trySend(message: CodeMail): Promise<boolean> {
-    try {
-      await mail.sendCode(message);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
   /**
    * The send of the recipient policy `known`. The answer must not show whether a mail went out.
    * With `mail.defer`, the outcome event is recorded first (a throwing sink defers nothing for
@@ -103,7 +115,7 @@ export function createOtpEngine(ctx: Context): OtpEngine {
    * sender is awaited, and its error becomes `otp.send_failed` instead of `otp.sent`.
    */
   async function sendToKnownRecipient(
-    message: CodeMail,
+    send: () => Promise<void>,
     event: FlowEvent,
     decision: "send" | "not_eligible",
   ): Promise<void> {
@@ -117,27 +129,36 @@ export function createOtpEngine(ctx: Context): OtpEngine {
       mail.defer(async () => {
         if (ran) return;
         ran = true;
-        if (decision === "send" && !(await trySend(message))) {
+        if (decision === "send" && !(await trySend(send))) {
           // Runs after the response: a sink error here has no caller to reach.
           await ctx.emit({ type: "otp.send_failed", ...event }).catch(() => undefined);
         }
       });
       return;
     }
-    if (decision === "send" && !(await trySend(message))) {
+    if (decision === "send" && !(await trySend(send))) {
       await ctx.emit({ type: "otp.send_failed", ...event });
       return;
     }
     await ctx.emit(outcome);
   }
 
+  function sendSignInLink(message: { to: string; token: string; expiresInMinutes: number }) {
+    if (!mail.sendSignInLink) throw new NotConfiguredError("mail.sendSignInLink");
+    return mail.sendSignInLink(message);
+  }
+
   async function issue(input: IssueInput): Promise<RequestCodeResult> {
     const email = normalizeEmail(input.email);
     const addressDigest = await hasher.digest("address", email);
     const now = clock.now();
-    const purpose: OtpPurpose = input.gate;
+    const link = input.kind === "link";
+    const purpose: OtpPurpose = link ? "sign_in_link" : input.gate;
 
-    const lockedUntil = await store.throttle.peek(throttleKey(purpose, addressDigest), now);
+    // Codes only: a 6-digit code can be guessed, a 256-bit link cannot.
+    const lockedUntil = link
+      ? null
+      : await store.throttle.peek(throttleKey(purpose, addressDigest), now);
     if (lockedUntil) {
       await ctx.emit({ type: "otp.send_refused", addressDigest, purpose, reason: "locked" });
       return { status: "locked", retryAfterSeconds: secondsUntil(now, lockedUntil) };
@@ -158,36 +179,38 @@ export function createOtpEngine(ctx: Context): OtpEngine {
 
     await store.otp.supersedeOpen(addressDigest, purpose, now);
     // A flow without a mail stores the digest of a random 256-bit value: no code verifies it.
-    const code = decision === "send" ? randomNumericCode() : randomToken();
+    const secret = decision === "send" && !link ? randomNumericCode() : randomToken();
     const base = {
       id: randomId(),
       purpose,
       addressDigest,
       sessionId: input.gate === "step_up" ? input.sessionId : null,
     };
+    const ttlSeconds = link ? input.ttlSeconds : rules.codeTtlSeconds;
     const flow: OtpFlowRecord = {
       ...base,
       email,
-      codeDigest: await codeDigest(base, code),
+      codeDigest: link
+        ? await signInLinkDigest(ctx, { id: base.id, addressDigest, secret })
+        : await codeDigest(base, secret),
       createdAt: now,
-      expiresAt: addSeconds(now, rules.codeTtlSeconds),
+      expiresAt: addSeconds(now, ttlSeconds),
       attempts: 0,
-      maxAttempts: rules.maxAttemptsPerCode,
+      // A link: the attempt counter counts redemptions, so one makes it single use.
+      maxAttempts: link ? 1 : rules.maxAttemptsPerCode,
       consumedAt: null,
       supersededAt: null,
     };
     await store.otp.insert(flow);
-    const message = {
-      to: email,
-      code,
-      purpose,
-      expiresInMinutes: Math.floor(rules.codeTtlSeconds / 60),
-    };
+    const expiresInMinutes = Math.floor(ttlSeconds / 60);
+    const send = link
+      ? () => sendSignInLink({ to: email, token: `${flow.id}.${secret}`, expiresInMinutes })
+      : () => mail.sendCode({ to: email, code: secret, purpose: input.gate, expiresInMinutes });
     const event = { flowId: flow.id, addressDigest, purpose };
     if (deliver) {
-      await sendToKnownRecipient(message, event, decision);
+      await sendToKnownRecipient(send, event, decision);
     } else {
-      await mail.sendCode(message);
+      await send();
       await ctx.emit({ type: "otp.sent", ...event });
     }
     return {

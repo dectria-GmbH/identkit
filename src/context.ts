@@ -24,6 +24,8 @@ export interface MailSender {
     purpose: OtpMailPurpose;
     expiresInMinutes: number;
   }): Promise<void>;
+  /** Required with the option `signInLinks`. Mails a single-use sign-in link. */
+  sendSignInLink?(message: { to: string; token: string; expiresInMinutes: number }): Promise<void>;
   /** Required with the option `invitations`. Mails the invitation's link. */
   sendInvitation?(message: {
     to: string;
@@ -32,15 +34,15 @@ export interface MailSender {
     expiresAt: Date;
   }): Promise<void>;
   /**
-   * Optional. Keeps `task` and starts it one macrotask after the handler returns: collect the
-   * tasks of a request, then pass them to `ctx.waitUntil` behind `scheduler.wait(0)` in a Worker,
-   * or to `setImmediate` in Node. Starting `task` inside `defer` breaks the purpose:
-   * the response time then shows whether a mail went out. identkit uses it only for sign-in
-   * codes with the policy `signInMailRecipients: "known"`, and ignores it otherwise; `otp.sent`
-   * then means "accepted for delivery". `task` never throws (a sender error becomes the event
-   * `otp.send_failed`) and sends at most once. Tasks run in no fixed order: a superseded code can
-   * arrive after the newer one (only the newest works). A task that never runs (the process ends
-   * first) loses the mail silently; use a durable queue if that matters.
+   * Optional. Keeps `task` and starts it one macrotask after the handler returns: collect the tasks
+   * of a request, then pass them to `ctx.waitUntil` behind `scheduler.wait(0)` in a Worker, or to
+   * `setImmediate` in Node. Starting `task` inside `defer` breaks the purpose: the response time
+   * then shows whether a mail went out. identkit uses it only for sign-in codes and links with the
+   * policy `signInMailRecipients: "known"`, and ignores it otherwise; `otp.sent` then means
+   * "accepted for delivery". `task` never throws (a sender error becomes the event
+   * `otp.send_failed`) and sends at most once. Tasks run in no fixed order: a superseded code or
+   * link can arrive after the newer one (only the newest works). A task that never runs (the
+   * process ends first) loses the mail silently; use a durable queue if that matters.
    */
   defer?(task: () => Promise<void>): void;
 }

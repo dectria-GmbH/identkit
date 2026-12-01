@@ -99,6 +99,12 @@ export {
   type InvitationView,
 } from "./invitation-records.js";
 export type { AcceptForSessionResult, AcceptInvitationResult } from "./invitation-accept.js";
+export {
+  signInLinkOptionsSchema,
+  type InspectSignInLinkResult,
+  type RequestSignInLinkResult,
+  type SignInLinkOptions,
+} from "./sign-in-links.js";
 export type {
   CreateInvitationResult,
   InspectInvitationResult,

@@ -149,8 +149,16 @@ export interface SentInvitation {
   expiresAt: Date;
 }
 
+export interface SentSignInLink {
+  to: string;
+  token: string;
+  expiresInMinutes: number;
+}
+
 export interface RecordingMailSender extends MailSender {
   sent: SentCode[];
+  /** Sign-in link mails, oldest first. */
+  links: SentSignInLink[];
   /** Invitation mails, oldest first. */
   invitations: SentInvitation[];
   last(): SentCode | undefined;
@@ -171,14 +179,20 @@ export interface RecordingMailSender extends MailSender {
  */
 export function createRecordingMailSender(options: { defer?: boolean } = {}): RecordingMailSender {
   const sent: SentCode[] = [];
+  const links: SentSignInLink[] = [];
   const invitations: SentInvitation[] = [];
   const pending: (() => Promise<void>)[] = [];
   return {
     sent,
+    links,
     invitations,
     pending,
     sendCode: (message) => {
       sent.push({ ...message });
+      return Promise.resolve();
+    },
+    sendSignInLink: (message) => {
+      links.push({ ...message });
       return Promise.resolve();
     },
     sendInvitation: (message) => {
