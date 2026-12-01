@@ -738,7 +738,8 @@ device (see "Not built").
 
 Mail scanners: a scanner that only fetches the page changes nothing. A scanner that runs scripts
 and clicks the button redeems the link, and the scanner's client gets a live session for the
-account, as with an invitation. The person then requests a new link.
+account, or a pending second-factor step if the account has one, as with an invitation. The
+person then requests a new link.
 
 Rules that differ from codes:
 
@@ -807,7 +808,9 @@ throws `NotConfiguredError`.
 `create` answers `created`, `account_exists` (with `existingAccounts: "refuse"` and an account
 for the address), `already_open` (an open invitation for this address and `ref` exists; use
 `resend`) or `rate_limited`. If the mail throws, the call throws and the invitation stays open;
-`resend` sends it after the cooldown.
+`resend` sends it after the cooldown. If the open invitation of the address changes twice during
+the call, it throws `InvitationChangedError` (code `invitation_changed`) and creates nothing;
+call `create` again.
 
 `existingAccounts` decides only what `create` does with an address that has an account:
 `refuse` answers `account_exists`; `sign_in_required` creates the invitation, and its `accept`
@@ -866,7 +869,8 @@ won, after the event `invitation.accepted`. It runs before the sign-in, so a rol
 counts in `isPrivilegedAccount`. If it throws, the call throws `InvitationHookError` (code
 `invitation_hook_failed`, with `accountId`, `invitationId` and `cause`): the account and the
 acceptance stand, and no session is issued. Run your logic again from `invitations.get(id)`. The
-same holds if the audit sink refuses `invitation.accepted`.
+same holds if the audit sink refuses `invitation.accepted`, or if the policy source throws after
+the accept.
 
 An account is created at the first e-mail sign-in (code or link) if `createAccountOnFirstSignIn`
 is true or the address has an open invitation. The sign-in accepts no invitation: the person
