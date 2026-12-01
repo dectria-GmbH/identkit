@@ -60,7 +60,7 @@ function brokenAgentStore() {
   return { store, broken };
 }
 
-describe("A4: accounts.disable revokes agents", () => {
+describe("accounts.disable revokes agents", () => {
   it("disable revokes every agent of the account and records it; a re-enable brings none back", async () => {
     const t = setup({ agents: agentOptions });
     const user = await t.signIn("disable-agents@example.org");

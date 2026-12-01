@@ -191,7 +191,7 @@ describe("agents: create and validate", () => {
     expect(await t.ik.agents.list(user.account.id)).toHaveLength(1);
   });
 
-  it("A1: create needs a fresh step-up by an allowed method", async () => {
+  it("create needs a fresh step-up by an allowed method", async () => {
     const t = agentSetup({ agents: { stepUpMethods: ["email_otp", "passkey"] } });
     const user = await principal(t);
     const input = { name: "n", scopes: ["jobs:read"], expiresInDays: 7 };
@@ -221,7 +221,7 @@ describe("agents: create and validate", () => {
     expect(t.audit.ofType("agent.created")).toEqual([]);
   });
 
-  it("A1: requireStepUp false needs only a live session", async () => {
+  it("requireStepUp false needs only a live session", async () => {
     const t = agentSetup({ agents: { requireStepUp: false } });
     const user = await principal(t);
     const bare = await sessionWithoutStepUp(t, user.account.id);
@@ -230,7 +230,7 @@ describe("agents: create and validate", () => {
     expect((await t.ik.agents.validate(result.token)).status).toBe("valid");
   });
 
-  it("A2: an agent token is not an API token or a session, and the reverse", async () => {
+  it("an agent token is not an API token or a session, and the reverse", async () => {
     const t = agentSetup({ apiTokens: { prefix: "pat_", allowedScopes: ["jobs:read"] } });
     const user = await principal(t);
     const agent = await created(t, user.token);
@@ -272,7 +272,7 @@ describe("agents: create and validate", () => {
     ).toEqual({ status: "no_session" });
   });
 
-  it("A3: scopes outside allowedScopes throw; scopes removed later are dropped at validate", async () => {
+  it("scopes outside allowedScopes throw; scopes removed later are dropped at validate", async () => {
     const hashKey = new Uint8Array(randomBytes(32));
     const store = createMemoryStore();
     const t = agentSetup({ store, hashKey });
@@ -311,7 +311,7 @@ describe("agents: create and validate", () => {
     });
   });
 
-  it("A5: a revoked or expired agent is refused", async () => {
+  it("a revoked or expired agent is refused", async () => {
     const t = agentSetup();
     const user = await principal(t);
     const kept = await created(t, user.token, { expiresInDays: 1 });
@@ -335,7 +335,7 @@ describe("agents: create and validate", () => {
     });
   });
 
-  it("A7: an account cannot revoke another account's agent", async () => {
+  it("an account cannot revoke another account's agent", async () => {
     const t = agentSetup();
     const a = await principal(t);
     const b = await principal(t);
@@ -355,7 +355,7 @@ describe("agents: create and validate", () => {
     ).toEqual({ status: "not_found" });
   });
 
-  it("A9: the stored digest is keyed; a legacy import needs acceptLegacyDigests", async () => {
+  it("the stored digest is keyed; a legacy import needs acceptLegacyDigests", async () => {
     const t = agentSetup();
     const user = await principal(t);
     const agent = await created(t, user.token);
@@ -376,7 +376,7 @@ describe("agents: create and validate", () => {
     ).rejects.toThrow(new NotConfiguredError("agents.acceptLegacyDigests"));
   });
 
-  it("A10: a stored row matches only by the digest of its own algorithm", async () => {
+  it("a stored row matches only by the digest of its own algorithm", async () => {
     const t = agentSetup({ agents: { acceptLegacyDigests: true } });
     const user = await principal(t);
     const token = `agt_${randomBytes(32).toString("base64url")}`;
@@ -407,7 +407,7 @@ describe("agents: create and validate", () => {
     expect(await t.ik.agents.validate(token)).toEqual({ status: "refused", reason: "unknown" });
   });
 
-  it("A11: hostile names throw", async () => {
+  it("hostile names throw", async () => {
     const t = agentSetup();
     const user = await principal(t);
     for (const name of ["evil‮txt.exe", "nul\u0000byte", "   ", "ㅤ⠀", "x".repeat(65)]) {
@@ -423,7 +423,7 @@ describe("agents: create and validate", () => {
     expect(await t.ik.agents.list(user.account.id)).toEqual([]);
   });
 
-  it("A12: a refused agent.created rolls the agent back", async () => {
+  it("a refused agent.created rolls the agent back", async () => {
     const t = agentSetup();
     const user = await principal(t);
     const sinkDown = new Error("sink down");
@@ -454,7 +454,7 @@ describe("agents: create and validate", () => {
     expect(await t.ik.agents.list(user.account.id, { includeEnded: true })).toEqual([]);
   });
 
-  it("A14: no token, digest, name or ref reaches an event or an error message", async () => {
+  it("no token, digest, name or ref reaches an event or an error message", async () => {
     const t = agentSetup({ agents: { acceptLegacyDigests: true } });
     const user = await principal(t);
     const secretName = "name-7f3a9c";
@@ -1025,7 +1025,7 @@ describe("agents: import and purge", () => {
     });
   });
 
-  it("A13: an import never brings a revoked agent back", async () => {
+  it("an import never brings a revoked agent back", async () => {
     const t = agentSetup();
     const user = await principal(t);
     const input = {

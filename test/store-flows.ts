@@ -390,7 +390,7 @@ export function runStoreFlows(name: string, store: () => IdentkitStore) {
       },
     });
     const user = await t.signIn(`flows-agents-${randomBytes(4).toString("hex")}@example.org`);
-    // A6: the cap holds under parallel creates.
+    // The cap holds under parallel creates.
     const results = await Promise.all(
       Array.from({ length: 30 }, () =>
         t.ik.agents.create({
@@ -414,7 +414,7 @@ export function runStoreFlows(name: string, store: () => IdentkitStore) {
     });
     expect(t.audit.ofType("agent.used")).toHaveLength(1);
 
-    // A8: of parallel rotations one wins, and only its token validates.
+    // Of parallel rotations one wins, and only its token validates.
     const rotations = await Promise.all(
       Array.from({ length: 10 }, () =>
         t.ik.agents.rotateToken({ sessionToken: user.token, agentId: first.agent.id }),

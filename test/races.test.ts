@@ -1159,7 +1159,7 @@ function heldAdmit() {
 describe("agent races", () => {
   const agents = { prefix: "agt_", allowedScopes: ["jobs:read"] };
 
-  it("A6: 30 parallel creates with a cap of 20 leave exactly 20 agents", async () => {
+  it("30 parallel creates with a cap of 20 leave exactly 20 agents", async () => {
     const t = setup({ agents });
     const user = await t.signIn("race-agents@example.org");
     const results = await Promise.all(
@@ -1177,7 +1177,7 @@ describe("agent races", () => {
     expect(await t.ik.agents.list(user.account.id, { limit: 100 })).toHaveLength(20);
   });
 
-  it("A8: 10 parallel rotations leave one token; only the winner's token validates", async () => {
+  it("10 parallel rotations leave one token; only the winner's token validates", async () => {
     const t = setup({ agents });
     const user = await t.signIn("race-rotate@example.org");
     const agent = await t.ik.agents.create({
