@@ -83,11 +83,15 @@ describe("sign-in links: configuration", () => {
     }
   });
 
-  it("requestLink throws MethodNotAllowedError if the policy does not allow e-mail", async () => {
-    const t = linkSetup({ policy: { ...emailFirstPolicy, signInMethods: ["passkey"] } });
+  it("link calls throw MethodNotAllowedError if the policy does not allow e-mail", async () => {
+    const t = linkSetup();
+    const { token } = await t.linkFor(newAddress());
+    t.policy.current = { ...emailFirstPolicy, signInMethods: ["passkey"] };
     await expect(t.ik.emailSignIn.requestLink({ email: newAddress() })).rejects.toThrow(
       "method not allowed",
     );
+    await expect(t.ik.emailSignIn.inspectLink(token)).rejects.toThrow("method not allowed");
+    await expect(t.ik.emailSignIn.redeemLink({ token })).rejects.toThrow("method not allowed");
   });
 });
 

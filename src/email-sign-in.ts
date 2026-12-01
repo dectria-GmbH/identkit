@@ -68,7 +68,8 @@ export interface EmailSignIn {
   requestLink(input: { email: string; clientKey?: string }): Promise<RequestSignInLinkResult>;
   /**
    * Read only: whether the link can be redeemed, and its address, for a page that asks "Sign
-   * in as ...?". Never consumes and never writes.
+   * in as ...?". Never consumes and never writes. Without `email_otp` in the policy it throws
+   * `MethodNotAllowedError`, as `redeemLink` does.
    */
   inspectLink(token: string): Promise<InspectSignInLinkResult>;
   /**
@@ -188,6 +189,8 @@ export function createEmailSignIn(
 
     async inspectLink(token) {
       requireLinks();
+      const policy = await ctx.getPolicy();
+      assertMethodAllowed(policy.signInMethods, "email_otp");
       return inspectLink(ctx, token);
     },
 
