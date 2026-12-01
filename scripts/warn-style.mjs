@@ -4,26 +4,34 @@
 // - a review id in a test name or a comment in src/ or test/ ("review r2", "of the review",
 //   "Probe P1", "R3-N1", or a test name that starts with an id such as "M1:" or "row 4:").
 //
-// Usage: node scripts/warn-style.mjs [base]. It compares `base` (default origin/main) with the
-// working tree. In GitHub Actions each finding is a warning annotation on its line.
+// Usage: node scripts/warn-style.mjs [--raw] [base]. It compares `base` (default origin/main) with
+// the working tree. Each finding is a GitHub Actions warning annotation on its line.
 import { spawnSync } from "node:child_process";
 
 const MAX_WIDTH = 100;
 const PATHS = ["src", "test", "README.md", ":(exclude)src/d1/migrations-sql.ts"];
+// Lines longer than this are only counted as long; the pattern checks skip them.
+const MAX_SCAN = 10_000;
 const REVIEW_ID = /[Rr]eview (r[0-9]|row|list)|of the review|Probe P[0-9]|\bR[0-9]+-[LMN][0-9]+\b/;
-const ID_TEST_NAME =
-  /\b(it|test|describe)(\.each\(.*\))?\(\s*["'`]([A-Z]{1,2}[0-9]+[a-z]?|row [0-9]+)[:,]/;
+// `it(`, `test(` or `describe(`, also with `.each(...)` whose arguments nest parentheses one
+// level deep. The alternatives cannot overlap, so a failed match costs linear time.
+const TEST_NAME = /\b(it|test|describe)(\.each\((?:[^()]|\([^()]*\))*\))?\(\s*["'`]/;
+const ID_TEST_NAME = new RegExp(`${TEST_NAME.source}([A-Z]{1,2}[0-9]+[a-z]?|row [0-9]+)[:,]`);
 const COMMENT = /^\s*(\/\/|\/\*|\*)/;
-const TEST_NAME = /\b(it|test|describe)(\.each\(.*\))?\(\s*["'`]/;
 
-const inActions = process.env.GITHUB_ACTIONS === "true";
+const args = process.argv.slice(2);
+// Raw output only on request or when neither GitHub Actions nor another CI is detected.
+const rawOutput =
+  args.includes("--raw") ||
+  (process.env.GITHUB_ACTIONS === undefined && process.env.CI === undefined);
 
-// The GitHub Actions runner reads every output line for workflow commands, in more than one
-// format, so escaping alone cannot make untrusted text safe. In GitHub Actions this script prints
-// fixed text only: never git's stderr, a spawn error message or the base argument. The one
-// untrusted value it prints there is the file path in the `file=` property of a warning; that
-// path is escaped as a property, and each "##[" in it is broken up. Outside GitHub Actions the
-// script prints all of it unchanged, for debugging.
+// A CI runner reads every output line for workflow commands, in more than one format. So in safe
+// mode, the default, this script prints fixed text only: never git's stderr, a spawn error message
+// or the base argument. The one untrusted value it prints is the file path in the `file=` property
+// of a warning. Property escaping makes it safe: the runner parses a line that starts with "::" as
+// that command first, and the escaping keeps the path inside its property. Each "##[" in the path
+// is also broken up, as a defence if the runner changes its parsers. Raw output prints all of it
+// unchanged, for local debugging.
 const escapeProperty = (text) =>
   String(text)
     .replaceAll("%", "%25")
@@ -35,18 +43,18 @@ const escapeProperty = (text) =>
 
 /** Prints one finding; `message` is fixed text from `findingsOf`. */
 function warn(file, line, message) {
-  if (inActions) console.log(`::warning file=${escapeProperty(file)},line=${line}::${message}`);
+  if (!rawOutput) console.log(`::warning file=${escapeProperty(file)},line=${line}::${message}`);
   else console.log(`${file}:${line}: ${message}`);
 }
 
-/** Prints a note: fixed text as a warning annotation in GitHub Actions, `local` elsewhere. */
+/** Prints a note: fixed text as a warning annotation, or `local` in raw output. */
 function note(fixed, local = fixed) {
-  console.log(inActions ? `::warning::${fixed}` : local);
+  console.log(rawOutput ? local : `::warning::${fixed}`);
 }
 
-/** Prints a log line: fixed text in GitHub Actions, `local` elsewhere. */
+/** Prints a log line: fixed text, or `local` in raw output. */
 function log(fixed, local = fixed) {
-  console.log(inActions ? fixed : local);
+  console.log(rawOutput ? local : fixed);
 }
 
 /** A Node error code or signal name, printed only when it has the expected shape. */
@@ -59,7 +67,7 @@ function findingsOf(file, text) {
   const width = [...text].length;
   const tableRow = file === "README.md" && text.trimStart().startsWith("|");
   if (width > MAX_WIDTH && !tableRow) found.push(`line is ${width} characters, over ${MAX_WIDTH}`);
-  const code = file.startsWith("src/") || file.startsWith("test/");
+  const code = (file.startsWith("src/") || file.startsWith("test/")) && width <= MAX_SCAN;
   if (code && (COMMENT.test(text) || TEST_NAME.test(text)) && REVIEW_ID.test(text)) {
     found.push("review id in a test name or comment; name the behaviour instead");
   } else if (code && ID_TEST_NAME.test(text)) {
@@ -131,7 +139,7 @@ function addedLines(diff) {
 }
 
 function main() {
-  const base = process.argv[2] ?? "origin/main";
+  const base = args.find((arg) => arg !== "--raw") ?? "origin/main";
   if (base.startsWith("-")) {
     const message = "style warnings skipped: the base looks like an option";
     note(message, `${message}: ${base}`);
