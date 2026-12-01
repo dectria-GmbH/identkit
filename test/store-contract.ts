@@ -2304,37 +2304,41 @@ export function runStoreContract(
         ).toBe(true);
       });
 
-      it("insertInvitedAccount without a required invitation and a concurrent end never creates the account after a committed end", async () => {
-        const store = await factory();
-        const invitations = invitationsOf(store);
-        const ended = invitation();
-        expect(await invitations.insert(ended, T0)).toMatchObject({ status: "inserted" });
-        expect(await invitations.end(ended.id, T0, "revoked")).toBe(true);
-        const afterEnd = account(ended.email);
-        expect(await invitations.insertInvitedAccount(afterEnd, T0, null)).toEqual({
-          status: "not_invited",
-        });
-        expect(await store.accounts.findById(afterEnd.id)).toBeNull();
-        for (let round = 0; round < 8; round += 1) {
-          const open = invitation();
-          expect(await invitations.insert(open, T0)).toMatchObject({ status: "inserted" });
-          const candidate = account(open.email);
-          const [wasEnded, result] = await Promise.all([
-            invitations.end(open.id, T0, "revoked"),
-            invitations.insertInvitedAccount(candidate, T0, null),
-          ]);
-          expect(wasEnded).toBe(true);
-          const created = await store.accounts.findById(candidate.id);
-          expect(created !== null).toBe(result.status === "inserted");
-          if (result.status !== "inserted") {
-            expect(result).toEqual({ status: "not_invited" });
-            const later = account(open.email);
-            expect(await invitations.insertInvitedAccount(later, T0, null)).toEqual({
-              status: "not_invited",
-            });
+      it(
+        "insertInvitedAccount without a required invitation and a concurrent end never " +
+          "creates the account after a committed end",
+        async () => {
+          const store = await factory();
+          const invitations = invitationsOf(store);
+          const ended = invitation();
+          expect(await invitations.insert(ended, T0)).toMatchObject({ status: "inserted" });
+          expect(await invitations.end(ended.id, T0, "revoked")).toBe(true);
+          const afterEnd = account(ended.email);
+          expect(await invitations.insertInvitedAccount(afterEnd, T0, null)).toEqual({
+            status: "not_invited",
+          });
+          expect(await store.accounts.findById(afterEnd.id)).toBeNull();
+          for (let round = 0; round < 8; round += 1) {
+            const open = invitation();
+            expect(await invitations.insert(open, T0)).toMatchObject({ status: "inserted" });
+            const candidate = account(open.email);
+            const [wasEnded, result] = await Promise.all([
+              invitations.end(open.id, T0, "revoked"),
+              invitations.insertInvitedAccount(candidate, T0, null),
+            ]);
+            expect(wasEnded).toBe(true);
+            const created = await store.accounts.findById(candidate.id);
+            expect(created !== null).toBe(result.status === "inserted");
+            if (result.status !== "inserted") {
+              expect(result).toEqual({ status: "not_invited" });
+              const later = account(open.email);
+              expect(await invitations.insertInvitedAccount(later, T0, null)).toEqual({
+                status: "not_invited",
+              });
+            }
           }
-        }
-      });
+        },
+      );
 
       it("purge deletes accepted, ended and expired ones up to its limit", async () => {
         const store = await factory();
