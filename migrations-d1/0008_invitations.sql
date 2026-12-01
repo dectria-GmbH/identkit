@@ -29,3 +29,10 @@ CREATE INDEX identkit_invitations_email_idx ON identkit_invitations (email)
   WHERE accepted_at IS NULL AND ended_at IS NULL;
 
 CREATE INDEX identkit_invitations_ref_idx ON identkit_invitations (ref, created_at);
+
+-- One index per end time, so purge finds its rows (accepted, ended or expired) without a scan.
+CREATE INDEX identkit_invitations_accepted_idx ON identkit_invitations (accepted_at);
+
+CREATE INDEX identkit_invitations_ended_idx ON identkit_invitations (ended_at);
+
+CREATE INDEX identkit_invitations_expires_idx ON identkit_invitations (expires_at);
