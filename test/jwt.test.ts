@@ -1199,4 +1199,26 @@ describe("jwt: input snapshot", () => {
     if (result.status !== "issued") throw new Error(result.reason);
     expect(parts(result.token).payload["exp"]).toBe(end / 1000);
   });
+
+  const fakeDates: [string, (end: number) => Date][] = [
+    ["has no Date internal slot", () => Object.create(Date.prototype) as Date],
+    ["is a Proxy of a real Date", (end) => new Proxy(new Date(end), {})],
+    [
+      "has its own getTime on a Date prototype",
+      (end) => Object.create(Date.prototype, { getTime: { value: () => end } }) as Date,
+    ],
+  ];
+
+  it.each(fakeDates)("sign refuses an expiresNotAfter that %s", async (_, fake) => {
+    const t = jwtSetup();
+    const user = await t.signIn();
+    const expiresNotAfter = fake(t.clock.now().getTime() + 120_000);
+    await expect(
+      t.ik.jwt.sign({
+        audience: "service",
+        subject: { accountId: user.account.id },
+        expiresNotAfter,
+      }),
+    ).rejects.toThrow(InvalidArgumentError);
+  });
 });

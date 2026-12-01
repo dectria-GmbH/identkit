@@ -356,6 +356,20 @@ function requireSubjectId(value: unknown, what: string): string {
   return value;
 }
 
+/**
+ * The epoch milliseconds of a Date, read once with Date's own `getTime`, so a subclass cannot
+ * answer differently later. NaN for a value that is not a real Date, also one that only has
+ * `Date.prototype` as its prototype or is a Proxy of a Date.
+ */
+function dateMillis(value: unknown): number {
+  if (!(value instanceof Date)) return Number.NaN;
+  try {
+    return Date.prototype.getTime.call(value);
+  } catch {
+    return Number.NaN;
+  }
+}
+
 const jsonPart = (value: unknown) => toBase64Url(utf8(JSON.stringify(value)));
 
 /** Checks the `jwt` option. Throws before any call is made. */
@@ -748,8 +762,7 @@ export function createJwt(
       const ttlSeconds = ttlFor(rule, ttlInput);
       let notAfterMs = Number.POSITIVE_INFINITY;
       if (notAfter !== undefined) {
-        // Read once, with Date's own getTime: a subclass cannot answer differently later.
-        const ms = notAfter instanceof Date ? Date.prototype.getTime.call(notAfter) : Number.NaN;
+        const ms = dateMillis(notAfter);
         if (!Number.isFinite(ms)) {
           throw new InvalidArgumentError("expiresNotAfter must be a valid Date");
         }
