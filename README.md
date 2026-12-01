@@ -384,8 +384,8 @@ Sessions:
   passkey registration or TOTP enrolment, a `totp.remove` whose factor is gone), so re-run the
   hook with `sessions.revokeAll(error.accountId, error.revokeAllOptions)`. One exception: if
   the error's `tokenRevocationError`, `grantRevocationError` or `agentRevocationError` is set
-  (only `accounts.disable` sets them), call `accounts.disable` again instead; it also runs the hook again (see "Personal
-  API tokens").
+  (only `accounts.disable` sets them), call `accounts.disable` again instead; it also runs the
+  hook again (see "Personal API tokens").
   `revokeAll` is idempotent and calls the hook also when no session was live. Make the hook
   idempotent too. On such a re-run `revokedSessionIds` is empty, because the sessions are already
   revoked: do not depend on it to find the sessions to end.
@@ -1421,15 +1421,15 @@ Calls:
   is an agent token (see "Delegated agents"), checked as `agents.validate` checks it (a refused
   agent is `no_source`), and needs the option `agents` (without it `issue` throws
   `NotConfiguredError` and mints nothing). An agent token mints `sub` (the principal),
-  `act: { sub: <agent id> }` and `agent_token_binding`, without `sid`. Reading an interactive session does not count as
-  activity: it does not extend the idle timeout; a device token counts as used, as at
-  `devices.validate`, and an agent token as at `agents.validate`. `claims` may be a function; it runs after the source check and receives a
-  copy of the source (`kind`, `accountId`, `sessionId`, `device` with `id` and `platform` for a
-  device source, `agent` with `id`, the scopes still in `allowedScopes` and `ref` for an agent
-  source, `expiresAt`), so a claim can name only the source's own session or device. A
-  change to that copy does not change the token's `exp`. If the function awaits I/O, a revoke
-  during that wait still gets a token; that is the same exposure as a revoke one second after
-  `issue`.
+  `act: { sub: <agent id> }` and `agent_token_binding`, without `sid`. Reading an interactive
+  session does not count as activity: it does not extend the idle timeout; a device token counts
+  as used, as at `devices.validate`, and an agent token as at `agents.validate`. `claims` may be
+  a function; it runs after the source check and receives a copy of the source (`kind`,
+  `accountId`, `sessionId`, `device` with `id` and `platform` for a device source, `agent` with
+  `id`, the scopes still in `allowedScopes` and `ref` for an agent source, `expiresAt`), so a
+  claim can name only the source's own session or device. A change to that copy does not change
+  the token's `exp`. If the function awaits I/O, a revoke during that wait still gets a token;
+  that is the same exposure as a revoke one second after `issue`.
 - `sign({ audience, subject, expiresNotAfter?, ttlSeconds?, claims? })` is administrative: it signs
   for a bare subject (`accountId`, and optional `sessionId` and `agentId` of your own system) and
   trusts its caller, like `apiTokens.create`. Authenticate the subject yourself first. The audience
@@ -1567,8 +1567,8 @@ same account.
 ### Audit
 
 `jwt.issued` is recorded for every token from `issue` and `sign`, with `accountId`, `sessionId`
-(if any), `agentId` (if any), `audience`, `keyId`, `jwtId` and `method` (`session`, `device`, `agent` or
-`subject`).
+(if any), `agentId` (if any), `audience`, `keyId`, `jwtId` and `method` (`session`, `device`,
+`agent` or `subject`).
 It never carries the token, its signature or the custom claims. By default it is strict: the
 event goes to the sink before the token is returned, and if the sink refuses it, the call throws
 the sink's error and no token leaves. With `auditIssued: "best_effort"`, a refused event goes to
@@ -1864,9 +1864,10 @@ Calls:
   `maxActivePerAccount` live agents (`limit_reached`; every store checks it atomically, so
   parallel creates never pass it), and the creating session must still be unrevoked and before
   its absolute expiry (else `no_session`; checked in the same atomic step, see "Accounts and
-  sessions"). `id` is your own id (1 to 128 visible ASCII characters), for
-  example to log a decision before the effect (`id_taken` if it exists); default random. `ref`
-  is 1 to 128 visible ASCII characters. `name` follows the API token name rule. Invalid input
+  sessions"). `id` is your own id (1 to 128 visible ASCII characters), for example to log a
+  decision before the effect (`id_taken` if it exists); default random. An id is unique over all
+  accounts, so generate it or put your own namespace in it; never take it from the client.
+  `ref` is 1 to 128 visible ASCII characters. `name` follows the API token name rule. Invalid input
   throws `InvalidArgumentError`. The token comes back once; the store keeps only its HMAC
   (purpose `agent-token`).
 - `validate(token)`: refuses a value of another format (`malformed`) before any digest or read.
@@ -1968,7 +1969,8 @@ not use agents: `accounts.disable` revokes agents in every store that has `agent
 built-in stores all have it. The migration only adds a table, so the previous release runs on
 the new schema. But the previous release does not know agents: if you roll the code back,
 `accounts.disable` in that window revokes no agent. `validate` refuses those agents only while
-the account stays disabled; an `accounts.enable` after the roll forward makes them valid again.
+the account stays disabled: if an operator enables the account again in the store after the roll
+forward, they become valid again.
 After a rollback window, call `agents.revokeAll(accountId)` for every account disabled in it.
 
 ## Identity verification port
@@ -1985,8 +1987,9 @@ nobody. Without `callbackSecret` it signs callbacks with a random secret per ins
 identkit awaits `audit.emit` for every security-relevant event. If the sink throws, the call
 throws, but what identkit wrote before the event stands (three exceptions: `api_token.used`,
 `oauth.token_refreshed` and `agent.used` are best effort, see "Personal API tokens", "OAuth
-authorization server" and "Delegated agents"; `jwt.issued` is best effort only if you choose it, see "JWT issuance"): a refused event undoes no revocation and
-no factor change (see Sessions; only `OperationRolledBackError` means that nothing took effect).
+authorization server" and "Delegated agents"; `jwt.issued` is best effort only if you choose
+it, see "JWT issuance"): a refused event undoes no revocation and no factor change (see
+Sessions; only `OperationRolledBackError` means that nothing took effect).
 `accounts.disable` records `account.disabled` only if the account was still active, so a retry
 does not record it twice; a refused `account.disabled` is then missing. Events carry ids and
 reasons, never a code, token, challenge, key, person key, TOTP secret, sealed secret,
