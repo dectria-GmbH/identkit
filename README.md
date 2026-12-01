@@ -810,7 +810,7 @@ for the address), `already_open` (an open invitation for this address and `ref` 
 `resend`) or `rate_limited`. If the mail throws, the call throws and the invitation stays open;
 `resend` sends it after the cooldown. If the open invitation of the address changes twice during
 the call, it throws `InvitationChangedError` (code `invitation_changed`) and creates nothing;
-call `create` again.
+call `create` again. The failed call still counts against the invitation limits.
 
 `existingAccounts` decides only what `create` does with an address that has an account:
 `refuse` answers `account_exists`; `sign_in_required` creates the invitation, and its `accept`
@@ -868,9 +868,11 @@ The consent step is yours:
 won, after the event `invitation.accepted`. It runs before the sign-in, so a role it grants
 counts in `isPrivilegedAccount`. If it throws, the call throws `InvitationHookError` (code
 `invitation_hook_failed`, with `accountId`, `invitationId` and `cause`): the account and the
-acceptance stand, and no session is issued. Run your logic again from `invitations.get(id)`. The
-same holds if the audit sink refuses `invitation.accepted`, or if the policy source throws after
-the accept.
+acceptance stand, and no session is issued. Run your logic again from `invitations.get(id)`. If
+the audit sink refuses `invitation.accepted`, the call throws the sink's error before `onAccepted`
+runs. If the policy source throws, it does so after `onAccepted`, and the call throws that error.
+In both cases the account and the acceptance stand, no session is issued, and you run your logic
+again from `invitations.get(id)`.
 
 An account is created at the first e-mail sign-in (code or link) if `createAccountOnFirstSignIn`
 is true or the address has an open invitation. The sign-in accepts no invitation: the person
