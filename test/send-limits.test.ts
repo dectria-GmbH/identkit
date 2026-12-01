@@ -77,7 +77,20 @@ describe("send limit per client", () => {
     );
   });
 
-  it("clients at their limit cannot make a fresh client's request answer rate_limited", async () => {
+  it("at the last second of a window retryAfterSeconds is 1; the next window allows", async () => {
+    const t = setup({ sendLimits: { perClient: { max: 1, windowSeconds: 900 } } });
+    const request = (email: string) => t.ik.emailSignIn.requestCode({ email, clientKey: CLIENT });
+    expect((await request("first@example.org")).status).toBe("sent");
+    t.clock.advanceSeconds(899);
+    expect(await request("second@example.org")).toEqual({
+      status: "rate_limited",
+      retryAfterSeconds: 1,
+    });
+    t.clock.advanceSeconds(1);
+    expect((await request("second@example.org")).status).toBe("sent");
+  });
+
+  it("clients at their limit cannot get a fresh client's request refused", async () => {
     const t = setup({ sendLimits: { perClient: { max: 2, windowSeconds: 900 } } });
     let address = 0;
     const request = (clientKey: string) =>
