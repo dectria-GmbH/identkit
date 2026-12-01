@@ -87,6 +87,10 @@ export async function completeFirstFactor(
   const due = await secondFactorDue();
   if (due !== null) return pendingSession(due);
 
+  // If an audit event or a store read fails after a session insert (here, in `pendingSession`
+  // or in the caller), the error goes up and the session stands, unusable: its token was never
+  // returned. It ends at its idle timeout, and no account limit counts it.
+
   const issued = await internals.create({
     accountId: account.id,
     state: "complete",
