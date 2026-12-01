@@ -257,16 +257,26 @@ describe("jwt checkSource and validate refuse the same sources", () => {
     const { flowId, code } = await t.codeFor(email);
     const pending = await t.ik.emailSignIn.verifyCode({ flowId, code });
     if (pending.status !== "second_factor_required") throw new Error(pending.status);
-    const digest = await t.hasher.digest("session-token", pending.pendingToken);
-    const record = await t.store.sessions.findByTokenDigest(digest);
-    if (!record) throw new Error("no pending session");
+    const signedFor = async (sessionToken: string) => {
+      const digest = await t.hasher.digest("session-token", sessionToken);
+      const record = await t.store.sessions.findByTokenDigest(digest);
+      if (!record) throw new Error("no session row");
+      const signed = await t.ik.jwt.sign({
+        audience: AUDIENCE,
+        subject: { accountId: record.accountId, sessionId: record.id },
+      });
+      if (signed.status !== "issued") throw new Error(signed.reason);
+      return signed.token;
+    };
+    // Live control: the same account's complete session passes both checks.
+    expect(await t.ik.sessions.validate(first.token)).not.toBeNull();
+    const complete = await signedFor(first.token);
+    expect(
+      (await t.ik.jwt.verify(complete, { audience: AUDIENCE, checkSource: true })).status,
+    ).toBe("valid");
     expect(await t.ik.sessions.validate(pending.pendingToken)).toBeNull();
-    const signed = await t.ik.jwt.sign({
-      audience: AUDIENCE,
-      subject: { accountId: record.accountId, sessionId: record.id },
-    });
-    if (signed.status !== "issued") throw new Error(signed.reason);
-    expect(await t.ik.jwt.verify(signed.token, { audience: AUDIENCE, checkSource: true })).toEqual({
+    const signed = await signedFor(pending.pendingToken);
+    expect(await t.ik.jwt.verify(signed, { audience: AUDIENCE, checkSource: true })).toEqual({
       status: "refused",
       reason: "source_ended",
     });
