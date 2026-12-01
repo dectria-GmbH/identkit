@@ -6,7 +6,7 @@
 //
 // Usage: node scripts/warn-style.mjs [base]. It compares `base` (default origin/main) with the
 // working tree. In GitHub Actions each finding is a warning annotation on its line.
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 
 const MAX_WIDTH = 100;
 const PATHS = ["src", "test", "README.md", ":(exclude)src/d1/migrations-sql.ts"];
@@ -18,8 +18,9 @@ const TEST_NAME = /\b(it|test|describe)(\.each\(.*\))?\(\s*["'`]/;
 
 const inActions = process.env.GITHUB_ACTIONS === "true";
 
-// Workflow command escaping as GitHub Actions expects, so a path or a base with a newline or a
-// "::" cannot start a command of its own.
+// Workflow command escaping as GitHub Actions expects. In GitHub Actions every line this script
+// prints, git's stderr included, goes through it, so a path, a base or a git message with a
+// newline or a "::" cannot start a command of its own.
 const escapeData = (text) =>
   String(text).replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
 const escapeProperty = (text) => escapeData(text).replaceAll(":", "%3A").replaceAll(",", "%2C");
@@ -38,9 +39,9 @@ function note(message) {
   console.log(inActions ? `::warning::${escapeData(message)}` : message);
 }
 
-/** Prints a log line; in GitHub Actions a newline in it cannot start a workflow command. */
+/** Prints a log line; in GitHub Actions it is one line that does not start with "::". */
 function log(text) {
-  console.log(inActions ? escapeData(text) : text);
+  console.log(inActions ? escapeData(text).replace(/^(\s*):/, "$1%3A") : text);
 }
 
 /** The findings of one added line. */
@@ -126,31 +127,33 @@ function main() {
     note(`style warnings skipped: the base ${base} looks like an option`);
     return;
   }
-  let diff;
-  try {
-    diff = execFileSync(
-      "git",
-      [
-        "-c",
-        "core.quotePath=false",
-        "diff",
-        "-U0",
-        "--no-color",
-        "--no-ext-diff",
-        "--src-prefix=a/",
-        "--dst-prefix=b/",
-        base,
-        "--",
-        ...PATHS,
-      ],
-      { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-    );
-  } catch (error) {
+  const git = spawnSync(
+    "git",
+    [
+      "-c",
+      "core.quotePath=false",
+      "diff",
+      "-U0",
+      "--no-color",
+      "--no-ext-diff",
+      "--src-prefix=a/",
+      "--dst-prefix=b/",
+      base,
+      "--",
+      ...PATHS,
+    ],
+    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  const stderr = (git.stderr ?? "").trimEnd();
+  if (git.error || git.status !== 0) {
     // Warn mode: a missing base is reported, never a failed build.
     note(`style warnings skipped: git diff against ${base} failed`);
-    log(String(error instanceof Error ? error.message : error));
+    log(git.error ? git.error.message : stderr || `git exited with ${git.status ?? git.signal}`);
     return;
   }
+  // Git warnings, for example about line endings, name paths that come from the change.
+  if (stderr) log(stderr);
+  const diff = git.stdout;
   let count = 0;
   for (const { file, line, text } of addedLines(diff)) {
     for (const message of findingsOf(file, text)) {
