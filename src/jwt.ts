@@ -363,7 +363,7 @@ function requireSubjectId(value: unknown, what: string): string {
  */
 function dateMillis(value: unknown): number {
   try {
-    // `instanceof` runs a Proxy's getPrototypeOf trap, which can throw too.
+    // `instanceof` runs a Proxy's getPrototypeOf, which can throw.
     if (!(value instanceof Date)) return Number.NaN;
     return Date.prototype.getTime.call(value);
   } catch {
