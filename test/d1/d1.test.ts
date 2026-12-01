@@ -161,7 +161,7 @@ describe("d1", { timeout: 30_000 }, () => {
     expect(await retiredRows()).toBe(0);
   });
 
-  it("oauth row 28: deleting an account row removes its grants, access tokens and codes", async () => {
+  it("oauth: deleting an account row removes its grants, access tokens and codes", async () => {
     const db = requireDb();
     const result = await oauthRowsAfterAccountDelete(
       requireStore(),

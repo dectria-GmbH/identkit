@@ -410,7 +410,7 @@ describe("jwt: audiences, lifetime and sources", () => {
     expect(result.expiresAt).toEqual(user.session.expiresAt);
   });
 
-  it("throws for a lifetime above maxTtlSeconds", async () => {
+  it("accepts only an integer ttlSeconds up to maxTtlSeconds; the source caps it", async () => {
     const t = jwtSetup();
     const user = await t.signIn();
     await expect(t.issued(user.token, "sync", { ttlSeconds: 3601 })).rejects.toThrow(
@@ -433,7 +433,7 @@ describe("jwt: audiences, lifetime and sources", () => {
     ).rejects.toThrow(InvalidArgumentError);
   });
 
-  it("refuses a source kind that the audience does not list, and sign needs a subject", async () => {
+  it("refuses an unlisted source kind; throws for one that is not configured", async () => {
     const t = jwtSetup();
     const user = await t.signIn();
     expect(

@@ -85,7 +85,7 @@ function refreshRounds() {
   };
   const hold = (size: number) => {
     const all = Promise.withResolvers<void>();
-    // A round can fail with no call waiting at `admit`; the caller sees the error from `settled`.
+    // A round can fail with no call waiting at `admit`; `settled` then throws the error.
     all.promise.catch(() => undefined);
     round = { size, arrived: 0, reads: 0, all };
   };
@@ -93,10 +93,8 @@ function refreshRounds() {
   const settled = (index: number, result: RefreshDeviceSessionResult) => {
     const current = round;
     if (current) {
-      fail(
-        current,
-        `refresh ${index + 1} of ${current.size} settled before it reached admit: ${JSON.stringify(result)}`,
-      );
+      const call = `refresh ${index + 1} of ${current.size}`;
+      fail(current, `${call} settled before it reached admit: ${JSON.stringify(result)}`);
     }
     return result;
   };
@@ -230,7 +228,7 @@ describe("device session refresh", () => {
     expect(await t.ik.devices.validate(winner.token)).not.toBeNull();
   });
 
-  it("refreshes with one token in sequential and mixed orders leave one current token and retire every other answer", async () => {
+  it("any refresh order leaves one current token and retires every other answer", async () => {
     // One by one, each later call reads after the earlier write: it sees the token as previous
     // with an unused current token, so it is a lost-response refresh and wins.
     const orders = { "one by one": Array.from({ length: 10 }, () => 1), mixed: [3, 4, 3] };

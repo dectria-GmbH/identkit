@@ -1,7 +1,7 @@
 /**
- * The security review list of the OAuth server: one `it` per row, named by its number. Each test
- * fails when the defence of its row is turned off at its call site. Row 28 (foreign key
- * cascades) runs in test/d1 and test/postgres, against the database itself.
+ * The defences of the OAuth server, one `it` each. Each test fails when its defence is turned off
+ * at its call site. The foreign key cascades run in test/d1 and test/postgres, against the
+ * database itself.
  */
 import { createHash, randomBytes } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
@@ -134,8 +134,8 @@ function exchangeRound(size: number) {
   return { store, settled };
 }
 
-describe("oauth security review list", () => {
-  it("row 1: a code is exchanged once, also by parallel calls", async () => {
+describe("oauth server defences", () => {
+  it("a code is exchanged once, also by parallel calls", async () => {
     const round = exchangeRound(10);
     const { ik, client, accountId } = await connected({ store: round.store });
     const parallel = await client.authorize(accountId);
@@ -153,7 +153,7 @@ describe("oauth security review list", () => {
     expect(errorOf(await client.exchange(code, verifier))).toBe("invalid_grant");
   });
 
-  it("row 2: a code that comes back after its exchange ends the grant it created", async () => {
+  it("a code that comes back after its exchange ends the grant it created", async () => {
     const { ik, client, accountId, audit } = await connected();
     const { code, verifier } = await client.authorize(accountId);
     const tokens = tokensOf(await client.exchange(code, verifier));
@@ -167,7 +167,7 @@ describe("oauth security review list", () => {
     expect(audit.ofType("oauth.grant_ended").map((e) => e.reason)).toEqual(["code_reuse"]);
   });
 
-  it("row 3: a code of one client does not work for another, and is burned", async () => {
+  it("a code of one client does not work for another, and is burned", async () => {
     const { ik, client, accountId } = await connected();
     const other = await createOAuthTestClient(ik.oauth);
     const { code, verifier } = await client.authorize(accountId);
@@ -176,7 +176,7 @@ describe("oauth security review list", () => {
     expect(await ik.oauth.listGrants(accountId)).toEqual([]);
   });
 
-  it("row 4: S256 only; a wrong verifier burns the code", async () => {
+  it("S256 only; a wrong verifier burns the code", async () => {
     const { ik, client, accountId, audit } = await connected();
     const plain = await ik.oauth.authorize.begin({
       params: await authorizeParams(client.clientId, {
@@ -200,7 +200,7 @@ describe("oauth security review list", () => {
     ]);
   });
 
-  it("row 5: the redirect URI at the token endpoint must equal the authorization's", async () => {
+  it("the redirect URI at the token endpoint must equal the authorization's", async () => {
     const { ik, accountId } = await connected();
     const web = await createOAuthTestClient(ik.oauth, {
       redirectUri: "https://app.example.com:8443/cb",
@@ -238,7 +238,7 @@ describe("oauth security review list", () => {
     ).toBe(200);
   });
 
-  it("row 6: authorization errors never redirect", async () => {
+  it("authorization errors never redirect", async () => {
     const { ik, client, accountId } = await connected();
     const cases = [
       { client_id: "ikc_unknownunknownunknown" },
@@ -258,7 +258,7 @@ describe("oauth security review list", () => {
     }
   });
 
-  it("row 7: redirect URI tricks at registration are refused", async () => {
+  it("redirect URI tricks at registration are refused", async () => {
     const { ik } = oauthSetup();
     const refused = [
       "https://exаmple.com/cb", // Cyrillic a
@@ -338,7 +338,7 @@ describe("oauth security review list", () => {
     expect((await registerWith(open, ["javascript:alert(1)"])).httpStatus).toBe(400);
   });
 
-  it("row 8: a loopback redirect URI ignores only the port; host, scheme, path and query must match", async () => {
+  it("a loopback redirect URI ignores the port only; every other part must match", async () => {
     const { ik, client, accountId } = await connected();
     // Registered: http://127.0.0.1/callback
     const status = async (redirectUri: string) =>
@@ -375,7 +375,7 @@ describe("oauth security review list", () => {
     expect(await webStatus("https://app.example.com/cb")).toBe("invalid");
   });
 
-  it("row 9: every authorization response carries the static issuer as iss", async () => {
+  it("every authorization response carries the static issuer as iss", async () => {
     const { ik, client, accountId } = await connected();
     expect(ik.oauth.metadata.authorizationServer()).toMatchObject({
       issuer: ISSUER,
@@ -393,7 +393,7 @@ describe("oauth security review list", () => {
     expect(new URL(denied.location).searchParams.get("iss")).toBe(ISSUER);
   });
 
-  it("row 10: an older refresh token after the rotation ends the grant", async () => {
+  it("an older refresh token after the rotation ends the grant", async () => {
     const { ik, client, accountId, clock, audit } = await connected();
     const first = await refreshTokenOf(client, accountId);
     clock.advanceSeconds(60);
@@ -408,7 +408,7 @@ describe("oauth security review list", () => {
     expect(audit.ofType("oauth.grant_ended").map((e) => e.reason)).toEqual(["refresh_reuse"]);
   });
 
-  it("row 11: the previous refresh token gets a grace only right after the rotation, and issues nothing", async () => {
+  it("the previous refresh token is graced only just after rotation, and issues none", async () => {
     const { ik, client, accountId, clock } = await connected();
     const first = await refreshTokenOf(client, accountId);
     const rotated = tokensOf(await client.refresh(first.refreshToken));
@@ -429,7 +429,7 @@ describe("oauth security review list", () => {
     expect(await strict.ik.oauth.listGrants(strict.accountId)).toEqual([]);
   });
 
-  it("row 12: parallel refreshes with one token issue one pair and keep the grant", async () => {
+  it("parallel refreshes with one token issue one pair and keep the grant", async () => {
     const { ik, client, accountId } = await connected();
     const { refreshToken } = await refreshTokenOf(client, accountId);
     const results = await Promise.all(
@@ -444,7 +444,7 @@ describe("oauth security review list", () => {
     expect((await client.refresh(tokensOf(winner).refresh)).httpStatus).toBe(200);
   });
 
-  it("row 13: another client can neither refresh nor revoke a client's tokens", async () => {
+  it("another client can neither refresh nor revoke a client's tokens", async () => {
     const { ik, client, accountId } = await connected();
     const tokens = await refreshTokenOf(client, accountId);
     const other = await createOAuthTestClient(ik.oauth);
@@ -456,7 +456,7 @@ describe("oauth security review list", () => {
     expect((await client.refresh(tokens.refreshToken)).httpStatus).toBe(200);
   });
 
-  it("row 14: registrations per address and per day are capped, the address first", async () => {
+  it("registrations per address and per day are capped, the address first", async () => {
     const { ik, audit } = oauthSetup({
       oauth: { registration: { maxPerAddressPerDay: 3, maxPerDay: 5 } },
     });
@@ -481,7 +481,7 @@ describe("oauth security review list", () => {
     expect(JSON.stringify(audit.events)).not.toContain("198.51.100");
   });
 
-  it("row 15: a client secret check digests the presented secret, also for an unknown client", async () => {
+  it("a client secret check digests the presented secret, also for an unknown client", async () => {
     const calls: HashPurpose[] = [];
     const inner = createHmacHasher(new Uint8Array(randomBytes(32)));
     const hasher = {
@@ -510,7 +510,7 @@ describe("oauth security review list", () => {
     expect(await attempt("not a client id")).toBe(1);
   });
 
-  it("row 16: a confidential client never passes with none, a public one never with a secret, two methods never", async () => {
+  it("client auth refuses none if confidential, a secret if public, and two methods", async () => {
     const { ik } = oauthSetup();
     const confidential = await createOAuthTestClient(ik.oauth, {
       authMethod: "client_secret_basic",
@@ -548,7 +548,7 @@ describe("oauth security review list", () => {
     );
   });
 
-  it("row 17: no secret, digest, ref, redirect URI, state or client name in events or errors", async () => {
+  it("no secret, digest, ref, redirect URI, state or client name in events or errors", async () => {
     const { ik, audit, hasher, account } = oauthSetup();
     const accountId = await account();
     const client = await createOAuthTestClient(ik.oauth, {
@@ -612,7 +612,7 @@ describe("oauth security review list", () => {
     expect(String(thrown)).not.toContain("Leaky Name");
   });
 
-  it("row 18: a token is for its resource only", async () => {
+  it("a token is for its resource only", async () => {
     const { ik, client, accountId } = await connected();
     const forIssuer = await client.connect(accountId, { resource: ISSUER });
     expect(
@@ -632,7 +632,7 @@ describe("oauth security review list", () => {
     );
   });
 
-  it("row 19: parallel exchanges never pass the grant cap", async () => {
+  it("parallel exchanges never pass the grant cap", async () => {
     const { ik, accountId } = await connected();
     const clients = await Promise.all(
       Array.from({ length: 20 }, () => createOAuthTestClient(ik.oauth)),
@@ -646,7 +646,7 @@ describe("oauth security review list", () => {
     expect(await ik.oauth.listGrants(accountId)).toHaveLength(10);
   });
 
-  it("row 20: a disabled account gets no grant, and its tokens stop", async () => {
+  it("a disabled account gets no grant, and its tokens stop", async () => {
     const inner = createMemoryStore();
     const innerOAuth = inner.oauth;
     if (!innerOAuth) throw new Error("the memory store has oauth");
@@ -684,7 +684,7 @@ describe("oauth security review list", () => {
     });
   });
 
-  it("row 21: a consent ticket works only for its own account and only unchanged", async () => {
+  it("a consent ticket works only for its own account and only unchanged", async () => {
     const { ik, client, accountId, account } = await connected();
     const begun = await ik.oauth.authorize.begin({
       params: await authorizeParams(client.clientId),
@@ -718,7 +718,7 @@ describe("oauth security review list", () => {
     );
   });
 
-  it("row 22: a value sealed for another purpose never opens as a consent ticket", async () => {
+  it("a value sealed for another purpose never opens as a consent ticket", async () => {
     const { ik, client, accountId, sealer } = await connected();
     const begun = await ik.oauth.authorize.begin({
       params: await authorizeParams(client.clientId),
@@ -739,7 +739,7 @@ describe("oauth security review list", () => {
     }
   });
 
-  it("row 23: a parameter sent twice is refused at authorize and at token", async () => {
+  it("a parameter sent twice is refused at authorize and at token", async () => {
     const { ik, client, accountId } = await connected();
     const params = await authorizeParams(client.clientId);
     params.append("client_id", client.clientId);
@@ -760,7 +760,7 @@ describe("oauth security review list", () => {
     expect((await client.exchange(code, verifier)).httpStatus).toBe(200);
   });
 
-  it("row 24: legacy verifiers see only foreign tokens before until, and a legacy grant only for its client", async () => {
+  it("legacy verifiers see foreign tokens only, before until, for their client", async () => {
     const verifyAccessToken = vi.fn(async (token: string) =>
       token === "legacy-access"
         ? { grantId: "g-legacy", audience: RESOURCE, expiresAt: new Date(Date.UTC(2100, 0)) }
@@ -847,7 +847,7 @@ describe("oauth security review list", () => {
     expect(verifyRefreshToken).not.toHaveBeenCalled();
   });
 
-  it("row 25: scopes grow only through approve, never at refresh", async () => {
+  it("scopes grow only through approve, never at refresh", async () => {
     const { ik, client, accountId } = await connected();
     const begun = await ik.oauth.authorize.begin({
       params: await authorizeParams(client.clientId, { scope: "admin mcp:read" }),
@@ -872,7 +872,7 @@ describe("oauth security review list", () => {
     });
   });
 
-  it("row 26: a hostile client_name loses control, bidi and separator characters and is cut at 100", async () => {
+  it("a client_name loses control, bidi and separator characters and is cut at 100", async () => {
     const { ik, audit } = oauthSetup();
     const hostile = `‮evil​\u0007${"x".repeat(200)} `;
     const result = await ik.oauth.register({ body: registration({ client_name: hostile }) });
@@ -888,7 +888,7 @@ describe("oauth security review list", () => {
     expect(JSON.stringify(audit.events)).not.toContain("evil");
   });
 
-  it("row 27: purge never deletes a client that holds a live grant, however old its last use", async () => {
+  it("purge never deletes a client that holds a live grant, however old its last use", async () => {
     const { ik, client, accountId, clock, account } = await connected({
       oauth: { clientRetention: { unusedDays: 1, idleDays: 1 } },
     });
