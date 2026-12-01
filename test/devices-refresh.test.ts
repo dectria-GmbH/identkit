@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { createMemoryStore, type DeviceOptions } from "../src/index.js";
+import {
+  createMemoryStore,
+  type DeviceAdmitRequest,
+  type DeviceOptions,
+  type RefreshDeviceSessionResult,
+} from "../src/index.js";
 import { createSoftwareDeviceKey, type SoftwareDeviceKey } from "../src/testing/index.js";
 import { runDeviceReuseCases } from "./device-reuse-cases.js";
 import { setup } from "./helpers.js";
@@ -25,6 +30,58 @@ async function deviceWithRefresh(
   });
   if (result.status !== "created") throw new Error(result.status);
   return { t, user, token: result.token, session: result.session };
+}
+
+/**
+ * An `admit` hook that holds refreshes in rounds. After `hold(n)`, each of the next n refreshes
+ * waits at `admit` (after its read, before its compare-and-set) until all n are there.
+ */
+function admitRounds() {
+  let round: { size: number; arrived: number; all: PromiseWithResolvers<void> } | null = null;
+  const admit = async (request: DeviceAdmitRequest) => {
+    const current = round;
+    if (request.operation === "refresh" && current) {
+      current.arrived += 1;
+      if (current.arrived === current.size) {
+        round = null;
+        current.all.resolve();
+      }
+      await current.all.promise;
+    }
+    return true;
+  };
+  const hold = (size: number) => {
+    round = { size, arrived: 0, all: Promise.withResolvers<void>() };
+  };
+  return { admit, hold };
+}
+
+/**
+ * Refreshes with `token` in rounds of the given sizes, one round after another. In a round, all
+ * calls read the session before any of them writes.
+ */
+async function refreshInRounds(
+  t: ReturnType<typeof setup>,
+  token: string,
+  rounds: ReturnType<typeof admitRounds>,
+  sizes: readonly number[],
+) {
+  const results: RefreshDeviceSessionResult[] = [];
+  for (const size of sizes) {
+    rounds.hold(size);
+    results.push(
+      ...(await Promise.all(Array.from({ length: size }, () => t.ik.devices.refresh({ token })))),
+    );
+  }
+  return results;
+}
+
+/** Which digest of its session the token matches in the store, read without side effects. */
+async function tokenState(t: ReturnType<typeof setup>, token: string) {
+  const store = t.store.deviceSessions;
+  if (!store) throw new Error("the store has no device sessions");
+  const found = await store.findByAnyDigest(await t.hasher.digest("device-session-token", token));
+  return found?.matched ?? "unknown";
 }
 
 async function refreshed(t: ReturnType<typeof setup>, token: string) {
@@ -111,11 +168,10 @@ describe("device session refresh", () => {
     expect(await t.ik.devices.refresh({ token })).toEqual({ status: "refused", reason: "reused" });
   });
 
-  it("parallel refreshes with one token: exactly one wins", async () => {
-    const { t, token } = await deviceWithRefresh();
-    const results = await Promise.all(
-      Array.from({ length: 10 }, () => t.ik.devices.refresh({ token })),
-    );
+  it("parallel refreshes with one token that all read before any write: exactly one wins", async () => {
+    const rounds = admitRounds();
+    const { t, token } = await deviceWithRefresh({ admit: rounds.admit });
+    const results = await refreshInRounds(t, token, rounds, [10]);
     const winners = results.filter((r) => r.status === "refreshed");
     expect(winners).toHaveLength(1);
     expect(results.filter((r) => r.status === "refused" && r.reason === "no_session")).toHaveLength(
@@ -124,6 +180,46 @@ describe("device session refresh", () => {
     const [winner] = winners;
     if (winner?.status !== "refreshed") throw new Error("no winner");
     expect(await t.ik.devices.validate(winner.token)).not.toBeNull();
+  });
+
+  it("refreshes with one token in any order leave one current token and retire every other answer", async () => {
+    // One by one, each later call reads after the earlier write: it sees the token as previous
+    // with an unused current token, so it is a lost-response refresh and wins.
+    const orders = { "one by one": Array.from({ length: 10 }, () => 1), mixed: [3, 4, 3] };
+    for (const [order, sizes] of Object.entries(orders)) {
+      const rounds = admitRounds();
+      const { t, token, session } = await deviceWithRefresh(
+        { admit: rounds.admit },
+        null,
+        `${order.replaceAll(" ", "-")}@example.org`,
+      );
+      const results = await refreshInRounds(t, token, rounds, sizes);
+      const answers = results.flatMap((r) => (r.status === "refreshed" ? [r.token] : []));
+      // One winner per round; every other call answers no_session.
+      expect(answers, order).toHaveLength(sizes.length);
+      expect(results.filter((r) => r.status === "refused" && r.reason !== "no_session")).toEqual(
+        [],
+      );
+      const last = answers.at(-1);
+      if (last === undefined) throw new Error("no winner");
+      const earlier = answers.slice(0, -1);
+      expect(await tokenState(t, last), order).toBe("current");
+      for (const answer of earlier) expect(await tokenState(t, answer), order).toBe("retired");
+      expect(await tokenState(t, token), order).toBe("previous");
+      expect((await t.store.sessions.findById(session.id))?.revokedAt, order).toBeNull();
+
+      // A retired answer comes back: two parties hold tokens, so the session ends.
+      const [retired] = earlier;
+      if (retired === undefined) throw new Error("no retired token");
+      expect(await t.ik.devices.refresh({ token: retired })).toEqual({
+        status: "refused",
+        reason: "reused",
+      });
+      expect((await t.store.sessions.findById(session.id))?.revokeReason, order).toBe(
+        "refresh_reuse",
+      );
+      expect(await t.ik.devices.validate(last), order).toBeNull();
+    }
   });
 
   it("chain: refreshes never pass the chain's first creation plus maxChainSeconds", async () => {
