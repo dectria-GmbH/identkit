@@ -719,8 +719,12 @@ Route pattern:
    and sets the session cookie. Never redeem on the GET and never submit the form
    automatically.
 
+Send the token to the `inspectLink` and `redeemLink` routes in a POST body or a header, never in
+a query string: servers, proxies and browsers log URLs.
+
 `inspectLink` reads only: it never consumes the link and writes nothing. It answers `valid` with
-the address and `expiresAt`, or `invalid`. Show the address, so a person who got a link from an
+the address and `expiresAt`, or `invalid`. If the policy does not allow `email_otp`, it throws
+`MethodNotAllowedError`, as `redeemLink` does. Show the address, so a person who got a link from an
 attacker sees whose account it signs in to.
 
 `redeemLink` answers like `verifyCode`: `signed_in`, `second_factor_required`,
@@ -733,7 +737,8 @@ that device, not the one that asked for it: identkit has no mode that signs in t
 device (see "Not built").
 
 Mail scanners: a scanner that only fetches the page changes nothing. A scanner that runs scripts
-and clicks the button redeems the link; the person then requests a new one.
+and clicks the button redeems the link, and the scanner's client gets a live session for the
+account, as with an invitation. The person then requests a new link.
 
 Rules that differ from codes:
 
@@ -741,7 +746,9 @@ Rules that differ from codes:
   and a lock on links would let anyone who types wrong codes for an address also block its
   links. `accounts.unlock` has nothing to reset for links.
 - The resend cooldown is shared: one sign-in mail per address and cooldown, code or link. A new
-  link ends the earlier open link of the address.
+  link ends the earlier open link of the address, and a new code the earlier code. A link does
+  not end a code and a code does not end a link, so after a cooldown both can be open; each
+  works once.
 - `sendLimits.perClient` counts codes and links together.
 - The recipient policy `signInMailRecipients` applies to links as to codes.
 - A wrong secret writes nothing, so someone who knows a link id (the `flowId` of its audit
