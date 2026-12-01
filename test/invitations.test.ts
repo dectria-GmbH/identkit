@@ -4,6 +4,7 @@ import {
   createIdentkit,
   createMemoryStore,
   InvalidArgumentError,
+  InvitationChangedError,
   NotConfiguredError,
 } from "../src/index.js";
 import {
@@ -113,6 +114,20 @@ describe("invitations: create", () => {
       accountId: account.id,
     });
     expect(t.mail.invitations).toHaveLength(0);
+  });
+
+  it("create throws InvitationChangedError if the open invitation ends on both tries", async () => {
+    const { store, hooks } = hookedInvitationStore();
+    const t = invitationSetup({ store });
+    const email = newAddress();
+    hooks.rivalOnInsert = true;
+    const created = t.ik.invitations.create({ email });
+    await expect(created).rejects.toThrow(InvitationChangedError);
+    await expect(created).rejects.toMatchObject({ code: "invitation_changed" });
+    hooks.rivalOnInsert = false;
+    expect(await t.ik.invitations.list({ email })).toEqual([]);
+    expect(t.mail.invitations).toHaveLength(0);
+    expect(t.audit.ofType("invitation.created")).toHaveLength(0);
   });
 
   it("refuse: create answers that end in account_exists count against the limit", async () => {

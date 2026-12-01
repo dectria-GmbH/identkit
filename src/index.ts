@@ -78,6 +78,7 @@ export {
   AllSessionsRevokedHookError,
   IdentkitError,
   InvalidArgumentError,
+  InvitationChangedError,
   InvitationHookError,
   MethodNotAllowedError,
   NotConfiguredError,

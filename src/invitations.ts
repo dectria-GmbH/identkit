@@ -1,7 +1,7 @@
 import { addSeconds, secondsUntil } from "./clock.js";
 import type { Context, MailSender } from "./context.js";
 import { normalizeEmail } from "./email.js";
-import { IdentkitError, InvalidArgumentError, NotConfiguredError } from "./errors.js";
+import { InvalidArgumentError, InvitationChangedError, NotConfiguredError } from "./errors.js";
 import { newIdToken } from "./id-tokens.js";
 import {
   createInvitationAccept,
@@ -255,10 +255,7 @@ export function createInvitations(
           return { status: "already_open", invitation: toInvitationView(open, clock.now()) };
         }
       }
-      throw new IdentkitError(
-        "invitation_changed",
-        "the open invitation of the address changed twice during create; call it again",
-      );
+      throw new InvitationChangedError();
     },
 
     async inspect(token) {

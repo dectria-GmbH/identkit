@@ -28,6 +28,8 @@ export function invitationSetup(options: SetupOptions = {}) {
 /**
  * A memory store with test hooks. `invitations.accept` runs `beforeAccept` first, once, and
  * `invitations.replaceToken` runs `beforeReplaceToken` first, once.
+ * With `rivalOnInsert`, every `invitations.insert` meets an open rival for its address and ref,
+ * which ends before the call returns.
  * `insertInvitedAccount` waits until `insertBarrier` calls arrived, so concurrent accepts all
  * read the address before any of them inserts.
  */
@@ -39,7 +41,8 @@ export function hookedInvitationStore() {
     beforeAccept: (() => Promise<void>) | null;
     beforeReplaceToken: (() => Promise<void>) | null;
     insertBarrier: number;
-  } = { beforeAccept: null, beforeReplaceToken: null, insertBarrier: 0 };
+    rivalOnInsert: boolean;
+  } = { beforeAccept: null, beforeReplaceToken: null, insertBarrier: 0, rivalOnInsert: false };
   const waiting: (() => void)[] = [];
   const store: IdentkitStore = {
     ...inner,
@@ -50,6 +53,14 @@ export function hookedInvitationStore() {
         hooks.beforeAccept = null;
         if (hook) await hook();
         return invitations.accept(...args);
+      },
+      insert: async (record, now) => {
+        if (!hooks.rivalOnInsert) return invitations.insert(record, now);
+        const rival = { ...record, id: `${record.id}-rival`, tokenDigest: "rival" };
+        await invitations.insert(rival, now);
+        const result = await invitations.insert(record, now);
+        await invitations.end(rival.id, now, "revoked");
+        return result;
       },
       replaceToken: async (...args) => {
         const hook = hooks.beforeReplaceToken;

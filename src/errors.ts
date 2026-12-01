@@ -93,6 +93,20 @@ export class InvitationHookError extends IdentkitError {
 }
 
 /**
+ * `invitations.create` found the open invitation of the address and ref changed twice: each try
+ * met an open invitation that ended before it could be read. Nothing was created and no mail
+ * went out. Call `create` again.
+ */
+export class InvitationChangedError extends IdentkitError {
+  constructor() {
+    super(
+      "invitation_changed",
+      "the open invitation of the address changed twice during create; call it again",
+    );
+  }
+}
+
+/**
  * A passkey registration lost its grant after the passkey was activated, and identkit could
  * neither delete the passkey nor disable the account. The passkey may still sign in. Remove it
  * with `passkeys.revoke(accountId, credentialId)`. `cause` holds the store error.
