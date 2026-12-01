@@ -805,7 +805,8 @@ export function createJwt(
       const { header, payload } = jwt;
       const kid = header["kid"];
       const headerAlg = header["alg"];
-      // An unknown critical extension must be refused (RFC 7515 section 4.1.11); identkit knows none.
+      // An unknown critical extension must be refused (RFC 7515 section 4.1.11). identkit
+      // knows none.
       if (
         typeof kid !== "string" ||
         typeof headerAlg !== "string" ||

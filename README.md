@@ -875,7 +875,7 @@ and the call returns no session. What ran depends on where the error came from:
   Run your logic from `invitations.get(id)`.
 - `onAccepted` threw: run your logic again from `invitations.get(id)`.
 - The policy source or the sign-in of the new account failed (`accept` only): `onAccepted` ran.
-  Ask the person to sign in.
+  Ask the person to sign in. A retry of `accept` answers `failed`.
 
 An account is created at the first e-mail sign-in (code or link) if `createAccountOnFirstSignIn`
 is true or the address has an open invitation. The sign-in accepts no invitation: the person
@@ -1834,11 +1834,10 @@ expired: at most the audience's `maxTtlSeconds` plus `clockSkewSeconds` later (3
 the defaults; 360 seconds for a token of the default lifetime). "A token never outlives its
 source" holds for `exp`; `verify` accepts it up to `clockSkewSeconds` after that. New tokens are
 refused at once. With `checkSource: true`, `verify` reads the session or device session named by
-`sid` (or, for a
-token without `sid`, the account named by `sub`) and refuses `source_ended` if it is no longer
-live; that costs a store read per call. `checkSource` reads `sid` as an identkit session or device
-session id: a
-token from `sign` with a `sessionId` of your own system always refuses with it. A token with
+`sid` (or, for a token without `sid`, the account named by `sub`) and refuses `source_ended` if it
+is no longer live; that costs a store read per call. `checkSource` reads `sid` as an identkit
+session or device session id: a token from `sign` with a `sessionId` of your own system always
+refuses with it. A token with
 `act` also needs the agent named by `act.sub` to pass the checks of `agents.validate` (not
 revoked, not expired, account active, one stored scope still in `allowedScopes`, and no legacy
 digest while `acceptLegacyDigests` is off), to act for `sub`, and an `agent_token_binding` that
@@ -2680,13 +2679,12 @@ identkit leaves these to the consumer:
   must keep the task and start it one macrotask after the handler returns: collect the tasks of
   a request, then pass them to `ctx.waitUntil` behind `scheduler.wait(0)` in a Worker, or to
   `setImmediate` in Node. A task that starts inside `defer` makes the response time show whether
-  a mail went out. The task never throws (a sender
-  error becomes `otp.send_failed`) and sends at most once. Tasks run in no fixed order, so a
-  superseded code can arrive after the newer one (only the newest works). A task that never
-  runs, because the process ends first, loses the mail without a trace; use a durable queue if
-  that matters. In a Worker, collect the tasks of the request, create identkit per request (it
-  holds no state of its own), and pass the tasks to `waitUntil` after the handler, also when it
-  throws:
+  a mail went out. The task never throws (a sender error becomes `otp.send_failed`) and sends at
+  most once. Tasks run in no fixed order, so a superseded code can arrive after the newer one
+  (only the newest works). A task that never runs, because the process ends first, loses the mail
+  without a trace; use a durable queue if that matters. In a Worker, collect the tasks of the
+  request, create identkit per request (it holds no state of its own), and pass the tasks to
+  `waitUntil` after the handler, also when it throws:
 
   ```ts
   export default {
