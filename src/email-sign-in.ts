@@ -157,8 +157,7 @@ export function createEmailSignIn(
       const email = normalizeEmail(input.email);
       const limited = await reserveClient(email, input.clientKey, "sign_in");
       if (limited) return limited;
-      return otp.issue({
-        kind: "code",
+      return otp.issueCode({
         gate: "sign_in",
         email,
         ...(policy.signInMailRecipients === "known" ? { deliver: toKnownRecipients } : {}),
@@ -180,19 +179,11 @@ export function createEmailSignIn(
       const email = normalizeEmail(input.email);
       const limited = await reserveClient(email, input.clientKey, "sign_in_link");
       if (limited) return limited;
-      const issued = await otp.issue({
-        kind: "link",
-        gate: "sign_in",
+      return otp.issueLink({
         email,
         ttlSeconds,
         ...(policy.signInMailRecipients === "known" ? { deliver: toKnownRecipients } : {}),
       });
-      // No flow id: the link reaches only the mailbox, and no caller can wait for its redeem.
-      if (issued.status === "sent") {
-        return { status: "sent", expiresAt: issued.expiresAt, resendAfter: issued.resendAfter };
-      }
-      if (issued.status === "cooldown") return issued;
-      throw new Error("a sign-in link has no address lock");
     },
 
     async inspectLink(token) {

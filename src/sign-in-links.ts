@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Context } from "./context.js";
 import { digestsEqual, randomToken } from "./crypto.js";
-import { signInLinkDigest } from "./email-otp.js";
+import { signInLinkDigest, type IssueLinkResult } from "./email-otp.js";
 import { InvalidArgumentError } from "./errors.js";
 import { parseIdToken } from "./id-tokens.js";
 import type { OtpFlowRecord } from "./storage/types.js";
@@ -29,9 +29,7 @@ export function parseSignInLinkOptions(options: unknown): SignInLinkSettings {
 }
 
 export type RequestSignInLinkResult =
-  | { status: "sent"; expiresAt: Date; resendAfter: Date }
-  | { status: "cooldown"; retryAfterSeconds: number }
-  | { status: "rate_limited"; retryAfterSeconds: number };
+  IssueLinkResult | { status: "rate_limited"; retryAfterSeconds: number };
 
 export type InspectSignInLinkResult =
   { status: "valid"; email: string; expiresAt: Date } | { status: "invalid" };
