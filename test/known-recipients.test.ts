@@ -162,6 +162,25 @@ describe("rule: no account enumeration with signInMailRecipients known", () => {
     expect(t.audit.ofType("otp.send_failed")).toHaveLength(1);
   });
 
+  it("with defer: two overlapping calls of one task send one mail", async () => {
+    const t = setup({ deferMail: true });
+    await withAccounts(t);
+    const mails = t.mail.sent.length;
+    const send = t.mail.sendCode.bind(t.mail);
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    t.mail.sendCode = async (message) => {
+      await held;
+      await send(message);
+    };
+    await t.ik.emailSignIn.requestCode({ email: ACTIVE });
+    const task = t.mail.pending.shift();
+    if (!task) throw new Error("no task");
+    const run = Promise.all([task(), task()]);
+    release();
+    await run;
+    expect(t.mail.sent.slice(mails).map((m) => m.to)).toEqual([ACTIVE]);
+  });
+
   it("known recipients: each address kind records one audit event at request time", async () => {
     const t = setup();
     await withAccounts(t);
