@@ -1,4 +1,4 @@
-import { newAccountRecord, type AccountView } from "./accounts.js";
+import type { AccountView } from "./accounts.js";
 import type { SecondFactorMethod } from "./config.js";
 import type { Context } from "./context.js";
 import { normalizeEmail } from "./email.js";
@@ -11,8 +11,8 @@ import {
   type RequestCodeResult,
 } from "./email-otp.js";
 import type { ClientSendLimit } from "./send-limits.js";
+import { accountForSignIn } from "./sign-in-account.js";
 import type { IssuedSession, SessionInternals } from "./sessions.js";
-import type { AccountRecord } from "./storage/types.js";
 
 export type EmailSignInResult =
   | ({ status: "signed_in"; account: AccountView; accountCreated: boolean } & IssuedSession)
@@ -65,23 +65,6 @@ export function createEmailSignIn(
     return account !== null && account.status === "active" ? "send" : "not_eligible";
   };
 
-  async function accountFor(
-    email: string,
-    allowCreate: boolean,
-  ): Promise<{ account: AccountRecord; created: boolean } | null> {
-    const existing = await store.accounts.findByEmail(email);
-    if (existing) return { account: existing, created: false };
-    if (!allowCreate) return null;
-    const record = newAccountRecord(email, clock.now());
-    if ((await store.accounts.insert(record)) === "inserted") {
-      await ctx.emit({ type: "account.created", accountId: record.id, reason: "first_sign_in" });
-      return { account: record, created: true };
-    }
-    // Another request created the account for this address in the meantime.
-    const raced = await store.accounts.findByEmail(email);
-    return raced ? { account: raced, created: false } : null;
-  }
-
   return {
     async requestCode(input) {
       const policy = await ctx.getPolicy();
@@ -113,7 +96,11 @@ export function createEmailSignIn(
       const checked = await otp.check({ ...input, purpose: "sign_in", sessionId: null });
       if (checked.status !== "verified") return checked;
 
-      const found = await accountFor(checked.flow.email, policy.createAccountOnFirstSignIn);
+      const found = await accountForSignIn(
+        ctx,
+        checked.flow.email,
+        policy.createAccountOnFirstSignIn,
+      );
       if (!found || found.account.status !== "active") {
         // Only the holder of a valid code reaches this point; the answer stays generic.
         await ctx.emit({
