@@ -141,18 +141,16 @@ const session = await identkit.sessions.validate(tokenFromCookie);
   `revoke({ accountId, agentId, by })`, `revokeAll(accountId, { by? })`, `import(input)`,
   `purge({ limit? })`. See "Delegated agents".
 
-Administrative calls take bare ids and trust their caller. Expose them only to privileged code,
-or check ownership yourself before you pass client input: all of `accounts`,
-`passkeys.list`, `passkeys.revoke`, `passkeys.issueEnrollmentToken`,
-`passkeys.revokeEnrollmentTokens`, `totp.get`, `totp.revoke`,
-`totp.reseal`, `sessions.revokeById`,
-`sessions.revokeAll`, `identityVerification.start`, `identityVerification.refresh`,
-`identityVerification.get`, `oidc.importLink`, `oidc.listLinks`, `oidc.removeLink`, every
-`apiTokens` call except `verify`, and `oauth.listGrants`, `oauth.revokeGrant`, `oauth.revokeAll`,
-`oauth.getClient`, `oauth.deleteClient`, `oauth.importClient`, `oauth.importGrant`,
-`oauth.purge`, `sendLimits.purge`, `jwt.sign`, `devices.list`, `devices.revoke` and
-`devices.revokeAll`, and every
-`agents` call except `create`, `validate` and `rotateToken`.
+Administrative calls take bare ids and trust their caller. Expose them only to privileged code, or
+check ownership yourself before you pass client input: all of `accounts`, `passkeys.list`,
+`passkeys.revoke`, `passkeys.issueEnrollmentToken`, `passkeys.revokeEnrollmentTokens`, `totp.get`,
+`totp.revoke`, `totp.reseal`, `sessions.revokeById`, `sessions.revokeAll`,
+`identityVerification.start`, `identityVerification.refresh`, `identityVerification.get`,
+`oidc.importLink`, `oidc.listLinks`, `oidc.removeLink`, every `apiTokens` call except `verify`, and
+`oauth.listGrants`, `oauth.revokeGrant`, `oauth.revokeAll`, `oauth.getClient`, `oauth.deleteClient`,
+`oauth.importClient`, `oauth.importGrant`, `oauth.purge`, `sendLimits.purge`, `jwt.sign`,
+`devices.list`, `devices.revoke` and `devices.revokeAll`, and every `agents` call except `create`,
+`validate` and `rotateToken`.
 
 Standalone functions: `checkApprovalEvidence({ evidence, verifier | hasher })`, `hashPayload(payload)`,
 `hashPayloadAsync(payload)`, `approvalChallenge(nonce, payloadHash, accountId)`,
@@ -222,10 +220,11 @@ Recipients of sign-in codes:
   answers `sent`, runs the same store calls and records one audit event (`otp.send_refused` with
   reason `not_eligible`). The flow it stores has the digest of a random 256-bit value, so no code
   verifies it.
-- With `known`, `createAccountOnFirstSignIn: true` creates no account: an unknown address never
-  gets a code. identkit accepts the combination.
-- With `known`, set `mail.defer`, or make the sender return before delivery. Otherwise the
-  response time shows whether a mail went out. See "Operator duties".
+- With `known`, `createAccountOnFirstSignIn: true` creates no account for codes requested in
+  `known` mode: an unknown address never gets a code. identkit accepts the combination.
+- Without `mail.defer`, an eligible request waits for your mail provider and an ineligible one
+  does not, so the response time shows whether a mail went out. Use `known` with `mail.defer`
+  (see "Operator duties"), or with a sender that only queues the mail and returns.
 - The policy is the place for this, not an option: a policy function can switch it at once, for
   example during a mail-bombing attack. Step-up codes are not affected; they go to the account
   of a live session.
@@ -259,9 +258,9 @@ step-up: `sessions.requireStepUp(token, { methods: ["passkey"] })`.
 ## Configuration
 
 Every time and limit value is required configuration. identkit has no hidden defaults; the
-option `sendLimits` is the one exception (see "Send limits" below). The example values below are
-what the tests use. Values marked "assumption" are not confirmed by a
-standard or an owner decision; choose your own from your risk analysis.
+option `sendLimits` is the only option that is on when you do not pass it (see "Send limits"
+below). The example values below are what the tests use. Values marked "assumption" are not
+confirmed by a standard or an owner decision; choose your own from your risk analysis.
 
 | Setting                                          | Example | Bounds enforced                          | Source                                                                                                                                                                    |
 | ------------------------------------------------ | ------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -328,10 +327,11 @@ above it has a default, so a deployment cannot forget it.
 - `sendLimits.perClient`: default `{ max: 30, windowSeconds: 900 }` (an assumption). Bounds:
   `max` 1 to 10000, `windowSeconds` 60 to 86400. `null` turns the limit off.
 - `perClient` applies only when the call passes a `clientKey` to `emailSignIn.requestCode`. The
-  request after `max` in one window answers `{ status: "rate_limited", retryAfterSeconds }`,
-  before identkit reads or writes anything for the address, so the answer is the same for every
-  address. Answer it with HTTP 429. The store keeps a keyed hash of the `clientKey`, never the
-  key itself.
+  request after `max` in one window answers `{ status: "rate_limited", retryAfterSeconds }`, before
+  identkit reads or writes anything for the address, so the answer is the same for every address.
+  Answer it with HTTP 429. The result type `RequestSignInCodeResult` adds this member, so an
+  exhaustive `switch` over `status` stops compiling. The store keeps a keyed hash of the
+  `clientKey`, never the key itself.
 - Everyone behind one address shares one budget: an office behind NAT, a carrier-grade NAT, or
   every request if your proxy's IP reaches identkit instead of the client's. Pass the client IP
   from a header that your own proxy sets, and the IPv6 /64, not the full address. Fixed windows
@@ -2403,23 +2403,28 @@ identkit leaves these to the consumer:
   routes. identkit limits guesses per address and per account, sign-in mails per client, and
   for OAuth only registrations. Pass `addressKey` to `oauth.register` (for example the
   IPv4 address or the IPv6 /64) so the per-address limit applies.
-- With `signInMailRecipients: "known"`, give the mail sender a `defer(task)` that runs the task
-  after the response, so the response time does not show whether a mail went out. identkit then
-  calls `defer` once for every address and returns before any send. The task never throws; a
-  sender error becomes `otp.send_failed`. Tasks run in no fixed order, so a superseded code can
-  arrive after the newer one (only the newest works). A task that never runs, because the
-  process ends first, loses the mail without a trace; use a durable queue if that matters. In a
-  Worker, `waitUntil` belongs to one request, so create identkit per request (it holds no state
-  of its own) and pass that request's context:
+- With `signInMailRecipients: "known"`, give the mail sender a `defer(task)`. identkit records
+  the audit event first, then calls `defer` once for every address and returns. Your `defer`
+  must keep the task and start it only after the response exists: a task that starts inside
+  `defer` makes the response time show whether a mail went out. The task never throws (a sender
+  error becomes `otp.send_failed`) and sends at most once. Tasks run in no fixed order, so a
+  superseded code can arrive after the newer one (only the newest works). A task that never
+  runs, because the process ends first, loses the mail without a trace; use a durable queue if
+  that matters. In a Worker, collect the tasks of the request, create identkit per request (it
+  holds no state of its own), and pass the tasks to `waitUntil` after the handler:
 
   ```ts
   export default {
     async fetch(request, env, ctx) {
+      const tasks: (() => Promise<void>)[] = [];
       const identkit = createIdentkit({
         ...options(env),
-        mail: { ...mailSender(env), defer: (task) => ctx.waitUntil(task()) },
+        mail: { ...mailSender(env), defer: (task) => void tasks.push(task) },
       });
-      return handle(request, identkit);
+      const response = await handle(request, identkit);
+      // The response exists: the sends no longer change its timing.
+      ctx.waitUntil(Promise.all(tasks.map((task) => task())));
+      return response;
     },
   };
   ```

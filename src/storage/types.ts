@@ -910,19 +910,6 @@ export interface IdentkitStore {
     delete(id: string, accountId: string): Promise<boolean>;
   };
   /**
-   * The OAuth authorization server. Optional, so a store written for an earlier release still
-   * fits the type; `createIdentkit` throws `NotConfiguredError` if the `oauth` option is set and
-   * the store has no `oauth`. The built-in stores implement it. A grant delete removes its
-   * access tokens; a client delete removes its grants and codes; an account delete removes its
-   * grants and codes.
-   *
-   * Import tombstones: every call that deletes a grant or a client whose `source` is `import`
-   * writes a tombstone of its kind and id, atomically with the delete, with the time `at` of the
-   * call. Only `rollBackImport` deletes the rolled-back row itself without one. Inserts and
-   * imports refuse an id that a tombstone names, so an ended imported grant or client never
-   * comes back by a new import.
-   */
-  /**
    * Fixed-window counters, one row per key. Optional in the type, so a store of an earlier
    * release still compiles; `createIdentkit` throws `NotConfiguredError("store.windowCounts")`
    * if a send limit is on and the store has no `windowCounts`. The built-in stores implement it.
@@ -941,6 +928,19 @@ export interface IdentkitStore {
     /** Deletes at most `limit` rows whose window started before `before`. Returns how many. */
     purge(options: { before: Date; limit: number }): Promise<number>;
   };
+  /**
+   * The OAuth authorization server. Optional, so a store written for an earlier release still
+   * fits the type; `createIdentkit` throws `NotConfiguredError` if the `oauth` option is set and
+   * the store has no `oauth`. The built-in stores implement it. A grant delete removes its
+   * access tokens; a client delete removes its grants and codes; an account delete removes its
+   * grants and codes.
+   *
+   * Import tombstones: every call that deletes a grant or a client whose `source` is `import`
+   * writes a tombstone of its kind and id, atomically with the delete, with the time `at` of the
+   * call. Only `rollBackImport` deletes the rolled-back row itself without one. Inserts and
+   * imports refuse an id that a tombstone names, so an ended imported grant or client never
+   * comes back by a new import.
+   */
   oauth?: {
     /**
      * Inserts the client unless a client with its id exists (`id_taken`) or a client tombstone

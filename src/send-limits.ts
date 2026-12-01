@@ -110,6 +110,8 @@ export function createSendLimits(
         { key: counterKey, windowStart, max: rule.max },
       ]);
       if (reserved === "reserved") return { status: "reserved" };
+      // The end of this instance's window. If a faster clock already started the next window, the
+      // store counts this request there and the wait can be up to one window too short.
       const windowEnd = addSeconds(windowStart, rule.windowSeconds);
       return { status: "refused", retryAfterSeconds: secondsUntil(now, windowEnd) };
     },
