@@ -15,7 +15,7 @@ import {
   createTestSealer,
 } from "../src/testing/index.js";
 import { emailFirstPolicy, setup, testConfig, tracingStore, type SetupOptions } from "./helpers.js";
-import { newAddress, withWrongSecret } from "./invitation-helpers.js";
+import { invitationSetup, newAddress, withWrongSecret } from "./invitation-helpers.js";
 
 const TOKEN = /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/;
 const COOLDOWN = testConfig.emailOtp.resendCooldownSeconds;
@@ -49,6 +49,12 @@ function reserveBarrier(count: number): IdentkitStore {
       },
     },
   };
+}
+
+/** A memory store whose `otp.consume` always answers false, as after a lost race. */
+function consumeLoses(): IdentkitStore {
+  const inner = createMemoryStore();
+  return { ...inner, otp: { ...inner.otp, consume: () => Promise.resolve(false) } };
 }
 
 const failedInvalid = { status: "failed", reason: "invalid" };
@@ -228,6 +234,17 @@ describe("sign-in links: request and redeem", () => {
     );
   });
 
+  it("a consume that loses answers invalid and creates no session", async () => {
+    const t = linkSetup({ store: consumeLoses() });
+    const { token } = await t.linkFor(newAddress());
+    expect(await t.ik.emailSignIn.redeemLink({ token })).toEqual(failedInvalid);
+    expect(t.audit.ofType("otp.verify_failed")).toEqual([
+      expect.objectContaining({ purpose: "sign_in_link", reason: "not_open" }),
+    ]);
+    expect(t.audit.ofType("session.created")).toHaveLength(0);
+    expect(t.audit.ofType("otp.verified")).toHaveLength(0);
+  });
+
   it("redeemLink refuses a disabled account", async () => {
     const t = linkSetup();
     const email = newAddress();
@@ -248,6 +265,25 @@ describe("sign-in links: request and redeem", () => {
     const { token } = await t.linkFor(email);
     expect(await t.ik.emailSignIn.redeemLink({ token })).toEqual(failedInvalid);
     expect(await t.store.accounts.findByEmail(email)).toBeNull();
+  });
+
+  it("invited-only policy: a link creates the account and accepts no invitation", async () => {
+    const t = invitationSetup({
+      signInLinks: {},
+      policy: { ...emailFirstPolicy, createAccountOnFirstSignIn: false },
+    });
+    const { invitation, email } = await t.invite();
+    t.clock.advanceSeconds(COOLDOWN);
+    await t.ik.emailSignIn.requestLink({ email });
+    const sent = t.mail.links.at(-1);
+    if (sent?.to !== email) throw new Error("no link mail");
+    expect(await t.ik.emailSignIn.redeemLink({ token: sent.token })).toMatchObject({
+      status: "signed_in",
+      accountCreated: true,
+    });
+    expect(await t.store.accounts.findByEmail(email)).not.toBeNull();
+    expect(await t.ik.invitations.get(invitation.id)).toMatchObject({ status: "open" });
+    expect(t.audit.ofType("invitation.accepted")).toHaveLength(0);
   });
 
   it("link sign-in, then devices.create: a device session; the interactive one ends", async () => {
@@ -373,20 +409,35 @@ describe("sign-in links: inspect, cooldown and supersede", () => {
 describe("sign-in links: recipient policy known and audit", () => {
   const knownPolicy: SignInPolicy = { ...emailFirstPolicy, signInMailRecipients: "known" };
 
-  it("known recipients: address kinds run the same store calls for links", async () => {
-    const { store, calls } = tracingStore();
-    const t = linkSetup({ store, invitations: { existingAccounts: "sign_in_required" } });
+  /**
+   * Five address kinds: active, disabled, unknown, invited without an account, and disabled with
+   * an open invitation. Then the policy `known` and a passed cooldown.
+   */
+  async function addressKinds(t: ReturnType<typeof linkSetup>) {
     const active = newAddress();
     const disabled = newAddress();
+    const disabledInvited = newAddress();
     const invited = newAddress();
     await t.signIn(active);
-    const { account } = await t.signIn(disabled);
-    await t.ik.accounts.disable(account.id);
+    for (const email of [disabled, disabledInvited]) {
+      const { account } = await t.signIn(email);
+      await t.ik.accounts.disable(account.id);
+    }
     await t.ik.invitations.create({ email: invited });
+    await t.ik.invitations.create({ email: disabledInvited });
     t.policy.current = knownPolicy;
     t.clock.advanceSeconds(COOLDOWN);
+    return { active, disabled, unknown: newAddress(), invited, disabledInvited };
+  }
+
+  const withInvitations = { invitations: { existingAccounts: "sign_in_required" as const } };
+
+  it("known recipients: five address kinds run the same store calls for links", async () => {
+    const { store, calls } = tracingStore();
+    const t = linkSetup({ store, ...withInvitations });
+    const kinds = await addressKinds(t);
     const traces = [];
-    for (const email of [active, disabled, newAddress(), invited]) {
+    for (const email of Object.values(kinds)) {
       calls.length = 0;
       await t.ik.emailSignIn.requestLink({ email, clientKey: "198.51.100.1" });
       traces.push([...calls]);
@@ -400,7 +451,28 @@ describe("sign-in links: recipient policy known and audit", () => {
       "otp.insert",
     ]);
     for (const trace of traces) expect(trace).toEqual(traces[0]);
-    expect(t.mail.links.map((m) => m.to)).toEqual([active, invited]);
+    expect(t.mail.links.map((m) => m.to)).toEqual([kinds.active, kinds.invited]);
+  });
+
+  it("known recipients with defer: five address kinds run the same store calls", async () => {
+    const { store, calls } = tracingStore();
+    const t = linkSetup({ store, deferMail: true, ...withInvitations });
+    const kinds = await addressKinds(t);
+    // The setup sign-ins deferred their code mails; they are not part of this test.
+    await t.mail.runDeferred();
+    const links = t.mail.links.length;
+    const traces = [];
+    for (const email of Object.values(kinds)) {
+      calls.length = 0;
+      expect(await t.ik.emailSignIn.requestLink({ email })).toMatchObject({ status: "sent" });
+      traces.push([...calls]);
+    }
+    expect(traces[0]).toContain("accounts.findByEmail");
+    for (const trace of traces) expect(trace).toEqual(traces[0]);
+    expect(t.mail.links).toHaveLength(links);
+    await t.mail.runDeferred();
+    t.mail.assertSettled();
+    expect(t.mail.links.slice(links).map((m) => m.to)).toEqual([kinds.active, kinds.invited]);
   });
 
   it("known recipients: an unknown address gets no link mail and no account", async () => {

@@ -381,6 +381,20 @@ export function runStoreContract(
       expect(await store.otp.reserveAttempt(f.id, T0)).toEqual({ status: "unavailable" });
     });
 
+    it("otp: a sign-in link row reads back and redeems once, also under concurrency", async () => {
+      const store = await factory();
+      const f = flow({ purpose: "sign_in_link", maxAttempts: 1, codeDigest: uid("digest") });
+      await store.otp.insert(f);
+      expect(await store.otp.findById(f.id)).toEqual(f);
+      const reserved = await Promise.all([
+        store.otp.reserveAttempt(f.id, T0),
+        store.otp.reserveAttempt(f.id, T0),
+      ]);
+      expect(reserved.filter((r) => r.status === "reserved")).toHaveLength(1);
+      expect(await store.otp.consume(f.id, T0)).toBe(true);
+      expect(await store.otp.consume(f.id, T0)).toBe(false);
+    });
+
     it("throttle: locks after the limit, unlocks after the lock time, resets", async () => {
       const store = await factory();
       const key = uid("thr");
