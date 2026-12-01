@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { InvitationHookError, type InvitationAcceptedEvent } from "../src/index.js";
-import { tracingStore } from "./helpers.js";
+import { emailFirstPolicy, tracingStore } from "./helpers.js";
 import {
   hookedInvitationStore,
   invitationSetup,
@@ -176,6 +176,26 @@ describe("invitations: accept for a new address", () => {
       expect(t.audit.ofType("invitation.accepted")).toHaveLength(1);
     },
   );
+
+  it("a throwing policy read after the insert keeps the accept event and hook call", async () => {
+    const hookCalls: InvitationAcceptedEvent[] = [];
+    const t = invitationSetup({
+      invitations: { onAccepted: (event) => void hookCalls.push(event) },
+    });
+    const { invitation, token } = await t.invite();
+    // The policy is read only after the insert; an invalid one makes the read throw.
+    t.policy.current = null as never;
+    await expect(t.ik.invitations.accept({ token })).rejects.toThrow();
+    expect(t.audit.ofType("invitation.accepted")).toHaveLength(1);
+    expect(hookCalls).toHaveLength(1);
+    expect(await t.ik.invitations.get(invitation.id)).toMatchObject({ status: "accepted" });
+    t.policy.current = emailFirstPolicy;
+    expect(await t.ik.invitations.accept({ token })).toEqual({
+      status: "failed",
+      reason: "invalid",
+    });
+    expect(hookCalls).toHaveLength(1);
+  });
 
   it("malformed and unknown tokens answer invalid", async () => {
     const t = invitationSetup();

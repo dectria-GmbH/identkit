@@ -119,12 +119,15 @@ export function createInvitationAccept(
     }
   }
 
-  /** The new account accepted the invitation: event, hook, then the first factor. */
+  /**
+   * The new account accepted the invitation: events and hook first, right after the committed
+   * insert, so a later error (the policy source, the first factor) cannot drop them. A retry
+   * finds the invitation accepted and cannot run them again.
+   */
   async function finishNewAccount(
     account: AccountRecord,
     accepted: InvitationRecord,
   ): Promise<AcceptInvitationResult> {
-    const policy = await ctx.getPolicy();
     await ctx.emit({ type: "account.created", accountId: account.id, reason: "invitation" });
     const invitation = toInvitationView(accepted, clock.now());
     const accountView = toAccountView(account);
@@ -133,6 +136,7 @@ export function createInvitationAccept(
       { invitation, account: accountView, accountCreated: true },
       "invitation_link",
     );
+    const policy = await ctx.getPolicy();
     if (!policy.signInMethods.includes("email_otp")) {
       return { status: "accepted", account: accountView, invitation };
     }
