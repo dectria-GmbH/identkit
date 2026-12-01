@@ -280,7 +280,7 @@ describe("device sessions: create", () => {
     }
   });
 
-  it("rollback: a device token fails the shape check of the released 0.2.x", async () => {
+  it("downgrade: a device token fails the shape check of the released 0.2.x", async () => {
     const { t, user } = await deviceUser();
     const result = await created(t, { sessionToken: user.token });
     expect(RELEASED_SESSION_TOKEN_PATTERN.test(result.token)).toBe(false);
@@ -497,7 +497,7 @@ describe("device sessions: create", () => {
       store,
       devices: { endSourceSession: false, endOnCredentialChange: false },
     });
-    const user = await t.signIn("l1@example.org");
+    const user = await t.signIn("earlier-session@example.org");
     const phone = await created(t, { sessionToken: user.token, deviceId: "phone" });
     // The interactive sessions end between the source check and the insert, as a passkey
     // registration in the office does with endOnCredentialChange false.
@@ -535,7 +535,7 @@ describe("device sessions: create", () => {
     const row = await t.store.sessions.findById(event?.sessionId ?? "");
     expect(row?.revokeReason).toBe("rolled_back");
     // The device id is free: another account takes it.
-    const other = await t.signIn("l2-other@example.org");
+    const other = await t.signIn("second-account@example.org");
     expect(
       (await t.ik.devices.create({ sessionToken: other.token, deviceId: "shared" })).status,
     ).toBe("created");
@@ -566,7 +566,7 @@ describe("device sessions: create", () => {
         },
       },
     });
-    const user = await t.signIn("n5@example.org");
+    const user = await t.signIn("missing-row@example.org");
     // The source load reads the account once; the read at admit finds no row.
     reads = 0;
     missingAfter = 1;

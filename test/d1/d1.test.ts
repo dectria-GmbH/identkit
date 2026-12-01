@@ -113,9 +113,9 @@ describe("d1", { timeout: 30_000 }, () => {
     const s = requireStore();
     const devices = s.deviceSessions;
     if (!devices) throw new Error("store has no deviceSessions");
-    const account = accountAt("d18-account");
+    const account = accountAt("chain-account");
     await s.accounts.insert(account);
-    const row = deviceRow(account.id, "d18-digest", T0);
+    const row = deviceRow(account.id, "chain-digest", T0);
     const options = { maxLive: 10, at: T0, idleSince: null, exclusiveDeviceId: false };
     expect((await devices.insert(row, options)).status).toBe("inserted");
     // Two refreshes retire the first digest.
@@ -130,15 +130,15 @@ describe("d1", { timeout: 30_000 }, () => {
     expect(
       await devices.refresh(
         row.id,
-        { ...read, tokenDigest: "d18-digest", previousTokenDigest: null },
-        update("d18-digest-2", "d18-digest"),
+        { ...read, tokenDigest: "chain-digest", previousTokenDigest: null },
+        update("chain-digest-2", "chain-digest"),
       ),
     ).toBe(true);
     expect(
       await devices.refresh(
         row.id,
-        { ...read, tokenDigest: "d18-digest-2", previousTokenDigest: "d18-digest" },
-        update("d18-digest-3", "d18-digest-2"),
+        { ...read, tokenDigest: "chain-digest-2", previousTokenDigest: "chain-digest" },
+        update("chain-digest-3", "chain-digest-2"),
       ),
     ).toBe(true);
     const retiredRows = async () =>
@@ -153,11 +153,11 @@ describe("d1", { timeout: 30_000 }, () => {
     // The control: the rows exist before the delete.
     expect((await s.sessions.findById(row.id))?.kind).toBe("device");
     expect(await retiredRows()).toBe(1);
-    expect((await devices.findByAnyDigest("d18-digest"))?.matched).toBe("retired");
+    expect((await devices.findByAnyDigest("chain-digest"))?.matched).toBe("retired");
     await db.prepare("DELETE FROM identkit_accounts WHERE id = ?1").bind(account.id).run();
     expect(await s.sessions.findById(row.id)).toBeNull();
-    expect(await devices.findByAnyDigest("d18-digest-3")).toBeNull();
-    expect(await devices.findByAnyDigest("d18-digest")).toBeNull();
+    expect(await devices.findByAnyDigest("chain-digest-3")).toBeNull();
+    expect(await devices.findByAnyDigest("chain-digest")).toBeNull();
     expect(await retiredRows()).toBe(0);
   });
 

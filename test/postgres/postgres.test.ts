@@ -286,7 +286,7 @@ describe.skipIf(!url)("postgresql", () => {
     const devices = s.deviceSessions;
     if (!devices) throw new Error("store has no deviceSessions");
     const at = new Date("2030-01-01T00:00:00.000Z");
-    const id = `d18-${randomBytes(6).toString("hex")}`;
+    const id = `chain-${randomBytes(6).toString("hex")}`;
     await s.accounts.insert({
       id,
       email: `${id}@example.org`,

@@ -10,9 +10,9 @@ import type { IdentkitStore } from "../src/storage/types.js";
 import { emailFirstPolicy, setup, testConfig } from "./helpers.js";
 
 /**
- * Device session refresh chains and reuse, against any store. `store` returns the
- * store to use; a database store is shared between tests, so every case uses its own e-mail
- * address and device id.
+ * Device session refresh chains, reuse and the rollback of `create`, against any store. `store`
+ * returns the store to use; a database store is shared between tests, so every case uses its own
+ * e-mail address and device id.
  */
 const unique = () => randomBytes(6).toString("hex");
 
@@ -295,7 +295,7 @@ export function runDeviceReuseCases(name: string, store: () => IdentkitStore) {
       },
     };
     const t = setup({ store: flaky, devices: { endSourceSession: false } });
-    const user = await t.signIn(`reuse-n3-${unique()}@example.org`);
+    const user = await t.signIn(`rollback-retry-${unique()}@example.org`);
     const emit = t.audit.emit.bind(t.audit);
     let refused: string | null = null;
     t.audit.emit = (event) => {
