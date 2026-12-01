@@ -922,6 +922,25 @@ export interface IdentkitStore {
    * imports refuse an id that a tombstone names, so an ended imported grant or client never
    * comes back by a new import.
    */
+  /**
+   * Fixed-window counters, one row per key. Optional in the type, so a store of an earlier
+   * release still compiles; `createIdentkit` throws `NotConfiguredError("store.windowCounts")`
+   * if a send limit is on and the store has no `windowCounts`. The built-in stores implement it.
+   */
+  windowCounts?: {
+    /**
+     * For each key in order: if the stored window starts before `windowStart`, starts the window
+     * at `windowStart` with count 1; else adds 1 if the count is below `max` (at least 1). Stops
+     * at the first key that is at `max` and returns it; the keys before it keep their count. A
+     * `windowStart` before the stored one (an instance with a slow clock) counts in the stored
+     * window. No count ever passes its max, also under concurrent calls.
+     */
+    reserve(
+      keys: readonly { key: string; windowStart: Date; max: number }[],
+    ): Promise<"reserved" | { limitReached: string }>;
+    /** Deletes at most `limit` rows whose window started before `before`. Returns how many. */
+    purge(options: { before: Date; limit: number }): Promise<number>;
+  };
   oauth?: {
     /**
      * Inserts the client unless a client with its id exists (`id_taken`) or a client tombstone

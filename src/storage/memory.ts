@@ -72,6 +72,8 @@ export function createMemoryStore(): IdentkitStore {
   const registrationCounts = new Map<string, number>();
   /** Import tombstones by kind and id. */
   const importTombstones = new Map<string, Date>();
+  /** Send limit counters by key. */
+  const windowCounts = new Map<string, { windowStart: Date; count: number }>();
 
   /**
    * Deletes the grant and its access tokens, as the foreign key cascade does. An imported grant
@@ -853,6 +855,32 @@ export function createMemoryStore(): IdentkitStore {
             agent.expiresAt.getTime() <= before.getTime();
           if (ended) {
             agents.delete(agent.id);
+            deleted += 1;
+          }
+        }
+        return Promise.resolve(deleted);
+      },
+    },
+    windowCounts: {
+      reserve(keys) {
+        for (const { key, windowStart, max } of keys) {
+          const stored = windowCounts.get(key);
+          if (!stored || stored.windowStart.getTime() < windowStart.getTime()) {
+            windowCounts.set(key, { windowStart: new Date(windowStart), count: 1 });
+          } else if (stored.count < max) {
+            stored.count += 1;
+          } else {
+            return Promise.resolve({ limitReached: key });
+          }
+        }
+        return Promise.resolve("reserved");
+      },
+      purge({ before, limit }) {
+        let deleted = 0;
+        for (const [key, stored] of windowCounts) {
+          if (deleted >= limit) break;
+          if (stored.windowStart.getTime() < before.getTime()) {
+            windowCounts.delete(key);
             deleted += 1;
           }
         }

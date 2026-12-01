@@ -1806,6 +1806,40 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
         return Number(result.numDeletedRows);
       },
     },
+    windowCounts: {
+      async reserve(keys) {
+        // One upsert per key, in order. Each is atomic: the row lock of ON CONFLICT DO UPDATE
+        // makes the WHERE see the count of the call before, so the count never passes max. A
+        // newer window replaces the stored one; an older one counts in the stored window.
+        for (const { key, windowStart, max } of keys) {
+          const { rows } = await sql<{ count: number }>`
+            INSERT INTO identkit_window_counts AS c (key, window_start, count)
+            VALUES (${key}, ${windowStart}, 1)
+            ON CONFLICT (key) DO UPDATE SET
+              window_start = GREATEST(c.window_start, EXCLUDED.window_start),
+              count = CASE WHEN EXCLUDED.window_start > c.window_start THEN 1 ELSE c.count + 1 END
+            WHERE EXCLUDED.window_start > c.window_start OR c.count < ${max}
+            RETURNING c.count`.execute(db);
+          if (rows.length === 0) return { limitReached: key };
+        }
+        return "reserved";
+      },
+      async purge({ before, limit }) {
+        // Bounded: the keys first, then one DELETE that checks the rule again.
+        const result = await db
+          .deleteFrom("identkit_window_counts")
+          .where("key", "in", (eb) =>
+            eb
+              .selectFrom("identkit_window_counts")
+              .select("key")
+              .where("window_start", "<", before)
+              .limit(limit),
+          )
+          .where("window_start", "<", before)
+          .executeTakeFirst();
+        return Number(result.numDeletedRows);
+      },
+    },
     oauth: {
       async insertClient(c) {
         try {

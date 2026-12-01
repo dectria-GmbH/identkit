@@ -1725,6 +1725,43 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
       },
     },
 
+    windowCounts: {
+      async reserve(keys) {
+        // One upsert per key, in order, and no further key after a refusal. Each upsert is one
+        // atomic statement whose WHERE sees the count of the call before, so no count passes
+        // its max. A newer window replaces the stored one; an older one counts in the stored
+        // window. Not one batch: a batch would count the later keys also after a refusal.
+        for (const { key, windowStart, max } of keys) {
+          const row = await one(
+            `INSERT INTO identkit_window_counts (key, window_start, count)
+             VALUES (?1, ?2, 1)
+             ON CONFLICT (key) DO UPDATE SET
+               window_start = MAX(window_start, excluded.window_start),
+               count = CASE WHEN excluded.window_start > window_start THEN 1 ELSE count + 1 END
+             WHERE excluded.window_start > window_start OR count < ?3
+             RETURNING count`,
+            key,
+            ms(windowStart),
+            max,
+          );
+          if (row === null) return { limitReached: key };
+        }
+        return "reserved";
+      },
+      async purge({ before, limit }) {
+        // Bounded: one DELETE of at most `limit` keys that match the rule.
+        const rows = await all(
+          `DELETE FROM identkit_window_counts WHERE key IN (
+             SELECT key FROM identkit_window_counts WHERE window_start < ?1 LIMIT ?2
+           )
+           RETURNING key`,
+          ms(before),
+          limit,
+        );
+        return rows.length;
+      },
+    },
+
     oauth: {
       async insertClient(c) {
         // Atomic: one INSERT that a tombstone of the id refuses; the primary key makes a second

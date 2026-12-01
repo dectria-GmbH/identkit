@@ -130,4 +130,14 @@ describe("migrations", () => {
     ]);
     expect(text).not.toMatch(/\b(DROP|RENAME|ALTER)\b/i);
   });
+
+  it("splits the window count migration into its statements, a new table only", () => {
+    const text = readFileSync(join(MIGRATIONS_DIR, "0009_window_counts.sql"), "utf8");
+    const statements = splitStatements(text);
+    expect(statements.map((s) => s.split(/\s+/).slice(0, 3).join(" "))).toEqual([
+      "CREATE TABLE identkit_window_counts",
+      "CREATE INDEX identkit_window_counts_window_idx",
+    ]);
+    expect(text).not.toMatch(/\b(DROP|RENAME|ALTER)\b/i);
+  });
 });

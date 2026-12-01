@@ -263,6 +263,11 @@ function oauthCode(
 
 const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : 1);
 
+function windowCountsOf(store: IdentkitStore) {
+  if (!store.windowCounts) throw new Error("store has no windowCounts");
+  return store.windowCounts;
+}
+
 /** Behaviour every `IdentkitStore` implementation must show. */
 export function runStoreContract(
   name: string,
@@ -1890,6 +1895,84 @@ export function runStoreContract(
       expect(await oauth.upgradeClientSecret(legacy.id, legacy.secretDigest ?? "", uid("x"))).toBe(
         false,
       );
+    });
+
+    it("window counts: each key stops at its max and a refusal keeps earlier counts", async () => {
+      const counts = windowCountsOf(await factory());
+      const windowStart = T0;
+      const narrow = { key: uid("narrow"), windowStart, max: 2 };
+      const wide = { key: uid("wide"), windowStart, max: 3 };
+      expect(await counts.reserve([narrow, wide])).toBe("reserved");
+      expect(await counts.reserve([narrow, wide])).toBe("reserved");
+      // The narrow key refuses first, so the wide key is not counted.
+      expect(await counts.reserve([narrow, wide])).toEqual({ limitReached: narrow.key });
+      const other = { key: uid("narrow"), windowStart, max: 2 };
+      expect(await counts.reserve([other, wide])).toBe("reserved");
+      // The wide key refuses; the earlier key keeps its count.
+      expect(await counts.reserve([other, wide])).toEqual({ limitReached: wide.key });
+      expect(await counts.reserve([other, wide])).toEqual({ limitReached: other.key });
+    });
+
+    it("window counts: concurrent reserves never pass max", async () => {
+      const counts = windowCountsOf(await factory());
+      const burst = { key: uid("burst"), windowStart: T0, max: 5 };
+      const results = await Promise.all(Array.from({ length: 20 }, () => counts.reserve([burst])));
+      expect(results.filter((r) => r === "reserved")).toHaveLength(5);
+      expect(results.filter((r) => r !== "reserved")).toHaveLength(15);
+    });
+
+    it("window counts: a new window starts again at one", async () => {
+      const counts = windowCountsOf(await factory());
+      const key = uid("client");
+      expect(await counts.reserve([{ key, windowStart: T0, max: 1 }])).toBe("reserved");
+      expect(await counts.reserve([{ key, windowStart: T0, max: 1 }])).toEqual({
+        limitReached: key,
+      });
+      const next = addSeconds(T0, 900);
+      expect(await counts.reserve([{ key, windowStart: next, max: 2 }])).toBe("reserved");
+      expect(await counts.reserve([{ key, windowStart: next, max: 2 }])).toBe("reserved");
+      expect(await counts.reserve([{ key, windowStart: next, max: 2 }])).toEqual({
+        limitReached: key,
+      });
+    });
+
+    it("window counts: an older windowStart counts in the stored window", async () => {
+      const counts = windowCountsOf(await factory());
+      const key = uid("client");
+      const current = addSeconds(T0, 900);
+      expect(await counts.reserve([{ key, windowStart: current, max: 2 }])).toBe("reserved");
+      // An instance with a slow clock still computes the previous window.
+      expect(await counts.reserve([{ key, windowStart: T0, max: 2 }])).toBe("reserved");
+      expect(await counts.reserve([{ key, windowStart: T0, max: 2 }])).toEqual({
+        limitReached: key,
+      });
+      expect(await counts.reserve([{ key, windowStart: current, max: 2 }])).toEqual({
+        limitReached: key,
+      });
+    });
+
+    it("window counts: purge deletes old windows up to its limit, not a running one", async () => {
+      const counts = windowCountsOf(await factory());
+      const old = [uid("old"), uid("old"), uid("old")];
+      for (const key of old) {
+        expect(await counts.reserve([{ key, windowStart: T0, max: 1 }])).toBe("reserved");
+      }
+      const running = uid("running");
+      const runningStart = addSeconds(T0, 7200);
+      expect(await counts.reserve([{ key: running, windowStart: runningStart, max: 1 }])).toBe(
+        "reserved",
+      );
+      const before = addSeconds(T0, 3600);
+      expect(await counts.purge({ before, limit: 2 })).toBe(2);
+      expect(await counts.purge({ before, limit: 1000 })).toBeGreaterThanOrEqual(1);
+      expect(await counts.purge({ before, limit: 1000 })).toBe(0);
+      // A deleted window starts again; the running window keeps its count.
+      for (const key of old) {
+        expect(await counts.reserve([{ key, windowStart: T0, max: 1 }])).toBe("reserved");
+      }
+      expect(await counts.reserve([{ key: running, windowStart: runningStart, max: 1 }])).toEqual({
+        limitReached: running,
+      });
     });
 
     it("oauth registration counts: each key stops at its max, in order, also under concurrency", async () => {

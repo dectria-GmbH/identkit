@@ -218,6 +218,11 @@ export interface IdentkitDatabase {
     created_at: Date;
     expires_at: Date;
   };
+  identkit_window_counts: {
+    key: string;
+    window_start: Date;
+    count: number;
+  };
   identkit_oauth_registration_counts: {
     key: string;
     window_start: Date;
