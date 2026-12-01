@@ -10,6 +10,51 @@ import { runDeviceReuseCases } from "./device-reuse-cases.js";
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 
 /**
+ * A store whose agent digest writes wait at a barrier during a round, so every call of the round
+ * reads the agent before any call writes. A call that ends before its write fails the round.
+ */
+function agentWriteRound(inner: IdentkitStore) {
+  const agents = inner.agents;
+  if (!agents) throw new Error("the store has agents");
+  let round: { size: number; arrived: number; gate: PromiseWithResolvers<void> } | null = null;
+  const store: IdentkitStore = {
+    ...inner,
+    agents: {
+      ...agents,
+      replaceDigest: async (...args) => {
+        const open = round;
+        if (open) {
+          open.arrived += 1;
+          if (open.arrived === open.size) {
+            round = null;
+            open.gate.resolve();
+          }
+          await open.gate.promise;
+        }
+        return agents.replaceDigest(...args);
+      },
+    },
+  };
+  async function run<T>(size: number, call: () => Promise<T>): Promise<T[]> {
+    const gate = Promise.withResolvers<void>();
+    gate.promise.catch(() => undefined);
+    round = { size, arrived: 0, gate };
+    const settled = async (pending: Promise<T>) => {
+      try {
+        return await pending;
+      } finally {
+        if (round?.gate === gate) {
+          round = null;
+          gate.reject(new Error("a call ended before its digest write"));
+        }
+      }
+    };
+    return Promise.all(Array.from({ length: size }, () => settled(call())));
+  }
+  return { store, run };
+}
+
+/**
  * End-to-end flows against a database store: the services on top of the store, with parallel
  * calls where a single-use or limit rule must hold. Call it inside the describe block whose
  * setup creates the store.
@@ -379,8 +424,9 @@ export function runStoreFlows(name: string, store: () => IdentkitStore) {
   runDeviceReuseCases(name, store);
 
   it(`flows: agents, cap under parallel creates, parallel rotations, import and purge against ${name}`, async () => {
+    const writes = agentWriteRound(store());
     const t = setup({
-      store: store(),
+      store: writes.store,
       agents: {
         prefix: "agt_",
         allowedScopes: ["jobs:read", "jobs:write"],
@@ -414,16 +460,22 @@ export function runStoreFlows(name: string, store: () => IdentkitStore) {
     });
     expect(t.audit.ofType("agent.used")).toHaveLength(1);
 
-    // Of parallel rotations one wins, and only its token validates.
-    const rotations = await Promise.all(
-      Array.from({ length: 10 }, () =>
-        t.ik.agents.rotateToken({ sessionToken: user.token, agentId: first.agent.id }),
-      ),
-    );
+    // Rotations that all read the agent before any writes: one wins, and only its token validates.
+    const rotate = () =>
+      t.ik.agents.rotateToken({ sessionToken: user.token, agentId: first.agent.id });
+    const rotations = await writes.run(10, rotate);
     const tokens = rotations.flatMap((r) => (r.status === "rotated" ? [r.token] : []));
     expect(tokens).toHaveLength(1);
-    expect((await t.ik.agents.validate(tokens[0] ?? "")).status).toBe("valid");
+    expect(rotations.filter((r) => r.status === "conflict")).toHaveLength(9);
+    const [winner] = tokens;
+    if (winner === undefined) throw new Error("no winner");
+    expect((await t.ik.agents.validate(winner)).status).toBe("valid");
     expect((await t.ik.agents.validate(first.token)).status).toBe("refused");
+    // A later rotation reads the winner's digest and wins too: only the last token validates.
+    const later = await rotate();
+    if (later.status !== "rotated") throw new Error(later.status);
+    expect((await t.ik.agents.validate(later.token)).status).toBe("valid");
+    expect((await t.ik.agents.validate(winner)).status).toBe("refused");
 
     // Revoke all, then an import of a legacy digest with a kept id, and purge.
     expect(await t.ik.agents.revokeAll(user.account.id)).toBe(20);
