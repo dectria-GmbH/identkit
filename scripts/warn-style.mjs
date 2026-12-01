@@ -18,10 +18,29 @@ const TEST_NAME = /\b(it|test|describe)(\.each\(.*\))?\(\s*["'`]/;
 
 const inActions = process.env.GITHUB_ACTIONS === "true";
 
+// Workflow command escaping as GitHub Actions expects, so a path or a base with a newline or a
+// "::" cannot start a command of its own.
+const escapeData = (text) =>
+  String(text).replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
+const escapeProperty = (text) => escapeData(text).replaceAll(":", "%3A").replaceAll(",", "%2C");
+
 /** Prints one finding: an annotation in GitHub Actions, a plain line elsewhere. */
 function warn(file, line, message) {
-  if (inActions) console.log(`::warning file=${file},line=${line}::${message}`);
-  else console.log(`${file}:${line}: ${message}`);
+  if (inActions) {
+    console.log(`::warning file=${escapeProperty(file)},line=${line}::${escapeData(message)}`);
+  } else {
+    console.log(`${file}:${line}: ${message}`);
+  }
+}
+
+/** Prints a note: a warning annotation in GitHub Actions, a plain line elsewhere. */
+function note(message) {
+  console.log(inActions ? `::warning::${escapeData(message)}` : message);
+}
+
+/** Prints a log line; in GitHub Actions a newline in it cannot start a workflow command. */
+function log(text) {
+  console.log(inActions ? escapeData(text) : text);
 }
 
 /** The findings of one added line. */
@@ -104,25 +123,32 @@ function addedLines(diff) {
 function main() {
   const base = process.argv[2] ?? "origin/main";
   if (base.startsWith("-")) {
-    const message = `style warnings skipped: the base ${base} looks like an option`;
-    console.log(inActions ? `::warning::${message}` : message);
+    note(`style warnings skipped: the base ${base} looks like an option`);
     return;
   }
   let diff;
   try {
     diff = execFileSync(
       "git",
-      ["-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", base].concat([
+      [
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "-U0",
+        "--no-color",
+        "--no-ext-diff",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        base,
         "--",
         ...PATHS,
-      ]),
+      ],
       { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
     );
   } catch (error) {
     // Warn mode: a missing base is reported, never a failed build.
-    const message = `style warnings skipped: git diff against ${base} failed`;
-    console.log(inActions ? `::warning::${message}` : message);
-    console.log(String(error instanceof Error ? error.message : error));
+    note(`style warnings skipped: git diff against ${base} failed`);
+    log(String(error instanceof Error ? error.message : error));
     return;
   }
   let count = 0;
@@ -132,7 +158,7 @@ function main() {
       count += 1;
     }
   }
-  console.log(`style warnings: ${count} on lines added since ${base}`);
+  log(`style warnings: ${count} on lines added since ${base}`);
 }
 
 main();
