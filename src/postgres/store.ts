@@ -17,6 +17,7 @@ import type {
   DeviceBindingRecord,
   EnrollmentTokenRecord,
   IdentkitStore,
+  InvitationRecord,
   OAuthAccessTokenRecord,
   OAuthClientRecord,
   OAuthCodeRecord,
@@ -189,9 +190,11 @@ const toAccount = (r: Row<"identkit_accounts">): AccountRecord => ({
   identityVerifiedAt: r.identity_verified_at,
 });
 
+const OTP_PURPOSES = ["sign_in", "step_up", "sign_in_link"] as const;
+
 const toFlow = (r: Row<"identkit_otp_flows">): OtpFlowRecord => ({
   id: r.id,
-  purpose: oneOf(r.purpose, ["sign_in", "step_up"]),
+  purpose: oneOf(r.purpose, OTP_PURPOSES),
   email: r.email,
   addressDigest: r.address_digest,
   sessionId: r.session_id,
@@ -350,6 +353,27 @@ const toApiToken = (r: Row<"identkit_api_tokens">): ApiTokenRecord => ({
 });
 
 const AGENT_ALGORITHMS = ["hmac-sha256", "sha256"] as const;
+const INVITATION_END_REASONS = ["revoked", "account_disabled", "replaced"] as const;
+
+const toInvitation = (r: Row<"identkit_invitations">): InvitationRecord => ({
+  id: r.id,
+  email: r.email,
+  addressDigest: r.address_digest,
+  displayName: r.display_name,
+  ref: r.ref,
+  tokenDigest: r.token_digest,
+  createdAt: r.created_at,
+  expiresAt: r.expires_at,
+  lastSentAt: r.last_sent_at,
+  acceptedAt: r.accepted_at,
+  acceptedAccountId: r.accepted_account_id,
+  endedAt: r.ended_at,
+  endReason: oneOfOrNull(r.end_reason, INVITATION_END_REASONS),
+});
+
+/** Thrown inside a transaction to roll back an invited-account insert whose accept failed. */
+class InvitationNotOpen extends Error {}
+
 const AGENT_SOURCES = ["created", "import"] as const;
 
 const toAgent = (r: Row<"identkit_agents">): AgentRecord => ({
@@ -1802,6 +1826,213 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
             eb.selectFrom("identkit_agents").select("id").where(ended).limit(limit),
           )
           .where(ended)
+          .executeTakeFirst();
+        return Number(result.numDeletedRows);
+      },
+    },
+    invitations: {
+      async insert(i, at) {
+        // One transaction. The update ends the expired unended invitation of the same address
+        // and ref, which holds the slot of the partial unique index. The insert then fails with
+        // a unique violation only while an open one holds the slot, also one that a concurrent
+        // insert committed while this one waited on the index.
+        try {
+          return await db.transaction().execute(async (trx) => {
+            const replaced = await trx
+              .updateTable("identkit_invitations")
+              .set({ ended_at: at, end_reason: "replaced" })
+              .where("address_digest", "=", i.addressDigest)
+              .where(sql<string>`coalesce(ref, '')`, "=", i.ref ?? "")
+              .where("accepted_at", "is", null)
+              .where("ended_at", "is", null)
+              .where("expires_at", "<=", at)
+              .returning("id")
+              .executeTakeFirst();
+            await trx
+              .insertInto("identkit_invitations")
+              .values({
+                id: i.id,
+                email: i.email,
+                address_digest: i.addressDigest,
+                display_name: i.displayName,
+                ref: i.ref,
+                token_digest: i.tokenDigest,
+                created_at: i.createdAt,
+                expires_at: i.expiresAt,
+                last_sent_at: i.lastSentAt,
+                accepted_at: i.acceptedAt,
+                accepted_account_id: i.acceptedAccountId,
+                ended_at: i.endedAt,
+                end_reason: i.endReason,
+              })
+              .execute();
+            return { status: "inserted" as const, replacedId: replaced?.id ?? null };
+          });
+        } catch (error) {
+          if (isUniqueViolation(error)) return { status: "already_open" };
+          throw error;
+        }
+      },
+      async findById(id) {
+        const r = await db
+          .selectFrom("identkit_invitations")
+          .selectAll()
+          .where("id", "=", id)
+          .executeTakeFirst();
+        return r ? toInvitation(r) : null;
+      },
+      async listOpenByAddress(addressDigest, at) {
+        const rows = await db
+          .selectFrom("identkit_invitations")
+          .selectAll()
+          .where("address_digest", "=", addressDigest)
+          .where("accepted_at", "is", null)
+          .where("ended_at", "is", null)
+          .where("expires_at", ">", at)
+          .orderBy("created_at")
+          .orderBy("id")
+          .execute();
+        return rows.map(toInvitation);
+      },
+      async list({ ref, addressDigest, at, includeEnded, limit }) {
+        let query = db.selectFrom("identkit_invitations").selectAll();
+        if (ref !== null) query = query.where("ref", "=", ref);
+        if (addressDigest !== null) query = query.where("address_digest", "=", addressDigest);
+        if (!includeEnded) {
+          query = query
+            .where("accepted_at", "is", null)
+            .where("ended_at", "is", null)
+            .where("expires_at", ">", at);
+        }
+        const rows = await query.orderBy("created_at").orderBy("id").limit(limit).execute();
+        return rows.map(toInvitation);
+      },
+      async replaceToken(id, oldDigest, next) {
+        // Atomic: one UPDATE that matches only the unended invitation with the old digest.
+        const row = await db
+          .updateTable("identkit_invitations")
+          .set({
+            token_digest: next.tokenDigest,
+            expires_at: next.expiresAt,
+            last_sent_at: next.lastSentAt,
+          })
+          .where("id", "=", id)
+          .where("token_digest", "=", oldDigest)
+          .where("accepted_at", "is", null)
+          .where("ended_at", "is", null)
+          .returning("id")
+          .executeTakeFirst();
+        return row !== undefined;
+      },
+      async accept(id, tokenDigest, accountId, at) {
+        // One transaction. The account row is read FOR SHARE, so a concurrent disable either
+        // committed before (the read finds no active account) or waits for this commit.
+        return db.transaction().execute(async (trx) => {
+          const account = await trx
+            .selectFrom("identkit_accounts")
+            .select("id")
+            .where("id", "=", accountId)
+            .where("status", "=", "active")
+            .forShare()
+            .executeTakeFirst();
+          if (!account) return false;
+          const row = await trx
+            .updateTable("identkit_invitations")
+            .set({ accepted_at: at, accepted_account_id: accountId })
+            .where("id", "=", id)
+            .where("token_digest", "=", tokenDigest)
+            .where("accepted_at", "is", null)
+            .where("ended_at", "is", null)
+            .where("expires_at", ">", at)
+            .returning("id")
+            .executeTakeFirst();
+          return row !== undefined;
+        });
+      },
+      async insertInvitedAccount(a, at, required) {
+        // One transaction. The guard read locks what the insert relies on: the required
+        // invitation FOR UPDATE, or the open invitations of the address FOR SHARE. A concurrent
+        // end of one of them either committed before (the guard fails) or waits for the commit.
+        try {
+          return await db.transaction().execute(async (trx) => {
+            const open = trx
+              .selectFrom("identkit_invitations")
+              .select("id")
+              .where("accepted_at", "is", null)
+              .where("ended_at", "is", null)
+              .where("expires_at", ">", at)
+              .where("email", "=", a.email);
+            if (required) {
+              const row = await open
+                .where("id", "=", required.id)
+                .where("token_digest", "=", required.tokenDigest)
+                .forUpdate()
+                .executeTakeFirst();
+              if (!row) return { status: "unavailable" as const };
+            } else {
+              const rows = await open.forShare().execute();
+              if (rows.length === 0) return { status: "not_invited" as const };
+            }
+            const inserted = await trx
+              .insertInto("identkit_accounts")
+              .values({
+                id: a.id,
+                email: a.email,
+                webauthn_user_id: a.webauthnUserId,
+                status: a.status,
+                created_at: a.createdAt,
+                person_key_digest: a.personKeyDigest,
+                assurance_level: a.assuranceLevel,
+                identity_verified_at: a.identityVerifiedAt,
+              })
+              .onConflict((oc) => oc.column("email").doNothing())
+              .returning("id")
+              .executeTakeFirst();
+            if (!inserted) return { status: "email_taken" as const };
+            if (!required) return { status: "inserted" as const, invitation: null };
+            const accepted = await trx
+              .updateTable("identkit_invitations")
+              .set({ accepted_at: at, accepted_account_id: a.id })
+              .where("id", "=", required.id)
+              .where("token_digest", "=", required.tokenDigest)
+              .where("accepted_at", "is", null)
+              .where("ended_at", "is", null)
+              .returningAll()
+              .executeTakeFirst();
+            // The row is locked since the guard read, so this matches; if not, roll back.
+            if (!accepted) throw new InvitationNotOpen();
+            return { status: "inserted" as const, invitation: toInvitation(accepted) };
+          });
+        } catch (error) {
+          if (error instanceof InvitationNotOpen) return { status: "unavailable" };
+          throw error;
+        }
+      },
+      async end(id, at, reason) {
+        const row = await db
+          .updateTable("identkit_invitations")
+          .set({ ended_at: at, end_reason: reason })
+          .where("id", "=", id)
+          .where("accepted_at", "is", null)
+          .where("ended_at", "is", null)
+          .returning("id")
+          .executeTakeFirst();
+        return row !== undefined;
+      },
+      async purge({ before, limit }) {
+        // Bounded: the ids first, then one DELETE that checks the rule again.
+        const done = (eb: ExpressionBuilder<IdentkitDatabase, "identkit_invitations">) =>
+          eb.or([
+            eb("accepted_at", "<=", before),
+            eb("ended_at", "<=", before),
+            eb("expires_at", "<=", before),
+          ]);
+        const result = await db
+          .deleteFrom("identkit_invitations")
+          .where("id", "in", (eb) =>
+            eb.selectFrom("identkit_invitations").select("id").where(done).limit(limit),
+          )
+          .where(done)
           .executeTakeFirst();
         return Number(result.numDeletedRows);
       },

@@ -18,7 +18,8 @@ export interface AccountRecord {
   identityVerifiedAt: Date | null;
 }
 
-export type OtpPurpose = "sign_in" | "step_up";
+/** `sign_in_link`: a single-use sign-in link; its digest is of a 256-bit token, not a code. */
+export type OtpPurpose = "sign_in" | "step_up" | "sign_in_link";
 
 export interface OtpFlowRecord {
   id: string;
@@ -35,6 +36,48 @@ export interface OtpFlowRecord {
   consumedAt: Date | null;
   supersededAt: Date | null;
 }
+
+/**
+ * Why an invitation ended without an accept. `revoked`: by `invitations.revoke`.
+ * `account_disabled`: an accept found the address's account disabled. `replaced`: a new
+ * invitation for the same address and `ref` replaced it after it expired.
+ */
+export type InvitationEndReason = "revoked" | "account_disabled" | "replaced";
+
+/**
+ * An invitation to an address. Open: not accepted, not ended, and `expiresAt` after now. The
+ * store holds only the digest of its token.
+ */
+export interface InvitationRecord {
+  id: string;
+  /** Normalized address. Stored in plain text: identkit sends to it and creates the account. */
+  email: string;
+  addressDigest: string;
+  displayName: string | null;
+  /** The host's grouping key (for example a tenant id), 1 to 128 visible ASCII characters. */
+  ref: string | null;
+  tokenDigest: string;
+  createdAt: Date;
+  expiresAt: Date;
+  /** When identkit last handed the mail to the sender, also if the sender then threw. */
+  lastSentAt: Date;
+  acceptedAt: Date | null;
+  acceptedAccountId: string | null;
+  endedAt: Date | null;
+  endReason: InvitationEndReason | null;
+}
+
+/**
+ * `inserted`: the account exists now; `invitation` is the invitation this step accepted, or null
+ * if none was required. `email_taken`: an account holds the address. `unavailable`: the required
+ * invitation is not open, expired, or has another digest. `not_invited`: no invitation was
+ * required and the address has no open one.
+ */
+export type InsertInvitedAccountResult =
+  | { status: "inserted"; invitation: InvitationRecord | null }
+  | { status: "email_taken" }
+  | { status: "unavailable" }
+  | { status: "not_invited" };
 
 export type ReserveAttemptResult =
   { status: "reserved"; attempts: number } | { status: "exhausted" } | { status: "unavailable" };
@@ -908,6 +951,73 @@ export interface IdentkitStore {
     revokeAllForAccount(accountId: string, at: Date, reason: string): Promise<string[]>;
     /** Deletes the token of the account, for a rollback. Returns false if it is gone. */
     delete(id: string, accountId: string): Promise<boolean>;
+  };
+  /**
+   * Invitations. Optional, so a store written for an earlier release still fits the type;
+   * `createIdentkit` throws `NotConfiguredError("store.invitations")` if the `invitations` option
+   * is set and the store has no `invitations`. The built-in stores implement it. Open means not
+   * accepted, not ended, and `expiresAt` after the given time.
+   */
+  invitations?: {
+    /**
+     * Atomically inserts the invitation unless an open one exists for its address and `ref`
+     * (`already_open`). An unended, unaccepted one that expired at or before `at` is ended with
+     * reason `replaced` in the same step; `replacedId` is its id. At most one can exist.
+     */
+    insert(
+      invitation: InvitationRecord,
+      at: Date,
+    ): Promise<{ status: "inserted"; replacedId: string | null } | { status: "already_open" }>;
+    findById(id: string): Promise<InvitationRecord | null>;
+    /** The open invitations of the address at `at`, any `ref`. One indexed read. */
+    listOpenByAddress(addressDigest: string, at: Date): Promise<InvitationRecord[]>;
+    /**
+     * Oldest first (by `createdAt`, then id), at most `limit`. Only open ones at `at`, or with
+     * `includeEnded` all of them. A null `ref` or `addressDigest` does not filter.
+     */
+    list(options: {
+      ref: string | null;
+      addressDigest: string | null;
+      at: Date;
+      includeEnded: boolean;
+      limit: number;
+    }): Promise<InvitationRecord[]>;
+    /**
+     * Compare-and-set of the token of an invitation that is not accepted or ended (an expired
+     * one included): writes `next` only if the stored digest is `oldDigest`. Of concurrent calls
+     * with one `oldDigest` exactly one returns true.
+     */
+    replaceToken(
+      id: string,
+      oldDigest: string,
+      next: { tokenDigest: string; expiresAt: Date; lastSentAt: Date },
+    ): Promise<boolean>;
+    /**
+     * Compare-and-set: marks the invitation accepted by the account if it is open at `at`, its
+     * digest is `tokenDigest`, and the account exists with status `active`, all in one atomic
+     * step. Of concurrent calls at most one returns true.
+     */
+    accept(id: string, tokenDigest: string, accountId: string, at: Date): Promise<boolean>;
+    /**
+     * Atomically inserts the account. With `required`: only if that invitation is open at `at`
+     * with that digest and for the account's address, and marks it (only it) accepted by the
+     * account. Without: only if an open invitation of the account's address exists; marks none.
+     * Nothing is written unless the result is `inserted`. A concurrent `end` of the invitation
+     * that the step relies on either commits before it (the step answers `unavailable` or
+     * `not_invited`) or waits for it.
+     */
+    insertInvitedAccount(
+      account: AccountRecord,
+      at: Date,
+      required: { id: string; tokenDigest: string } | null,
+    ): Promise<InsertInvitedAccountResult>;
+    /** Ends an invitation that is not accepted or ended. Returns true if this call ended it. */
+    end(id: string, at: Date, reason: InvitationEndReason): Promise<boolean>;
+    /**
+     * Deletes at most `limit` invitations accepted, ended or expired at or before `before`.
+     * Returns how many it deleted.
+     */
+    purge(options: { before: Date; limit: number }): Promise<number>;
   };
   /**
    * Fixed-window counters, one row per key. Optional in the type, so a store of an earlier
