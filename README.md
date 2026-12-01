@@ -1818,8 +1818,8 @@ same rules. `verify`:
   as secret, and an algorithm swap are refused (`bad_signature` or `malformed`). It reads and
   imports only the key named by `kid`; if that key is listed twice or is not a valid public key,
   it refuses `unknown_key`. A signer bug in the active key therefore shows as `unknown_key` on
-  every `verify` of a token it signed and as a throw in `jwks()`. It keeps up to 64 imported keys
-  per identkit instance;
+  every `verify` of a token it signed and as a throw in `jwks()`. It keeps up to 64 imported
+  keys per identkit instance;
 - refuses a segment that is not canonical base64url (padding, `+` or `/`, or set unused bits) as
   `malformed`, so one token has one string;
 - refuses a header with `crit` (`malformed`), an unknown `kid` (`unknown_key`), a wrong signature
