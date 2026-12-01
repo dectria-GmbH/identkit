@@ -15,32 +15,17 @@ import {
   createRecordingMailSender,
   createTestSealer,
 } from "../src/testing/index.js";
-import { emailFirstPolicy, setup, testConfig } from "./helpers.js";
+import { emailFirstPolicy, setup, testConfig, tracingStore } from "./helpers.js";
 
 const CLIENT = "203.0.113.7";
 
-/** A memory store that records the method calls and the counter keys it gets. */
+/** A tracing store and the counter keys that reach `windowCounts.reserve`. */
 function recordingStore() {
-  const inner = createMemoryStore();
-  const calls: string[] = [];
-  const counterKeys: string[] = [];
-  const wrap = <T extends object>(name: string, part: T): T =>
-    new Proxy(part, {
-      get(target, prop, receiver) {
-        const value: unknown = Reflect.get(target, prop, receiver);
-        if (typeof value !== "function") return value;
-        return (...args: unknown[]) => {
-          calls.push(`${name}.${String(prop)}`);
-          if (name === "windowCounts" && prop === "reserve") {
-            for (const entry of args[0] as { key: string }[]) counterKeys.push(entry.key);
-          }
-          return (value as (...a: unknown[]) => unknown).apply(target, args);
-        };
-      },
-    });
-  const store = Object.fromEntries(
-    Object.entries(inner).map(([name, part]) => [name, wrap(name, part as object)]),
-  ) as unknown as IdentkitStore;
+  const { store, calls, log } = tracingStore();
+  const counterKeys = () =>
+    log
+      .filter((entry) => entry.call === "windowCounts.reserve")
+      .flatMap((entry) => (entry.args[0] as { key: string }[]).map((k) => k.key));
   return { store, calls, counterKeys };
 }
 
@@ -135,9 +120,9 @@ describe("send limit per client", () => {
     const { store, counterKeys } = recordingStore();
     const t = setup({ store });
     await t.ik.emailSignIn.requestCode({ email: "person@example.org", clientKey: CLIENT });
-    expect(counterKeys).toHaveLength(1);
-    expect(counterKeys[0]).toMatch(/^mail:client:[0-9a-f]{64}$/);
-    expect(counterKeys[0]).not.toContain(CLIENT);
+    expect(counterKeys()).toHaveLength(1);
+    expect(counterKeys()[0]).toMatch(/^mail:client:[0-9a-f]{64}$/);
+    expect(counterKeys()[0]).not.toContain(CLIENT);
   });
 
   it("refuses a client key that is not a string of 1 to 256 characters", async () => {

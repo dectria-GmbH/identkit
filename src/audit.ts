@@ -18,6 +18,7 @@
 export type AuditEventType =
   | "otp.sent"
   | "otp.send_refused"
+  | "otp.send_failed"
   | "otp.verified"
   | "otp.verify_failed"
   | "otp.locked"

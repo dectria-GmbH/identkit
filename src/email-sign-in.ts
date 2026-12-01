@@ -6,6 +6,7 @@ import { completeFirstFactor } from "./first-factor.js";
 import {
   assertMethodAllowed,
   type CodeFailure,
+  type Delivery,
   type OtpEngine,
   type RequestCodeResult,
 } from "./email-otp.js";
@@ -39,10 +40,11 @@ export type RequestSignInCodeResult =
 
 export interface EmailSignIn {
   /**
-   * Sends a sign-in code to the address. The result is the same for a known and an unknown
-   * address. `clientKey` identifies the caller for the per-client send limit (for example the
-   * client IP); 1 to 256 characters, else `InvalidArgumentError`. Throws
-   * `MethodNotAllowedError` if the policy does not allow e-mail codes.
+   * Sends a sign-in code to the address. With the policy `signInMailRecipients: "known"`, only
+   * to an active account. The result is the same for every address. `clientKey` identifies the
+   * caller for the per-client send limit (for example the client IP); 1 to 256 characters, else
+   * `InvalidArgumentError`. Throws `MethodNotAllowedError` if the policy does not allow e-mail
+   * codes.
    */
   requestCode(input: { email: string; clientKey?: string }): Promise<RequestSignInCodeResult>;
   /** Verifies the code of a flow. A code works once, only for the flow that requested it. */
@@ -56,6 +58,12 @@ export function createEmailSignIn(
   clientLimit: ClientSendLimit,
 ): EmailSignIn {
   const { store, clock, hasher } = ctx;
+
+  /** The recipient policy `known`: one account read for every address, then the decision. */
+  const toActiveAccounts: Delivery = async ({ email }) => {
+    const account = await store.accounts.findByEmail(email);
+    return account !== null && account.status === "active" ? "send" : "not_eligible";
+  };
 
   async function accountFor(
     email: string,
@@ -76,7 +84,8 @@ export function createEmailSignIn(
 
   return {
     async requestCode(input) {
-      assertMethodAllowed((await ctx.getPolicy()).signInMethods, "email_otp");
+      const policy = await ctx.getPolicy();
+      assertMethodAllowed(policy.signInMethods, "email_otp");
       const email = normalizeEmail(input.email);
       // Before any account read and any write: the refusal cannot depend on the account, and a
       // refused request leaves no flow, no send gate and no mail.
@@ -90,7 +99,12 @@ export function createEmailSignIn(
         });
         return { status: "rate_limited", retryAfterSeconds: limited.retryAfterSeconds };
       }
-      return otp.issue({ kind: "code", gate: "sign_in", email });
+      return otp.issue({
+        kind: "code",
+        gate: "sign_in",
+        email,
+        ...(policy.signInMailRecipients === "known" ? { deliver: toActiveAccounts } : {}),
+      });
     },
 
     async verifyCode(input) {

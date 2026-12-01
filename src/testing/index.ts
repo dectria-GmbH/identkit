@@ -144,18 +144,46 @@ export interface SentCode {
 export interface RecordingMailSender extends MailSender {
   sent: SentCode[];
   last(): SentCode | undefined;
+  /** Tasks passed to `defer` that have not run yet. Always empty without the option `defer`. */
+  pending: (() => Promise<void>)[];
+  /** Runs the collected tasks, oldest first, until none is left. */
+  runDeferred(): Promise<void>;
+  /**
+   * Throws if a collected task has not run. Call it after each test that defers, so a test
+   * cannot pass with a mail that never went out.
+   */
+  assertSettled(): void;
 }
 
-/** Mail sender that keeps the messages in memory. */
-export function createRecordingMailSender(): RecordingMailSender {
+/**
+ * Mail sender that keeps the messages in memory. With `defer: true` it also has a `defer`
+ * method that collects the tasks; run them with `runDeferred`.
+ */
+export function createRecordingMailSender(options: { defer?: boolean } = {}): RecordingMailSender {
   const sent: SentCode[] = [];
+  const pending: (() => Promise<void>)[] = [];
   return {
     sent,
+    pending,
     sendCode: (message) => {
       sent.push({ ...message });
       return Promise.resolve();
     },
     last: () => sent.at(-1),
+    ...(options.defer === true
+      ? {
+          defer: (task: () => Promise<void>) => {
+            pending.push(task);
+          },
+        }
+      : {}),
+    async runDeferred() {
+      for (let task = pending.shift(); task; task = pending.shift()) await task();
+    },
+    assertSettled() {
+      if (pending.length > 0)
+        throw new Error(`${pending.length} deferred mail task(s) did not run`);
+    },
   };
 }
 

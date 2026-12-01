@@ -20,6 +20,17 @@ export interface MailSender {
     purpose: OtpMailPurpose;
     expiresInMinutes: number;
   }): Promise<void>;
+  /**
+   * Optional. Runs `task` after the response, for example with `ctx.waitUntil(task())` in a
+   * Worker or `setImmediate` in Node. identkit uses it only for sign-in codes with the policy
+   * `signInMailRecipients: "known"`, and ignores it otherwise. It then returns before the send,
+   * so the response time does not show whether a mail went out, and `otp.sent` means "accepted
+   * for delivery". `task` never throws: a sender error becomes the event `otp.send_failed`.
+   * Tasks run in no fixed order: a superseded code can arrive after the newer one (only the
+   * newest works). A task that never runs (the process ends first) loses the mail silently;
+   * use a durable queue if that matters.
+   */
+  defer?(task: () => Promise<void>): void;
 }
 
 export interface Context {

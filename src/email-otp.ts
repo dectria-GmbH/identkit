@@ -1,6 +1,6 @@
 import { addSeconds, secondsUntil } from "./clock.js";
 import type { Context } from "./context.js";
-import { digestsEqual, randomId, randomNumericCode, OTP_DIGITS } from "./crypto.js";
+import { digestsEqual, randomId, randomNumericCode, randomToken, OTP_DIGITS } from "./crypto.js";
 import { normalizeEmail } from "./email.js";
 import { MethodNotAllowedError } from "./errors.js";
 import type { OtpFlowRecord, OtpPurpose } from "./storage/types.js";
@@ -22,14 +22,26 @@ const CODE_PATTERN = new RegExp(`^[0-9]{${OTP_DIGITS}}$`);
 const FLOW_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
+ * Decides whether the mail goes out. Only a sign-in with `signInMailRecipients: "known"` passes
+ * one; it must make the same store calls for every address.
+ */
+export type Delivery = (address: {
+  email: string;
+  addressDigest: string;
+}) => Promise<"send" | "not_eligible">;
+
+/**
  * What the engine issues. `gate` names the send cooldown (`<gate>:<address digest>`) and, for a
  * code, the flow purpose.
  */
 export type IssueInput =
-  /** Sign-in code: no session. */
-  | { kind: "code"; gate: "sign_in"; email: string }
+  /** Sign-in code: no session; `deliver` with the recipient policy `known`. */
+  | { kind: "code"; gate: "sign_in"; email: string; deliver?: Delivery }
   /** Step-up code: bound to the live session. */
   | { kind: "code"; gate: "step_up"; email: string; sessionId: string };
+
+type CodeMail = Parameters<Context["mail"]["sendCode"]>[0];
+type FlowEvent = { flowId: string; addressDigest: string; purpose: OtpPurpose };
 
 export interface OtpEngine {
   issue(input: IssueInput): Promise<RequestCodeResult>;
@@ -42,8 +54,9 @@ export interface OtpEngine {
 }
 
 /**
- * One-time codes by e-mail. The request path never reads account data, so it does the
- * same work for a known and an unknown address.
+ * One-time codes by e-mail. The engine never reads account data. Without `deliver` it does the
+ * same work for a known and an unknown address. With `deliver`, every address runs the same
+ * store calls, and a mail error or a deferred send does not change the answer.
  */
 export function createOtpEngine(ctx: Context): OtpEngine {
   const { config, store, hasher, clock, mail } = ctx;
@@ -73,6 +86,48 @@ export function createOtpEngine(ctx: Context): OtpEngine {
     return { status: "failed", reason };
   }
 
+  /** True if the sender took the mail; a sender error, also a synchronous one, is false. */
+  async function trySend(message: CodeMail): Promise<boolean> {
+    try {
+      await mail.sendCode(message);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * The send of the recipient policy `known`. The answer must not show whether a mail went out.
+   * With `mail.defer`, every address defers one task and the call returns before any send.
+   * Without it, the sender is awaited, and its error becomes `otp.send_failed` instead of
+   * `otp.sent`.
+   */
+  async function sendToKnownRecipient(
+    message: CodeMail,
+    event: FlowEvent,
+    decision: "send" | "not_eligible",
+  ): Promise<void> {
+    const outcome =
+      decision === "send"
+        ? ({ type: "otp.sent", ...event } as const)
+        : ({ type: "otp.send_refused", ...event, reason: "not_eligible" } as const);
+    if (mail.defer) {
+      mail.defer(async () => {
+        if (decision === "send" && !(await trySend(message))) {
+          // Runs after the response: a sink error here has no caller to reach.
+          await ctx.emit({ type: "otp.send_failed", ...event }).catch(() => undefined);
+        }
+      });
+      await ctx.emit(outcome);
+      return;
+    }
+    if (decision === "send" && !(await trySend(message))) {
+      await ctx.emit({ type: "otp.send_failed", ...event });
+      return;
+    }
+    await ctx.emit(outcome);
+  }
+
   async function issue(input: IssueInput): Promise<RequestCodeResult> {
     const email = normalizeEmail(input.email);
     const addressDigest = await hasher.digest("address", email);
@@ -95,8 +150,12 @@ export function createOtpEngine(ctx: Context): OtpEngine {
       return { status: "cooldown", retryAfterSeconds: secondsUntil(now, slot.nextAllowedAt) };
     }
 
+    const deliver = input.gate === "sign_in" ? input.deliver : undefined;
+    const decision = deliver ? await deliver({ email, addressDigest }) : "send";
+
     await store.otp.supersedeOpen(addressDigest, purpose, now);
-    const code = randomNumericCode();
+    // A flow without a mail stores the digest of a random 256-bit value: no code verifies it.
+    const code = decision === "send" ? randomNumericCode() : randomToken();
     const base = {
       id: randomId(),
       purpose,
@@ -115,13 +174,19 @@ export function createOtpEngine(ctx: Context): OtpEngine {
       supersededAt: null,
     };
     await store.otp.insert(flow);
-    await mail.sendCode({
+    const message = {
       to: email,
       code,
       purpose,
       expiresInMinutes: Math.floor(rules.codeTtlSeconds / 60),
-    });
-    await ctx.emit({ type: "otp.sent", flowId: flow.id, addressDigest, purpose });
+    };
+    const event = { flowId: flow.id, addressDigest, purpose };
+    if (deliver) {
+      await sendToKnownRecipient(message, event, decision);
+    } else {
+      await mail.sendCode(message);
+      await ctx.emit({ type: "otp.sent", ...event });
+    }
     return {
       status: "sent",
       flowId: flow.id,
