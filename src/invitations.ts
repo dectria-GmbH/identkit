@@ -301,8 +301,11 @@ export function createInvitations(
         expiresAt: addSeconds(now, settings.ttlSeconds),
         lastSentAt: now,
       };
-      // Of two concurrent calls only one replaces the token; the other sends nothing.
+      // Of two concurrent calls only one replaces the token; the other sends nothing. A call
+      // that lost to an accept, a revoke or an end answers not_open instead.
       if (!(await store.replaceToken(id, invitation.tokenDigest, next))) {
+        const current = await store.findById(id);
+        if (!current || !isUnended(current)) return { status: "not_open" };
         await ctx.emit({ type: "invitation.send_refused", invitationId: id, reason: "cooldown" });
         return { status: "cooldown", retryAfterSeconds: settings.resendCooldownSeconds };
       }

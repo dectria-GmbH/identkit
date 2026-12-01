@@ -26,7 +26,8 @@ export function invitationSetup(options: SetupOptions = {}) {
 }
 
 /**
- * A memory store with test hooks. `invitations.accept` runs `beforeAccept` first, once.
+ * A memory store with test hooks. `invitations.accept` runs `beforeAccept` first, once, and
+ * `invitations.replaceToken` runs `beforeReplaceToken` first, once.
  * `insertInvitedAccount` waits until `insertBarrier` calls arrived, so concurrent accepts all
  * read the address before any of them inserts.
  */
@@ -34,10 +35,11 @@ export function hookedInvitationStore() {
   const inner = createMemoryStore();
   const invitations = inner.invitations;
   if (!invitations) throw new Error("memory store has no invitations");
-  const hooks: { beforeAccept: (() => Promise<void>) | null; insertBarrier: number } = {
-    beforeAccept: null,
-    insertBarrier: 0,
-  };
+  const hooks: {
+    beforeAccept: (() => Promise<void>) | null;
+    beforeReplaceToken: (() => Promise<void>) | null;
+    insertBarrier: number;
+  } = { beforeAccept: null, beforeReplaceToken: null, insertBarrier: 0 };
   const waiting: (() => void)[] = [];
   const store: IdentkitStore = {
     ...inner,
@@ -48,6 +50,12 @@ export function hookedInvitationStore() {
         hooks.beforeAccept = null;
         if (hook) await hook();
         return invitations.accept(...args);
+      },
+      replaceToken: async (...args) => {
+        const hook = hooks.beforeReplaceToken;
+        hooks.beforeReplaceToken = null;
+        if (hook) await hook();
+        return invitations.replaceToken(...args);
       },
       insertInvitedAccount: async (...args) => {
         if (hooks.insertBarrier > 0) {

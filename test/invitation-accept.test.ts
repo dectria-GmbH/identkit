@@ -317,6 +317,24 @@ describe("invitations: accept for an existing account", () => {
     },
   );
 
+  it("acceptForSession that loses to a revoke answers invalid with a not_open event", async () => {
+    const { store, hooks } = hookedInvitationStore();
+    const t = invitationSetup({ ...existing, store });
+    const email = newAddress();
+    const session = await t.signIn(email);
+    const { invitation, token } = await t.invite(email);
+    hooks.beforeAccept = async () => {
+      await t.ik.invitations.revoke(invitation.id);
+    };
+    expect(await t.ik.invitations.acceptForSession({ sessionToken: session.token, token })).toEqual(
+      { status: "failed", reason: "invalid" },
+    );
+    expect(t.audit.ofType("invitation.accept_failed")).toEqual([
+      expect.objectContaining({ invitationId: invitation.id, reason: "not_open" }),
+    ]);
+    expect(t.audit.ofType("invitation.accepted")).toHaveLength(0);
+  });
+
   it("acceptForSession refuses an invitation for another address", async () => {
     const t = invitationSetup(existing);
     const session = await t.signIn(newAddress());

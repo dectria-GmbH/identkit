@@ -12,7 +12,12 @@ import {
   createTestSealer,
 } from "../src/testing/index.js";
 import { emailFirstPolicy, setup, testConfig, tracingStore } from "./helpers.js";
-import { invitationSetup, newAddress, withWrongSecret } from "./invitation-helpers.js";
+import {
+  hookedInvitationStore,
+  invitationSetup,
+  newAddress,
+  withWrongSecret,
+} from "./invitation-helpers.js";
 
 const HOUR = 3600;
 const ids = (views: { id: string }[]) => views.map((v) => v.id);
@@ -344,6 +349,19 @@ describe("invitations: resend", () => {
     ]);
     expect(results.map((r) => r.status).toSorted()).toEqual(["cooldown", "sent"]);
     expect(t.mail.invitations).toHaveLength(2);
+  });
+
+  it("a resend that loses to a revoke answers not_open and sends nothing", async () => {
+    const { store, hooks } = hookedInvitationStore();
+    const t = invitationSetup({ store });
+    const { invitation } = await t.invite();
+    t.clock.advanceSeconds(60);
+    hooks.beforeReplaceToken = async () => {
+      await t.ik.invitations.revoke(invitation.id);
+    };
+    expect(await t.ik.invitations.resend(invitation.id)).toEqual({ status: "not_open" });
+    expect(t.mail.invitations).toHaveLength(1);
+    expect(t.audit.ofType("invitation.send_refused")).toHaveLength(0);
   });
 
   it("resend of an accepted, revoked or unknown invitation answers not_open", async () => {

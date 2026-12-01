@@ -216,7 +216,7 @@ export function createInvitationAccept(
         if (again?.acceptedAccountId === accountId) {
           return { status: "accepted", invitation: toInvitationView(again, clock.now()) };
         }
-        return { status: "failed", reason: "invalid" };
+        return failed("not_open", invitation.id);
       }
       const view = toInvitationView(
         { ...invitation, acceptedAt: now, acceptedAccountId: accountId },
