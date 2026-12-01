@@ -330,7 +330,7 @@ export interface Agents {
 export interface AgentInternals {
   /** Like `validate` (and a use, as there), with the stored record; null when refused. */
   load(token: string): Promise<{ record: AgentRecord; scopes: string[] } | null>;
-  /** A live agent (not revoked, not expired, account active) by id, without a write. */
+  /** An agent by id that `validate` would accept (same refusals), without a write. */
   loadById(agentId: string): Promise<AgentRecord | null>;
   /**
    * The value of the JWT claim `agent_token_binding` for the agent's current token: 32 hex
@@ -552,6 +552,14 @@ export function createAgents(
     const matched = matchStoredToken(await store.findByDigests([keyed, legacy]), keyed, legacy);
     if (matched.status !== "match") return { status: "refused", reason: matched.status };
     const { record, accountStatus } = matched.lookup;
+    return standing(record, accountStatus === "active");
+  }
+
+  /**
+   * The refusals of a stored agent, in the order of `validate`. `validate` and the source check
+   * of `jwt.verify` both apply them, so an operator setting ends both kinds of use alike.
+   */
+  function standing(record: AgentRecord, accountActive: boolean): Checked {
     if (record.digestAlgorithm === "sha256" && !settings.acceptLegacyDigests) {
       return { status: "refused", reason: "unknown" };
     }
@@ -559,7 +567,7 @@ export function createAgents(
     if (clock.now().getTime() >= record.expiresAt.getTime()) {
       return { status: "refused", reason: "expired" };
     }
-    if (accountStatus !== "active") return { status: "refused", reason: "account_disabled" };
+    if (!accountActive) return { status: "refused", reason: "account_disabled" };
     // Fewer rights, never more: a scope the operator no longer allows is dropped.
     const scopes = record.scopes.filter((scope) => allowedScopes.has(scope));
     if (scopes.length === 0) return { status: "refused", reason: "no_allowed_scope" };
@@ -915,10 +923,9 @@ export function createAgents(
     },
     async loadById(agentId) {
       const record = await store.findById(agentId);
-      if (!record || record.revokedAt !== null) return null;
-      if (clock.now().getTime() >= record.expiresAt.getTime()) return null;
+      if (!record) return null;
       const account = await ctx.store.accounts.findById(record.accountId);
-      return account && account.status === "active" ? record : null;
+      return standing(record, account?.status === "active").status === "valid" ? record : null;
     },
     async tokenBinding(record) {
       // Keyed, so the claim reveals nothing about the digest, also for an imported unkeyed one.

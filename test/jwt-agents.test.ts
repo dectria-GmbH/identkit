@@ -1,5 +1,12 @@
+import { createHash, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { createWebCryptoJwtSigner } from "../src/index.js";
+import {
+  createMemoryStore,
+  createWebCryptoJwtSigner,
+  type AgentOptions,
+  type IdentkitStore,
+} from "../src/index.js";
+import { addSeconds } from "../src/clock.js";
 import { setup } from "./helpers.js";
 import { keyPair } from "./jwt-helpers.js";
 
@@ -11,9 +18,19 @@ const payloadOf = (token: string) =>
     unknown
   >;
 
-async function agentJwt(expiresInDays = 7) {
+/**
+ * identkit with agents and jwt. Pass the store and hash key of an earlier instance to restart
+ * it with other agent options; `agents` options merge over the base options.
+ */
+function jwtSetup(
+  options: { store?: IdentkitStore; hashKey?: Uint8Array; agents?: Partial<AgentOptions> } = {},
+) {
+  const store = options.store ?? createMemoryStore();
+  const hashKey = options.hashKey ?? randomBytes(32);
   const t = setup({
-    agents: { prefix: "agt_", allowedScopes: ["jobs:read", "jobs:write"] },
+    store,
+    hashKey,
+    agents: { prefix: "agt_", allowedScopes: ["jobs:read", "jobs:write"], ...options.agents },
     jwt: {
       issuer: "https://id.example.com",
       signer: createWebCryptoJwtSigner({
@@ -27,6 +44,11 @@ async function agentJwt(expiresInDays = 7) {
       },
     },
   });
+  return { ...t, store, hashKey };
+}
+
+async function agentJwt(expiresInDays = 7) {
+  const t = jwtSetup();
   const user = await t.signIn(`jwt-agent-${Math.random().toString(36).slice(2)}@example.org`);
   const created = await t.ik.agents.create({
     sessionToken: user.token,
@@ -159,6 +181,65 @@ describe("jwt from agents", () => {
     });
     // Without checkSource the token stays valid until it expires (the exposure window).
     expect((await t.ik.jwt.verify(issued.token, { audience: "sync" })).status).toBe("valid");
+  });
+
+  it("checkSource refuses an agent jwt once the operator no longer allows any of the agent's scopes", async () => {
+    const { t, token } = await agentJwt();
+    const issued = await t.ik.jwt.issue({ audience: "sync", source: { kind: "agent", token } });
+    if (issued.status !== "issued") throw new Error(issued.reason);
+
+    const restarted = jwtSetup({
+      store: t.store,
+      hashKey: t.hashKey,
+      agents: { allowedScopes: ["jobs:write"] },
+    });
+    expect(await restarted.ik.agents.validate(token)).toEqual({
+      status: "refused",
+      reason: "no_allowed_scope",
+    });
+    expect(
+      await restarted.ik.jwt.verify(issued.token, { audience: "sync", checkSource: true }),
+    ).toEqual({ status: "refused", reason: "source_ended" });
+    // An agent that keeps one allowed scope still passes.
+    const kept = jwtSetup({
+      store: t.store,
+      hashKey: t.hashKey,
+      agents: { allowedScopes: ["jobs:read", "reports:read"] },
+    });
+    expect(
+      (await kept.ik.jwt.verify(issued.token, { audience: "sync", checkSource: true })).status,
+    ).toBe("valid");
+  });
+
+  it("checkSource refuses an agent jwt of a legacy digest once legacy digests are turned off", async () => {
+    const legacy = jwtSetup({ agents: { acceptLegacyDigests: true } });
+    const user = await legacy.signIn("jwt-agent-legacy@example.org");
+    const token = `agt_${randomBytes(32).toString("base64url")}`;
+    await legacy.ik.agents.import({
+      id: "agent:legacy",
+      accountId: user.account.id,
+      name: "n",
+      scopes: ["jobs:read"],
+      expiresAt: addSeconds(legacy.clock.now(), 86_400),
+      sha256Digest: createHash("sha256").update(token).digest("hex"),
+    });
+    const issued = await legacy.ik.jwt.issue({
+      audience: "sync",
+      source: { kind: "agent", token },
+    });
+    if (issued.status !== "issued") throw new Error(issued.reason);
+    expect(
+      (await legacy.ik.jwt.verify(issued.token, { audience: "sync", checkSource: true })).status,
+    ).toBe("valid");
+
+    const strict = jwtSetup({ store: legacy.store, hashKey: legacy.hashKey });
+    expect(await strict.ik.agents.validate(token)).toEqual({
+      status: "refused",
+      reason: "unknown",
+    });
+    expect(
+      await strict.ik.jwt.verify(issued.token, { audience: "sync", checkSource: true }),
+    ).toEqual({ status: "refused", reason: "source_ended" });
   });
 
   it("after rotateToken, checkSource refuses tokens of the old agent token, not of the new one", async () => {

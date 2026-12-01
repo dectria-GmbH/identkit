@@ -1556,11 +1556,13 @@ token without `sid`, the account named by `sub`) and refuses `source_ended` if i
 live; that costs a store read per call. `checkSource` reads `sid` as an identkit session or device
 session id: a
 token from `sign` with a `sessionId` of your own system always refuses with it. A token with
-`act` also needs the agent named by `act.sub` to be live (not revoked, not expired, account
-active), to act for `sub`, and an `agent_token_binding` that matches the agent's current token,
-so a `rotateToken` ends the tokens minted from the old token. This needs the option `agents`
-(without it, `NotConfiguredError`). A token from `sign` with an `agentId` has no binding and
-always refuses, also if the id names a live identkit agent of the same account.
+`act` also needs the agent named by `act.sub` to pass the checks of `agents.validate` (not
+revoked, not expired, account active, one stored scope still in `allowedScopes`, and no legacy
+digest while `acceptLegacyDigests` is off), to act for `sub`, and an `agent_token_binding` that
+matches the agent's current token, so a `rotateToken` ends the tokens minted from the old token.
+This needs the option `agents` (without it, `NotConfiguredError`). A token from `sign` with an
+`agentId` has no binding and always refuses, also if the id names a live identkit agent of the
+same account.
 
 ### Audit
 
