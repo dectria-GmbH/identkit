@@ -729,7 +729,7 @@ describe("agents: lifecycle", () => {
     expect(await t.ik.agents.get("agent:none")).toBeNull();
   });
 
-  it("revokeAll ends every agent; sessions.revokeAll does not (Q3)", async () => {
+  it("revokeAll ends every agent; sessions.revokeAll does not", async () => {
     const t = agentSetup();
     const user = await principal(t);
     const a = await created(t, user.token);

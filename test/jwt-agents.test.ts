@@ -106,7 +106,7 @@ describe("jwt from agents", () => {
     );
   });
 
-  it("J3 and J4 for agents: never past the agent's end; a revoked agent or disabled account mints nothing", async () => {
+  it("an agent jwt never outlives the agent; a revoked agent or disabled account mints nothing", async () => {
     const { t, user, token, agent } = await agentJwt(1);
     t.clock.advanceSeconds(86_400 - 60);
     const issued = await t.ik.jwt.issue({
