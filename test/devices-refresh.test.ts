@@ -5,6 +5,7 @@ import {
   type DeviceOptions,
   type RefreshDeviceSessionResult,
 } from "../src/index.js";
+import type { IdentkitStore } from "../src/storage/types.js";
 import { createSoftwareDeviceKey, type SoftwareDeviceKey } from "../src/testing/index.js";
 import { runDeviceReuseCases } from "./device-reuse-cases.js";
 import { setup } from "./helpers.js";
@@ -13,16 +14,17 @@ import { setup } from "./helpers.js";
 async function deviceWithRefresh(
   devices: DeviceOptions = {},
   key: SoftwareDeviceKey | null = null,
-  email = "refresh@example.org",
+  store: IdentkitStore | null = null,
 ) {
   const t = setup({
+    ...(store ? { store } : {}),
     devices: {
       endSourceSession: false,
       ...devices,
       refresh: { enabled: true, ...devices.refresh },
     },
   });
-  const user = await t.signIn(email);
+  const user = await t.signIn("refresh@example.org");
   const result = await t.ik.devices.create({
     sessionToken: user.token,
     deviceId: "phone",
@@ -32,17 +34,48 @@ async function deviceWithRefresh(
   return { t, user, token: result.token, session: result.session };
 }
 
+interface Round {
+  size: number;
+  arrived: number;
+  reads: number;
+  all: PromiseWithResolvers<void>;
+}
+
 /**
- * An `admit` hook that holds refreshes in rounds. After `hold(n)`, each of the next n refreshes
- * waits at `admit` (after its read, before its compare-and-set) until all n are there.
+ * Holds device refreshes in rounds, with a memory store that counts device session reads. After
+ * `hold(n)`, each of the next n refreshes waits at `admit` (after its read, before its
+ * compare-and-set) until all n are there. The round fails at once if a call settles before it
+ * reaches `admit`, or if fewer than n reads happened when the last call arrives.
  */
-function admitRounds() {
-  let round: { size: number; arrived: number; all: PromiseWithResolvers<void> } | null = null;
+function refreshRounds() {
+  const inner = createMemoryStore();
+  const sessions = inner.deviceSessions;
+  if (!sessions) throw new Error("the store has no device sessions");
+  let round: Round | null = null;
+  const store: IdentkitStore = {
+    ...inner,
+    deviceSessions: {
+      ...sessions,
+      findByAnyDigest: (digest) => {
+        if (round) round.reads += 1;
+        return sessions.findByAnyDigest(digest);
+      },
+    },
+  };
+  const fail = (current: Round, message: string): never => {
+    const error = new Error(message);
+    if (round === current) round = null;
+    current.all.reject(error);
+    throw error;
+  };
   const admit = async (request: DeviceAdmitRequest) => {
     const current = round;
     if (request.operation === "refresh" && current) {
       current.arrived += 1;
       if (current.arrived === current.size) {
+        if (current.reads !== current.size) {
+          fail(current, `${current.reads} of ${current.size} calls read before the round went on`);
+        }
         round = null;
         current.all.resolve();
       }
@@ -51,9 +84,23 @@ function admitRounds() {
     return true;
   };
   const hold = (size: number) => {
-    round = { size, arrived: 0, all: Promise.withResolvers<void>() };
+    const all = Promise.withResolvers<void>();
+    // A round can fail with no call waiting at `admit`; the caller sees the error from `settled`.
+    all.promise.catch(() => undefined);
+    round = { size, arrived: 0, reads: 0, all };
   };
-  return { admit, hold };
+  /** Passes a call's result through, or fails the round if the call never reached `admit`. */
+  const settled = (index: number, result: RefreshDeviceSessionResult) => {
+    const current = round;
+    if (current) {
+      fail(
+        current,
+        `refresh ${index + 1} of ${current.size} settled before it reached admit: ${JSON.stringify(result)}`,
+      );
+    }
+    return result;
+  };
+  return { store, admit, hold, settled };
 }
 
 /**
@@ -63,15 +110,16 @@ function admitRounds() {
 async function refreshInRounds(
   t: ReturnType<typeof setup>,
   token: string,
-  rounds: ReturnType<typeof admitRounds>,
+  rounds: ReturnType<typeof refreshRounds>,
   sizes: readonly number[],
 ) {
   const results: RefreshDeviceSessionResult[] = [];
   for (const size of sizes) {
     rounds.hold(size);
-    results.push(
-      ...(await Promise.all(Array.from({ length: size }, () => t.ik.devices.refresh({ token })))),
+    const calls = Array.from({ length: size }, (_, index) =>
+      t.ik.devices.refresh({ token }).then((result) => rounds.settled(index, result)),
     );
+    results.push(...(await Promise.all(calls)));
   }
   return results;
 }
@@ -169,8 +217,8 @@ describe("device session refresh", () => {
   });
 
   it("parallel refreshes with one token that all read before any write: exactly one wins", async () => {
-    const rounds = admitRounds();
-    const { t, token } = await deviceWithRefresh({ admit: rounds.admit });
+    const rounds = refreshRounds();
+    const { t, token } = await deviceWithRefresh({ admit: rounds.admit }, null, rounds.store);
     const results = await refreshInRounds(t, token, rounds, [10]);
     const winners = results.filter((r) => r.status === "refreshed");
     expect(winners).toHaveLength(1);
@@ -182,16 +230,16 @@ describe("device session refresh", () => {
     expect(await t.ik.devices.validate(winner.token)).not.toBeNull();
   });
 
-  it("refreshes with one token in any order leave one current token and retire every other answer", async () => {
+  it("refreshes with one token in sequential and mixed orders leave one current token and retire every other answer", async () => {
     // One by one, each later call reads after the earlier write: it sees the token as previous
     // with an unused current token, so it is a lost-response refresh and wins.
     const orders = { "one by one": Array.from({ length: 10 }, () => 1), mixed: [3, 4, 3] };
     for (const [order, sizes] of Object.entries(orders)) {
-      const rounds = admitRounds();
+      const rounds = refreshRounds();
       const { t, token, session } = await deviceWithRefresh(
         { admit: rounds.admit },
         null,
-        `${order.replaceAll(" ", "-")}@example.org`,
+        rounds.store,
       );
       const results = await refreshInRounds(t, token, rounds, sizes);
       const answers = results.flatMap((r) => (r.status === "refreshed" ? [r.token] : []));
