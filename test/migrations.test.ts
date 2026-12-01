@@ -152,6 +152,9 @@ describe("migrations", () => {
       "CREATE UNIQUE INDEX",
       "CREATE INDEX identkit_invitations_email_idx",
       "CREATE INDEX identkit_invitations_ref_idx",
+      "CREATE INDEX identkit_invitations_accepted_idx",
+      "CREATE INDEX identkit_invitations_ended_idx",
+      "CREATE INDEX identkit_invitations_expires_idx",
       "ALTER TABLE identkit_otp_flows",
       "ALTER TABLE identkit_otp_flows",
     ]);
@@ -160,10 +163,10 @@ describe("migrations", () => {
     );
     expect(statements[1]).toMatch(/WHERE accepted_at IS NULL AND ended_at IS NULL$/);
     expect(text.match(/\bDROP\b/g)).toHaveLength(1);
-    expect(statements[4]).toBe(
+    expect(statements[7]).toBe(
       "ALTER TABLE identkit_otp_flows DROP CONSTRAINT identkit_otp_flows_purpose_check",
     );
-    expect(statements[5]).toMatch(/'step_up', 'sign_in_link'\)\) NOT VALID$/);
+    expect(statements[8]).toMatch(/'step_up', 'sign_in_link'\)\) NOT VALID$/);
     expect(text).not.toMatch(/\b(RENAME|VALIDATE)\b/i);
   });
 
