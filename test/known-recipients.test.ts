@@ -80,6 +80,71 @@ describe("rule: no account enumeration with signInMailRecipients known", () => {
     expect(traces[2]).toEqual(traces[0]);
   });
 
+  it("with defer: three address kinds run the same store calls", async () => {
+    const { store, calls } = tracingStore();
+    const t = setup({ store, deferMail: true });
+    await withAccounts(t);
+    const traces = [];
+    for (const email of KINDS) {
+      calls.length = 0;
+      await t.ik.emailSignIn.requestCode({ email, clientKey: "198.51.100.1" });
+      traces.push([...calls]);
+    }
+    expect(traces[0]).toContain("accounts.findByEmail");
+    expect(traces[1]).toEqual(traces[0]);
+    expect(traces[2]).toEqual(traces[0]);
+    await t.mail.runDeferred();
+    t.mail.assertSettled();
+  });
+
+  it("with defer: the outcome event is recorded before defer is called", async () => {
+    const t = setup({ deferMail: true });
+    await withAccounts(t);
+    const eventsAtDefer: string[][] = [];
+    t.mail.defer = (task) => {
+      eventsAtDefer.push(t.audit.events.map((e) => e.type));
+      t.mail.pending.push(task);
+    };
+    for (const email of KINDS) {
+      const before = t.audit.events.length;
+      await t.ik.emailSignIn.requestCode({ email });
+      expect(eventsAtDefer.at(-1)).toHaveLength(before + 1);
+    }
+    expect(eventsAtDefer.map((types) => types.at(-1))).toEqual([
+      "otp.sent",
+      "otp.send_refused",
+      "otp.send_refused",
+    ]);
+    await t.mail.runDeferred();
+    t.mail.assertSettled();
+  });
+
+  it("with defer: a throwing sink defers no task for any address kind", async () => {
+    const t = setup({ deferMail: true });
+    await withAccounts(t);
+    const mails = t.mail.sent.length;
+    t.audit.emit = () => {
+      throw new Error("sink down");
+    };
+    for (const email of KINDS) {
+      await expect(t.ik.emailSignIn.requestCode({ email })).rejects.toThrow("sink down");
+    }
+    expect(t.mail.pending).toEqual([]);
+    expect(t.mail.sent).toHaveLength(mails);
+  });
+
+  it("with defer: a deferred task sends its mail at most once", async () => {
+    const t = setup({ deferMail: true });
+    await withAccounts(t);
+    const mails = t.mail.sent.length;
+    await t.ik.emailSignIn.requestCode({ email: ACTIVE });
+    const task = t.mail.pending[0];
+    if (!task) throw new Error("no task");
+    await t.mail.runDeferred();
+    await task();
+    expect(t.mail.sent.slice(mails).map((m) => m.to)).toEqual([ACTIVE]);
+  });
+
   it("known recipients: each address kind records one audit event at request time", async () => {
     const t = setup();
     await withAccounts(t);

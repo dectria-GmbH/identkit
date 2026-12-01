@@ -98,9 +98,9 @@ export function createOtpEngine(ctx: Context): OtpEngine {
 
   /**
    * The send of the recipient policy `known`. The answer must not show whether a mail went out.
-   * With `mail.defer`, every address defers one task and the call returns before any send.
-   * Without it, the sender is awaited, and its error becomes `otp.send_failed` instead of
-   * `otp.sent`.
+   * With `mail.defer`, the outcome event is recorded first (a throwing sink defers nothing for
+   * any address), then every address defers one task, which sends at most once. Without it, the
+   * sender is awaited, and its error becomes `otp.send_failed` instead of `otp.sent`.
    */
   async function sendToKnownRecipient(
     message: CodeMail,
@@ -112,13 +112,16 @@ export function createOtpEngine(ctx: Context): OtpEngine {
         ? ({ type: "otp.sent", ...event } as const)
         : ({ type: "otp.send_refused", ...event, reason: "not_eligible" } as const);
     if (mail.defer) {
+      await ctx.emit(outcome);
+      let ran = false;
       mail.defer(async () => {
+        if (ran) return;
+        ran = true;
         if (decision === "send" && !(await trySend(message))) {
           // Runs after the response: a sink error here has no caller to reach.
           await ctx.emit({ type: "otp.send_failed", ...event }).catch(() => undefined);
         }
       });
-      await ctx.emit(outcome);
       return;
     }
     if (decision === "send" && !(await trySend(message))) {
