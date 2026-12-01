@@ -576,7 +576,8 @@ export function createJwt(
       if (!agents) throw new NotConfiguredError("agents");
       const agentId = isRecord(act) ? act["sub"] : undefined;
       if (typeof agentId !== "string" || typeof accountId !== "string") return false;
-      // The agent must be live and act for the token's subject; a `sid` is checked as well.
+      // The agent must pass the checks of `agents.validate` and act for the token's subject; a `sid`
+      // is checked as well.
       const agent = await agents.loadById(agentId);
       if (!agent || agent.accountId !== accountId) return false;
       // And the token must be minted from the agent's current token: a rotation ends the
