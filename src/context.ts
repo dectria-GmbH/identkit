@@ -21,9 +21,9 @@ export interface MailSender {
     expiresInMinutes: number;
   }): Promise<void>;
   /**
-   * Optional. Keeps `task` and starts it only after the response exists, for example by
-   * collecting the tasks of a request and passing them to `ctx.waitUntil` after the handler in a
-   * Worker, or to `setImmediate` in Node. Starting `task` inside `defer` breaks the purpose:
+   * Optional. Keeps `task` and starts it only after the response exists: collect the tasks of a
+   * request, then after the response pass them to `ctx.waitUntil` in a Worker, or to
+   * `setImmediate` in Node. Starting `task` inside `defer` breaks the purpose:
    * the response time then shows whether a mail went out. identkit uses it only for sign-in
    * codes with the policy `signInMailRecipients: "known"`, and ignores it otherwise; `otp.sent`
    * then means "accepted for delivery". `task` never throws (a sender error becomes the event

@@ -145,6 +145,23 @@ describe("rule: no account enumeration with signInMailRecipients known", () => {
     expect(t.mail.sent.slice(mails).map((m) => m.to)).toEqual([ACTIVE]);
   });
 
+  it("with defer: a task whose send failed sends nothing when it is called again", async () => {
+    const t = setup({ deferMail: true });
+    await withAccounts(t);
+    const mails = t.mail.sent.length;
+    const send = t.mail.sendCode.bind(t.mail);
+    t.mail.sendCode = () => Promise.reject(new Error("mail provider down"));
+    await t.ik.emailSignIn.requestCode({ email: ACTIVE });
+    const task = t.mail.pending[0];
+    if (!task) throw new Error("no task");
+    await t.mail.runDeferred();
+    expect(t.audit.ofType("otp.send_failed")).toHaveLength(1);
+    t.mail.sendCode = send;
+    await task();
+    expect(t.mail.sent).toHaveLength(mails);
+    expect(t.audit.ofType("otp.send_failed")).toHaveLength(1);
+  });
+
   it("known recipients: each address kind records one audit event at request time", async () => {
     const t = setup();
     await withAccounts(t);

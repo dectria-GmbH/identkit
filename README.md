@@ -2411,7 +2411,8 @@ identkit leaves these to the consumer:
   superseded code can arrive after the newer one (only the newest works). A task that never
   runs, because the process ends first, loses the mail without a trace; use a durable queue if
   that matters. In a Worker, collect the tasks of the request, create identkit per request (it
-  holds no state of its own), and pass the tasks to `waitUntil` after the handler:
+  holds no state of its own), and pass the tasks to `waitUntil` after the handler, also when it
+  throws:
 
   ```ts
   export default {
@@ -2421,12 +2422,15 @@ identkit leaves these to the consumer:
         ...options(env),
         mail: { ...mailSender(env), defer: (task) => void tasks.push(task) },
       });
-      const response = await handle(request, identkit);
-      // The response exists: the sends no longer change its timing.
-      ctx.waitUntil(Promise.all(tasks.map((task) => task())));
-      return response;
+      try {
+        return await handle(request, identkit);
+      } finally {
+        // Start the sends one macrotask later, so no synchronous sender work runs before the
+        // response is returned.
+        ctx.waitUntil(scheduler.wait(0).then(() => Promise.all(tasks.map((task) => task()))));
+      }
     },
-  };
+  } satisfies ExportedHandler<Env>;
   ```
 
   identkit uses `defer` only in this mode. With `any`, the sender is awaited and its error goes
