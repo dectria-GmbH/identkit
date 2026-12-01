@@ -741,7 +741,7 @@ export function createJwt(
       if (typeof input !== "object" || input === null) {
         throw new InvalidArgumentError("sign needs an input object");
       }
-      // Each input field is read once (see issue).
+      // Each input field is read once.
       const audience: unknown = input.audience;
       const subject: unknown = input.subject;
       const ttlInput: unknown = input.ttlSeconds;
