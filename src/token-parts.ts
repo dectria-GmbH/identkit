@@ -64,6 +64,15 @@ export function requireId(value: unknown, what: string): string {
   return value;
 }
 
+/** `value`, or `fallback` if it is undefined. Throws unless it is an integer from 1 to `max`. */
+export function boundedLimit(value: unknown, fallback: number, max: number): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > max) {
+    throw new InvalidArgumentError(`limit must be an integer from 1 to ${max}`);
+  }
+  return value;
+}
+
 export function requireDate(value: unknown, what: string): Date {
   if (!(value instanceof Date) || !Number.isFinite(value.getTime())) {
     throw new InvalidArgumentError(`${what} must be a valid Date`);

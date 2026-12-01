@@ -392,6 +392,23 @@ export const LATER_DIGESTS: [string, string, string][] = [
     "lone \ud800 surrogate",
     "6add3ae44ab80ae27250ee6784d4f7050295c24499c9c1ec34b46d100592c102",
   ],
+  ["send-client-key", "", "abb26589de867cc666dadaf080181f9194cfb5db66a817c13e7481b50855280c"],
+  ["send-client-key", "123456", "c494b649ee858612ea96f80095c7af1e4423ef42c24f9e9a6808b5af9bef194c"],
+  [
+    "send-client-key",
+    "person@example.org",
+    "1b0c6b2f1f364324c2adb64fac85d80021411d58afdabcaa03944344f0c27e79",
+  ],
+  [
+    "send-client-key",
+    "Grüße 🔑 \u0000 end",
+    "754c6e325eec302092d17b10383d4b94464088754442950067c3eeef9620efa9",
+  ],
+  [
+    "send-client-key",
+    "lone \ud800 surrogate",
+    "f36234a1886589a1f5777b8c53a46799763a9f8b10ed081e7cf46d22c88270a5",
+  ],
 ];
 
 /** [plaintext hex, context, sealed] for createAesGcmSealer({ k1, old }). */

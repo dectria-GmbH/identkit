@@ -10,6 +10,7 @@ import {
   type JwtOptions,
   type OAuthOptions,
   type OidcOptions,
+  type SendLimitOptions,
   type SignInPolicy,
 } from "../src/index.js";
 import type { SecretSealer } from "../src/sealer.js";
@@ -98,6 +99,7 @@ export interface SetupOptions {
   jwt?: JwtOptions;
   devices?: DeviceOptions;
   agents?: AgentOptions;
+  sendLimits?: SendLimitOptions;
   /** The key of the hasher; default 32 random bytes. Pass one to share digests between setups. */
   hashKey?: Uint8Array;
 }
@@ -131,6 +133,7 @@ export function setup(options: SetupOptions = {}) {
     ...(options.jwt ? { jwt: options.jwt } : {}),
     ...(options.devices ? { devices: options.devices } : {}),
     ...(options.agents ? { agents: options.agents } : {}),
+    ...(options.sendLimits ? { sendLimits: options.sendLimits } : {}),
   });
   const authenticator = createSoftwareAuthenticator({
     origin: ORIGIN,

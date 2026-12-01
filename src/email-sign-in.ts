@@ -1,6 +1,7 @@
 import { newAccountRecord, type AccountView } from "./accounts.js";
 import type { SecondFactorMethod } from "./config.js";
 import type { Context } from "./context.js";
+import { normalizeEmail } from "./email.js";
 import { completeFirstFactor } from "./first-factor.js";
 import {
   assertMethodAllowed,
@@ -8,6 +9,7 @@ import {
   type OtpEngine,
   type RequestCodeResult,
 } from "./email-otp.js";
+import type { ClientSendLimit } from "./send-limits.js";
 import type { IssuedSession, SessionInternals } from "./sessions.js";
 import type { AccountRecord } from "./storage/types.js";
 
@@ -28,12 +30,21 @@ export type EmailSignInResult =
   | { status: "second_factor_unavailable"; reason: "enrolment_required" | "method_not_allowed" }
   | CodeFailure;
 
+/**
+ * `rate_limited`: the send limit of the `clientKey` refused the request. The same for every
+ * address. Answer it with HTTP 429.
+ */
+export type RequestSignInCodeResult =
+  RequestCodeResult | { status: "rate_limited"; retryAfterSeconds: number };
+
 export interface EmailSignIn {
   /**
    * Sends a sign-in code to the address. The result is the same for a known and an unknown
-   * address. Throws `MethodNotAllowedError` if the policy does not allow e-mail codes.
+   * address. `clientKey` identifies the caller for the per-client send limit (for example the
+   * client IP); 1 to 256 characters, else `InvalidArgumentError`. Throws
+   * `MethodNotAllowedError` if the policy does not allow e-mail codes.
    */
-  requestCode(input: { email: string }): Promise<RequestCodeResult>;
+  requestCode(input: { email: string; clientKey?: string }): Promise<RequestSignInCodeResult>;
   /** Verifies the code of a flow. A code works once, only for the flow that requested it. */
   verifyCode(input: { flowId: string; code: string }): Promise<EmailSignInResult>;
 }
@@ -42,8 +53,9 @@ export function createEmailSignIn(
   ctx: Context,
   otp: OtpEngine,
   internals: SessionInternals,
+  clientLimit: ClientSendLimit,
 ): EmailSignIn {
-  const { store, clock } = ctx;
+  const { store, clock, hasher } = ctx;
 
   async function accountFor(
     email: string,
@@ -65,7 +77,20 @@ export function createEmailSignIn(
   return {
     async requestCode(input) {
       assertMethodAllowed((await ctx.getPolicy()).signInMethods, "email_otp");
-      return otp.issue({ kind: "code", gate: "sign_in", email: input.email });
+      const email = normalizeEmail(input.email);
+      // Before any account read and any write: the refusal cannot depend on the account, and a
+      // refused request leaves no flow, no send gate and no mail.
+      const limited = await clientLimit.reserve(input.clientKey);
+      if (limited.status === "refused") {
+        await ctx.emit({
+          type: "otp.send_refused",
+          addressDigest: await hasher.digest("address", email),
+          purpose: "sign_in",
+          reason: "client_limit",
+        });
+        return { status: "rate_limited", retryAfterSeconds: limited.retryAfterSeconds };
+      }
+      return otp.issue({ kind: "code", gate: "sign_in", email });
     },
 
     async verifyCode(input) {

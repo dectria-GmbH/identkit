@@ -33,6 +33,12 @@ import {
   type IdentityVerificationAdapter,
 } from "./identity-verification.js";
 import { createPasskeyCore } from "./passkey-core.js";
+import {
+  createSendLimits,
+  parseSendLimitOptions,
+  type SendLimitOptions,
+  type SendLimits,
+} from "./send-limits.js";
 import { createPasskeys, type Passkeys } from "./passkeys.js";
 import { InvalidArgumentError, NotConfiguredError } from "./errors.js";
 import { createJwt, unconfiguredJwt, type Jwt, type JwtOptions } from "./jwt.js";
@@ -135,6 +141,15 @@ export interface IdentkitOptions {
    * Apply the migrations (PostgreSQL 0008, D1 0006) before you deploy this release.
    */
   agents?: AgentOptions;
+  /**
+   * Limits on the mails identkit sends. Every value has a default: sign-in mails are limited to
+   * 30 per `clientKey` per 15 minutes. Needs a store with `windowCounts` while a limit is on;
+   * `createIdentkit` throws `NotConfiguredError("store.windowCounts")` if it is missing, also if
+   * no call passes a `clientKey`, and `InvalidArgumentError` for invalid options.
+   *
+   * Apply the migrations (PostgreSQL 0009, D1 0007) before you deploy this release.
+   */
+  sendLimits?: SendLimitOptions;
 }
 
 export interface Identkit {
@@ -152,6 +167,7 @@ export interface Identkit {
   jwt: Jwt;
   devices: Devices;
   agents: Agents;
+  sendLimits: SendLimits;
 }
 
 export function createIdentkit(options: IdentkitOptions): Identkit {
@@ -196,6 +212,10 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
   };
 
   const otp = createOtpEngine(ctx);
+  const { sendLimits, clientLimit } = createSendLimits(
+    ctx,
+    parseSendLimitOptions(options.sendLimits),
+  );
   const onAllSessionsRevoked = options.onAllSessionsRevoked ?? null;
   if (onAllSessionsRevoked !== null && typeof onAllSessionsRevoked !== "function") {
     throw new TypeError("onAllSessionsRevoked must be a function");
@@ -243,7 +263,7 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
     : null;
 
   return {
-    emailSignIn: createEmailSignIn(ctx, otp, internals),
+    emailSignIn: createEmailSignIn(ctx, otp, internals, clientLimit),
     passkeys: createPasskeys(ctx, core, sessions, internals),
     stepUp: createStepUp(ctx, otp, core, totpEngine, internals),
     sessions,
@@ -257,5 +277,6 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
     jwt: jwt ?? unconfiguredJwt(),
     devices: devices?.devices ?? unconfiguredDevices(),
     agents: agents?.agents ?? unconfiguredAgents(),
+    sendLimits,
   };
 }

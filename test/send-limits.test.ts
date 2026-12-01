@@ -1,0 +1,255 @@
+import { describe, expect, it } from "vitest";
+import {
+  createHmacHasher,
+  createIdentkit,
+  createMemoryStore,
+  InvalidArgumentError,
+  InvalidEmailError,
+  NotConfiguredError,
+  type IdentkitStore,
+  type SendLimitOptions,
+} from "../src/index.js";
+import {
+  createFakeClock,
+  createRecordingAuditSink,
+  createRecordingMailSender,
+  createTestSealer,
+} from "../src/testing/index.js";
+import { emailFirstPolicy, setup, testConfig } from "./helpers.js";
+
+const CLIENT = "203.0.113.7";
+
+/** A memory store that records the method calls and the counter keys it gets. */
+function recordingStore() {
+  const inner = createMemoryStore();
+  const calls: string[] = [];
+  const counterKeys: string[] = [];
+  const wrap = <T extends object>(name: string, part: T): T =>
+    new Proxy(part, {
+      get(target, prop, receiver) {
+        const value: unknown = Reflect.get(target, prop, receiver);
+        if (typeof value !== "function") return value;
+        return (...args: unknown[]) => {
+          calls.push(`${name}.${String(prop)}`);
+          if (name === "windowCounts" && prop === "reserve") {
+            for (const entry of args[0] as { key: string }[]) counterKeys.push(entry.key);
+          }
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    });
+  const store = Object.fromEntries(
+    Object.entries(inner).map(([name, part]) => [name, wrap(name, part as object)]),
+  ) as unknown as IdentkitStore;
+  return { store, calls, counterKeys };
+}
+
+const statusOf = (result: { status: string; retryAfterSeconds?: number }) => ({
+  status: result.status,
+  retryAfterSeconds: result.retryAfterSeconds,
+});
+
+describe("send limit per client", () => {
+  it("the 31st request of a client in the window is rate_limited and sends no mail", async () => {
+    const t = setup();
+    t.clock.advanceSeconds(100);
+    for (let i = 0; i < 30; i += 1) {
+      const result = await t.ik.emailSignIn.requestCode({
+        email: `person${i}@example.org`,
+        clientKey: CLIENT,
+      });
+      expect(result.status).toBe("sent");
+    }
+    expect(
+      await t.ik.emailSignIn.requestCode({ email: "person30@example.org", clientKey: CLIENT }),
+    ).toEqual({ status: "rate_limited", retryAfterSeconds: 800 });
+    expect(t.mail.sent).toHaveLength(30);
+    expect(t.audit.ofType("otp.send_refused").map((e) => e.reason)).toEqual(["client_limit"]);
+    // The next window starts again.
+    t.clock.advanceSeconds(800);
+    expect(
+      (await t.ik.emailSignIn.requestCode({ email: "person30@example.org", clientKey: CLIENT }))
+        .status,
+    ).toBe("sent");
+  });
+
+  it("a refused request writes no flow, no send gate and sends no mail", async () => {
+    const { store, calls } = recordingStore();
+    const t = setup({ store, sendLimits: { perClient: { max: 1, windowSeconds: 900 } } });
+    await t.ik.emailSignIn.requestCode({ email: "first@example.org", clientKey: CLIENT });
+    calls.length = 0;
+    const mails = t.mail.sent.length;
+    const refused = await t.ik.emailSignIn.requestCode({
+      email: "second@example.org",
+      clientKey: CLIENT,
+    });
+    expect(refused.status).toBe("rate_limited");
+    expect(calls).toEqual(["windowCounts.reserve"]);
+    expect(t.mail.sent).toHaveLength(mails);
+    // The address has no send gate: a request without the client key is sent at once.
+    expect((await t.ik.emailSignIn.requestCode({ email: "second@example.org" })).status).toBe(
+      "sent",
+    );
+  });
+
+  it("clients at their limit cannot make a fresh client's request answer rate_limited", async () => {
+    const t = setup({ sendLimits: { perClient: { max: 2, windowSeconds: 900 } } });
+    let address = 0;
+    const request = (clientKey: string) =>
+      t.ik.emailSignIn.requestCode({ email: `p${(address += 1)}@example.org`, clientKey });
+    for (let client = 0; client < 20; client += 1) {
+      const key = `198.51.100.${client}`;
+      await request(key);
+      await request(key);
+      expect((await request(key)).status).toBe("rate_limited");
+    }
+    expect((await request("192.0.2.1")).status).toBe("sent");
+  });
+
+  it("a known and an unknown address get the same answers under the client limit", async () => {
+    const t = setup({ sendLimits: { perClient: { max: 2, windowSeconds: 900 } } });
+    await t.signIn("known@example.org");
+    t.clock.advanceSeconds(testConfig.emailOtp.resendCooldownSeconds);
+    const sequence = async (email: string, clientKey: string) => {
+      const answers = [];
+      for (let i = 0; i < 3; i += 1) {
+        answers.push(statusOf(await t.ik.emailSignIn.requestCode({ email, clientKey })));
+      }
+      return answers;
+    };
+    const known = await sequence("known@example.org", "198.51.100.1");
+    const unknown = await sequence("unknown@example.org", "198.51.100.2");
+    expect(known.map((a) => a.status)).toEqual(["sent", "cooldown", "rate_limited"]);
+    expect(known).toEqual(unknown);
+  });
+
+  it("without clientKey no client limit applies", async () => {
+    const t = setup({ sendLimits: { perClient: { max: 1, windowSeconds: 900 } } });
+    for (let i = 0; i < 5; i += 1) {
+      const result = await t.ik.emailSignIn.requestCode({ email: `p${i}@example.org` });
+      expect(result.status).toBe("sent");
+    }
+  });
+
+  it("the store holds no client key in a counter key", async () => {
+    const { store, counterKeys } = recordingStore();
+    const t = setup({ store });
+    await t.ik.emailSignIn.requestCode({ email: "person@example.org", clientKey: CLIENT });
+    expect(counterKeys).toHaveLength(1);
+    expect(counterKeys[0]).toMatch(/^mail:client:[0-9a-f]{64}$/);
+    expect(counterKeys[0]).not.toContain(CLIENT);
+  });
+
+  it("refuses a client key that is not a string of 1 to 256 characters", async () => {
+    const { store, calls } = recordingStore();
+    const t = setup({ store });
+    for (const clientKey of ["", "x".repeat(257), 42]) {
+      await expect(
+        t.ik.emailSignIn.requestCode({
+          email: "person@example.org",
+          clientKey: clientKey as string,
+        }),
+      ).rejects.toThrow(InvalidArgumentError);
+    }
+    expect(calls).toEqual([]);
+    expect(
+      (await t.ik.emailSignIn.requestCode({ email: "person@example.org", clientKey: "x" })).status,
+    ).toBe("sent");
+  });
+
+  it("a malformed address is refused before the client is counted", async () => {
+    const { store, calls } = recordingStore();
+    const t = setup({ store });
+    await expect(
+      t.ik.emailSignIn.requestCode({ email: "not an address", clientKey: CLIENT }),
+    ).rejects.toThrow(InvalidEmailError);
+    expect(calls).toEqual([]);
+  });
+});
+
+/** identkit with the given send limit options; the policy uses TOTP, so it needs a sealer. */
+const create = (sendLimits: unknown, store: IdentkitStore = createMemoryStore()) =>
+  createIdentkit({
+    config: testConfig,
+    store,
+    hasher: createHmacHasher(new Uint8Array(32)),
+    mail: createRecordingMailSender(),
+    audit: createRecordingAuditSink(),
+    clock: createFakeClock(),
+    policy: emailFirstPolicy,
+    isPrivilegedAccount: () => false,
+    sealer: createTestSealer(),
+    sendLimits: sendLimits as SendLimitOptions,
+  });
+
+describe("send limit options", () => {
+  it("refuses values outside the bounds and unknown members", () => {
+    for (const perClient of [
+      { max: 0, windowSeconds: 900 },
+      { max: 10_001, windowSeconds: 900 },
+      { max: 30, windowSeconds: 59 },
+      { max: 30, windowSeconds: 86_401 },
+      { max: 1.5, windowSeconds: 900 },
+      { max: 30 },
+      { max: 30, windowSeconds: 900, burst: 2 },
+    ]) {
+      expect(() => create({ perClient }), JSON.stringify(perClient)).toThrow(InvalidArgumentError);
+    }
+    expect(() => create({ perSender: null })).toThrow(InvalidArgumentError);
+    expect(() => create("on")).toThrow(InvalidArgumentError);
+  });
+
+  it("accepts the bounds and null", () => {
+    expect(() => create({ perClient: { max: 1, windowSeconds: 60 } })).not.toThrow();
+    expect(() => create({ perClient: { max: 10_000, windowSeconds: 86_400 } })).not.toThrow();
+    expect(() => create({ perClient: null })).not.toThrow();
+    expect(() => create(undefined)).not.toThrow();
+  });
+
+  it("a store without windowCounts needs the client limit turned off", async () => {
+    const { windowCounts: _, ...withoutCounts } = createMemoryStore();
+    expect(() => create(undefined, withoutCounts)).toThrow(
+      new NotConfiguredError("store.windowCounts"),
+    );
+    const ik = create({ perClient: null }, withoutCounts);
+    // The client key is still checked, and counts nothing.
+    const sent = await ik.emailSignIn.requestCode({ email: "p@example.org", clientKey: CLIENT });
+    expect(sent.status).toBe("sent");
+    await expect(ik.sendLimits.purge()).rejects.toThrow(
+      new NotConfiguredError("store.windowCounts"),
+    );
+  });
+});
+
+describe("sendLimits.purge", () => {
+  it("deletes counters of windows older than a day and keeps the running window", async () => {
+    const t = setup({ sendLimits: { perClient: { max: 1, windowSeconds: 900 } } });
+    await t.ik.emailSignIn.requestCode({ email: "a@example.org", clientKey: "198.51.100.1" });
+    t.clock.advanceSeconds(86_400 + 900);
+    await t.ik.emailSignIn.requestCode({ email: "b@example.org", clientKey: "198.51.100.2" });
+    expect(await t.ik.sendLimits.purge()).toBe(1);
+    expect(await t.ik.sendLimits.purge()).toBe(0);
+    expect(
+      (await t.ik.emailSignIn.requestCode({ email: "c@example.org", clientKey: "198.51.100.2" }))
+        .status,
+    ).toBe("rate_limited");
+  });
+
+  it("deletes at most limit counters and refuses an invalid limit", async () => {
+    const t = setup();
+    for (let i = 0; i < 3; i += 1) {
+      await t.ik.emailSignIn.requestCode({
+        email: `p${i}@example.org`,
+        clientKey: `198.51.100.${i}`,
+      });
+    }
+    t.clock.advanceSeconds(2 * 86_400);
+    expect(await t.ik.sendLimits.purge({ limit: 2 })).toBe(2);
+    expect(await t.ik.sendLimits.purge({ limit: 2 })).toBe(1);
+    for (const limit of [0, 10_001, 1.5, "2"]) {
+      await expect(t.ik.sendLimits.purge({ limit: limit as number })).rejects.toThrow(
+        InvalidArgumentError,
+      );
+    }
+  });
+});
