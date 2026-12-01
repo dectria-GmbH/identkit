@@ -71,20 +71,86 @@ async function registerWith(
   });
 }
 
+/**
+ * A memory store that holds parallel code exchanges in one round: every grant insert waits until
+ * each call of the round reached the insert or ended its failed consume (`endGrantByCode`). So
+ * every loser of the consume runs before the winner's grant exists, whatever the scheduler does.
+ * A call that settles without reaching either point fails the round at once.
+ */
+function exchangeRound(size: number) {
+  const inner = createMemoryStore();
+  const oauth = inner.oauth;
+  if (!oauth) throw new Error("the memory store has oauth");
+  const all = Promise.withResolvers<void>();
+  // The round can fail with no call waiting at the insert; `settled` then throws the error.
+  all.promise.catch(() => undefined);
+  let open = true;
+  let arrived = 0;
+  let lost = 0;
+  let settledCount = 0;
+  const fail = (message: string): never => {
+    const error = new Error(message);
+    open = false;
+    all.reject(error);
+    throw error;
+  };
+  const arrive = () => {
+    arrived += 1;
+    if (arrived === size) {
+      open = false;
+      all.resolve();
+    }
+  };
+  const store: IdentkitStore = {
+    ...inner,
+    oauth: {
+      ...oauth,
+      endGrantByCode: async (...args) => {
+        const ended = await oauth.endGrantByCode(...args);
+        if (open) {
+          lost += 1;
+          arrive();
+        }
+        return ended;
+      },
+      insertGrant: async (...args) => {
+        if (open) {
+          arrive();
+          await all.promise;
+        }
+        return oauth.insertGrant(...args);
+      },
+    },
+  };
+  /** Passes a call's result through, or fails the round if the call never reached its point. */
+  const settled = <T>(result: T): T => {
+    settledCount += 1;
+    // While the round is open, only losers that ended their consume can have settled.
+    if (open && settledCount > lost) {
+      fail(`an exchange settled before it reached the round: ${JSON.stringify(result)}`);
+    }
+    return result;
+  };
+  return { store, settled };
+}
+
 describe("oauth security review list", () => {
   it("row 1: a code is exchanged once, also by parallel calls", async () => {
-    const { ik, client, accountId } = await connected();
-    const { code, verifier } = await client.authorize(accountId);
-    expect((await client.exchange(code, verifier)).httpStatus).toBe(200);
-    expect(errorOf(await client.exchange(code, verifier))).toBe("invalid_grant");
-
+    const round = exchangeRound(10);
+    const { ik, client, accountId } = await connected({ store: round.store });
     const parallel = await client.authorize(accountId);
     const results = await Promise.all(
-      Array.from({ length: 10 }, () => client.exchange(parallel.code, parallel.verifier)),
+      Array.from({ length: 10 }, () =>
+        client.exchange(parallel.code, parallel.verifier).then(round.settled),
+      ),
     );
     expect(results.filter((r) => r.httpStatus === 200)).toHaveLength(1);
     expect(results.filter((r) => errorOf(r) === "invalid_grant")).toHaveLength(9);
     expect(await ik.oauth.listGrants(accountId)).toHaveLength(1);
+
+    const { code, verifier } = await client.authorize(accountId);
+    expect((await client.exchange(code, verifier)).httpStatus).toBe(200);
+    expect(errorOf(await client.exchange(code, verifier))).toBe("invalid_grant");
   });
 
   it("row 2: a code that comes back after its exchange ends the grant it created", async () => {
