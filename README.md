@@ -2405,8 +2405,10 @@ identkit leaves these to the consumer:
   IPv4 address or the IPv6 /64) so the per-address limit applies.
 - With `signInMailRecipients: "known"`, give the mail sender a `defer(task)`. identkit records
   the audit event first, then calls `defer` once for every address and returns. Your `defer`
-  must keep the task and start it only after the response exists: a task that starts inside
-  `defer` makes the response time show whether a mail went out. The task never throws (a sender
+  must keep the task and start it one macrotask after the handler returns: collect the tasks of
+  a request, then pass them to `ctx.waitUntil` behind `scheduler.wait(0)` in a Worker, or to
+  `setImmediate` in Node. A task that starts inside `defer` makes the response time show whether
+  a mail went out. The task never throws (a sender
   error becomes `otp.send_failed`) and sends at most once. Tasks run in no fixed order, so a
   superseded code can arrive after the newer one (only the newest works). A task that never
   runs, because the process ends first, loses the mail without a trace; use a durable queue if
@@ -2426,7 +2428,7 @@ identkit leaves these to the consumer:
         return await handle(request, identkit);
       } finally {
         // Start the sends one macrotask later, so no synchronous sender work runs before the
-        // response is returned.
+        // handler settles.
         ctx.waitUntil(scheduler.wait(0).then(() => Promise.all(tasks.map((task) => task()))));
       }
     },
