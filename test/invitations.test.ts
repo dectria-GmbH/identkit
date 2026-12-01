@@ -115,6 +115,27 @@ describe("invitations: create", () => {
     expect(t.mail.invitations).toHaveLength(0);
   });
 
+  it("refuse: create answers that end in account_exists count against the limit", async () => {
+    const t = invitationSetup({
+      sendLimits: { invitationsPerLimitKey: { max: 2, windowSeconds: 3600 } },
+    });
+    const limitKey = "inviter-1";
+    for (let i = 0; i < 2; i += 1) {
+      const { account } = await t.signIn(newAddress());
+      expect(await t.ik.invitations.create({ email: account.email, limitKey })).toMatchObject({
+        status: "account_exists",
+      });
+    }
+    const { account } = await t.signIn(newAddress());
+    expect(await t.ik.invitations.create({ email: account.email, limitKey })).toEqual({
+      status: "rate_limited",
+      retryAfterSeconds: 3600,
+    });
+    expect(t.audit.ofType("invitation.send_refused")).toEqual([
+      expect.objectContaining({ reason: "limit_key_limit" }),
+    ]);
+  });
+
   it("sign_in_required: create invites an address with an account", async () => {
     const t = invitationSetup({ invitations: { existingAccounts: "sign_in_required" } });
     const email = newAddress();

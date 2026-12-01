@@ -800,12 +800,17 @@ throws `NotConfiguredError`.
 `create` answers `created`, `account_exists` (with `existingAccounts: "refuse"` and an account
 for the address), `already_open` (an open invitation for this address and `ref` exists; use
 `resend`) or `rate_limited`. If the mail throws, the call throws and the invitation stays open;
-`resend` sends it after the cooldown. If people who are not administrators can invite, answer
-`account_exists` the same way as `created`, or the invite form tells them who has an account.
+`resend` sends it after the cooldown.
 
 `existingAccounts` decides only what `create` does with an address that has an account:
 `refuse` answers `account_exists`; `sign_in_required` creates the invitation, and its `accept`
 answers `sign_in_required`.
+
+If people who are not administrators can invite, set `existingAccounts: "sign_in_required"`.
+Every address then takes the same path: an invitation and a mail. With `refuse`, the invite form
+tells the inviter who has an account. Mapping `account_exists` to the `created` answer hides the
+status but not the time: `account_exists` stores nothing and sends no mail, so it answers
+faster.
 
 Route pattern for the link:
 
@@ -882,8 +887,9 @@ fixed window like `perClient`; `null` turns it off. The values are assumptions.
 | `invitationsPerRef`      | 200 per 3600 s | invitations with a `ref`                |
 | `invitationsCap`         | `null` (off)   | every invitation mail of the deployment |
 
-The limits count before the invitation is stored, so an `already_open` answer uses budget. They
-need the store member `windowCounts`, as `perClient` does.
+The limits count before the account read and before the invitation is stored, so an
+`account_exists` or `already_open` answer uses budget too, and the limit also caps probing for
+accounts. They need the store member `windowCounts`, as `perClient` does.
 
 ## External sign-in (OpenID Connect)
 

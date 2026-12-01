@@ -209,13 +209,14 @@ export function createInvitations(
       const limitKey = checkSendKey(input.limitKey, "limitKey");
       const addressDigest = await hasher.digest("address", email);
 
+      // Counted before the account read and the insert: a probe that ends in `account_exists`
+      // or `already_open` uses budget too, so the limit also caps probing for accounts.
+      const refused = await reserveMail({ limitKey, ref }, undefined);
+      if (refused) return refused;
       const account = await ctx.store.accounts.findByEmail(email);
       if (account && settings.existingAccounts === "refuse") {
         return { status: "account_exists", accountId: account.id };
       }
-      // Counted before the insert: an `already_open` answer uses budget too.
-      const refused = await reserveMail({ limitKey, ref }, undefined);
-      if (refused) return refused;
 
       // Two tries: an open invitation can be accepted or ended between the insert and the read.
       for (let attempt = 0; attempt < 2; attempt += 1) {
