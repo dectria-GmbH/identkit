@@ -18,7 +18,7 @@ afterEach(() => {
 describe("createWebCryptoJwtSigner", () => {
   for (const alg of ["EdDSA", "ES256"] as const) {
     for (const form of ["pem", "jwk"] as const) {
-      it(`signs with ${alg} from a ${form} key, verifiable by node:crypto (J13)`, async () => {
+      it(`signs with ${alg} from a ${form} key, verifiable by node:crypto`, async () => {
         const pair = keyPair(alg);
         const signer = createWebCryptoJwtSigner({
           keys: { k1: { alg, privateKey: pair[form] } },
@@ -37,7 +37,7 @@ describe("createWebCryptoJwtSigner", () => {
     }
   }
 
-  it("publishes no private member, from PEM and from JWK keys (J9)", async () => {
+  it("publishes no private member, from PEM and from JWK keys", async () => {
     const ed = keyPair("EdDSA");
     const ec = keyPair("ES256");
     const retired = keyPair("ES256");
@@ -64,7 +64,7 @@ describe("createWebCryptoJwtSigner", () => {
     }
   });
 
-  it("refuses a JWK whose public part belongs to another key (J8)", async () => {
+  it("refuses a JWK whose public part belongs to another key", async () => {
     for (const alg of ["EdDSA", "ES256"] as const) {
       const mine = keyPair(alg);
       const other = keyPair(alg);
@@ -82,7 +82,7 @@ describe("createWebCryptoJwtSigner", () => {
     }
   });
 
-  it("refuses a mismatched JWK also on a runtime that does not check it at import (J8)", async () => {
+  it("refuses a mismatched JWK also on a runtime that does not check it at import", async () => {
     // Node refuses the mismatched JWK at importKey. A runtime that imports it from `d` alone
     // would not; this stands in for it, so only the signer's self-test can catch the mismatch.
     const subtle = crypto.subtle;
@@ -193,7 +193,7 @@ describe("createWebCryptoJwtSigner", () => {
     }
   });
 
-  it("refuses a public part of the wrong length, publishedOnly at construction (L4)", async () => {
+  it("refuses a public part of the wrong length, publishedOnly at construction", async () => {
     const ed = keyPair("EdDSA");
     const ec = keyPair("ES256");
     const short = "AAAA";

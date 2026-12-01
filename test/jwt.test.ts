@@ -163,7 +163,7 @@ describe("jwt: configuration", () => {
     ]);
   });
 
-  it("drops private members that a custom signer returns (J9)", async () => {
+  it("drops private members that a custom signer returns", async () => {
     const inner = signerA();
     const leaky: JwtSigner = {
       activeKey: () => inner.activeKey(),
@@ -294,8 +294,8 @@ describe("jwt: issue", () => {
   });
 });
 
-describe("jwt: security review rows", () => {
-  it("J1: refuses alg none, HS256 with the public key, and a header alg that is not the key's", async () => {
+describe("jwt: algorithms and encoding", () => {
+  it("refuses alg none, HS256 with the public key, and a header alg that is not the key's", async () => {
     const t = jwtSetup();
     const user = await t.signIn();
     const genuine = parts((await t.issued(user.token)).token);
@@ -343,7 +343,40 @@ describe("jwt: security review rows", () => {
     );
   });
 
-  it("J2: a token for one audience is refused at another; an unknown audience throws", async () => {
+  it("verify refuses another encoding of the same token bytes", async () => {
+    const t = jwtSetup();
+    const user = await t.signIn();
+    const { token } = await t.issued(user.token);
+    expect((await t.ik.jwt.verify(token, { audience: "sync" })).status).toBe("valid");
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const segments = token.split(".");
+    let changedSegments = 0;
+    for (const [index, segment] of segments.entries()) {
+      // With 2 or 3 characters in the last group, the lowest bit of the last one is unused.
+      if (segment.length % 4 === 0) continue;
+      const last = alphabet.indexOf(segment.charAt(segment.length - 1));
+      const other = `${segment.slice(0, -1)}${alphabet.charAt(last ^ 1)}`;
+      expect(Buffer.from(other, "base64url").equals(Buffer.from(segment, "base64url"))).toBe(true);
+      const changed = segments.map((part, i) => (i === index ? other : part)).join(".");
+      expect(await t.ik.jwt.verify(changed, { audience: "sync" }), `segment ${index}`).toEqual({
+        status: "refused",
+        reason: "malformed",
+      });
+      changedSegments += 1;
+    }
+    // The 64-byte signature is 86 characters, so at least that segment was changed.
+    expect(changedSegments).toBeGreaterThanOrEqual(1);
+    for (const variant of [`${token}==`, `${token.slice(0, -1)}+`, `${token.slice(0, -1)}/`]) {
+      expect(await t.ik.jwt.verify(variant, { audience: "sync" })).toEqual({
+        status: "refused",
+        reason: "malformed",
+      });
+    }
+  });
+});
+
+describe("jwt: audiences, lifetime and sources", () => {
+  it("refuses a token for one audience at another and throws for an unknown audience", async () => {
     const t = jwtSetup();
     const user = await t.signIn();
     const { token } = await t.issued(user.token, "sync");
@@ -366,7 +399,7 @@ describe("jwt: security review rows", () => {
     expect(t.events.filter((e) => e.type === "jwt.issued")).toHaveLength(1);
   });
 
-  it("J3: the token ends with its source", async () => {
+  it("ends the token no later than its source", async () => {
     const t = jwtSetup();
     const user = await t.signIn();
     // Idle timeout 900 s: after 840 s without use, the session has 60 s left.
@@ -377,7 +410,7 @@ describe("jwt: security review rows", () => {
     expect(result.expiresAt).toEqual(user.session.expiresAt);
   });
 
-  it("J3: a lifetime above maxTtlSeconds throws", async () => {
+  it("throws for a lifetime above maxTtlSeconds", async () => {
     const t = jwtSetup();
     const user = await t.signIn();
     await expect(t.issued(user.token, "sync", { ttlSeconds: 3601 })).rejects.toThrow(
@@ -400,7 +433,57 @@ describe("jwt: security review rows", () => {
     ).rejects.toThrow(InvalidArgumentError);
   });
 
-  it("J4: refuses a revoked or expired session and a disabled account", async () => {
+  it("refuses a source kind that the audience does not list, and sign needs a subject", async () => {
+    const t = jwtSetup();
+    const user = await t.signIn();
+    expect(
+      await t.ik.jwt.issue({ audience: "sync", source: { kind: "agent", token: "agt_x" } }),
+    ).toEqual({
+      status: "refused",
+      reason: "source_not_allowed",
+    });
+    expect(
+      await t.ik.jwt.issue({ audience: "agents", source: { kind: "session", token: user.token } }),
+    ).toEqual({
+      status: "refused",
+      reason: "source_not_allowed",
+    });
+    await expect(
+      t.ik.jwt.sign({ audience: "sync", subject: { accountId: user.account.id } }),
+    ).rejects.toThrow(NotConfiguredError);
+    // Allowed but not built yet: refused loudly, never minted.
+    await expect(
+      t.ik.jwt.issue({ audience: "agents", source: { kind: "agent", token: "x" } }),
+    ).rejects.toThrow(/not configured: agents/);
+    await expect(
+      t.ik.jwt.issue({ audience: "agents", source: { kind: "device", token: "x" } }),
+    ).rejects.toThrow(/not configured: devices/);
+    await expect(
+      t.ik.jwt.issue({ audience: "sync", source: { kind: "device", token: "x" } }),
+    ).rejects.toThrow(/not configured: devices/);
+    expect(t.events.filter((e) => e.type === "jwt.issued")).toHaveLength(0);
+  });
+
+  it("a claims function cannot move exp by changing its source", async () => {
+    const t = jwtSetup();
+    const user = await t.signIn();
+    // Idle timeout 900 s: after 840 s the session has 60 s left.
+    t.clock.advanceSeconds(840);
+    const sessionEnd = user.session.expiresAt.getTime();
+    const result = await t.issued(user.token, "sync", {
+      ttlSeconds: 3600,
+      claims: (source: JwtSourceView) => {
+        source.expiresAt.setTime(source.expiresAt.getTime() + 36_000_000);
+        return {};
+      },
+    });
+    expect(parts(result.token).payload["exp"]).toBe(sessionEnd / 1000);
+    expect(result.expiresAt.getTime()).toBe(sessionEnd);
+  });
+});
+
+describe("jwt: session and account state", () => {
+  it("refuses a revoked or expired session and a disabled account", async () => {
     const t = jwtSetup();
     const revoked = await t.signIn();
     await t.ik.sessions.revoke(revoked.token);
@@ -443,38 +526,57 @@ describe("jwt: security review rows", () => {
     expect(t.events.filter((e) => e.type === "jwt.issued")).toHaveLength(0);
   });
 
-  it("J5: a source kind the audience does not list is refused; sign needs subject", async () => {
+  it("checkSource refuses a token whose sid is a live session of another account", async () => {
     const t = jwtSetup();
-    const user = await t.signIn();
-    expect(
-      await t.ik.jwt.issue({ audience: "sync", source: { kind: "agent", token: "agt_x" } }),
-    ).toEqual({
+    const a = await t.signIn();
+    const b = await t.signIn();
+    const tokenFor = async (accountId: string) => {
+      const result = await t.ik.jwt.sign({
+        audience: "service",
+        subject: { accountId, sessionId: b.session.id },
+      });
+      if (result.status !== "issued") throw new Error(result.reason);
+      return result.token;
+    };
+    const verified = async (token: string) =>
+      t.ik.jwt.verify(token, { audience: "service", checkSource: true });
+    expect((await verified(await tokenFor(b.account.id))).status).toBe("valid");
+    expect(await verified(await tokenFor(a.account.id))).toEqual({
       status: "refused",
-      reason: "source_not_allowed",
+      reason: "source_ended",
     });
-    expect(
-      await t.ik.jwt.issue({ audience: "agents", source: { kind: "session", token: user.token } }),
-    ).toEqual({
-      status: "refused",
-      reason: "source_not_allowed",
-    });
-    await expect(
-      t.ik.jwt.sign({ audience: "sync", subject: { accountId: user.account.id } }),
-    ).rejects.toThrow(NotConfiguredError);
-    // Allowed but not built yet: refused loudly, never minted.
-    await expect(
-      t.ik.jwt.issue({ audience: "agents", source: { kind: "agent", token: "x" } }),
-    ).rejects.toThrow(/not configured: agents/);
-    await expect(
-      t.ik.jwt.issue({ audience: "agents", source: { kind: "device", token: "x" } }),
-    ).rejects.toThrow(/not configured: devices/);
-    await expect(
-      t.ik.jwt.issue({ audience: "sync", source: { kind: "device", token: "x" } }),
-    ).rejects.toThrow(/not configured: devices/);
-    expect(t.events.filter((e) => e.type === "jwt.issued")).toHaveLength(0);
   });
 
-  it("J6: custom claims cannot set a reserved claim", async () => {
+  it("issue refuses a session that waits for its second factor", async () => {
+    const t = setup({ policy: mfaPolicy, jwt: baseJwt() });
+    const email = "second-factor@example.org";
+    const first = await t.signIn(email);
+    const { secret } = await t.enrolTotp(first.token);
+    t.clock.advanceSeconds(STEP);
+    const { flowId, code } = await t.codeFor(email);
+    const pending = await t.ik.emailSignIn.verifyCode({ flowId, code });
+    if (pending.status !== "second_factor_required") throw new Error(pending.status);
+    expect(
+      await t.ik.jwt.issue({
+        audience: "sync",
+        source: { kind: "session", token: pending.pendingToken },
+      }),
+    ).toEqual({ status: "refused", reason: "no_source" });
+    // The same sign-in, once complete, gets a token.
+    const done = await t.ik.totp.verifySecondFactor(pending.pendingToken, {
+      code: t.totpCode(secret),
+    });
+    if (done.status !== "signed_in") throw new Error(done.status);
+    const issued = await t.ik.jwt.issue({
+      audience: "sync",
+      source: { kind: "session", token: done.token },
+    });
+    expect(issued.status).toBe("issued");
+  });
+});
+
+describe("jwt: custom claims", () => {
+  it("custom claims cannot set a reserved claim", async () => {
     const t = jwtSetup();
     const user = await t.signIn();
     for (const claims of [
@@ -499,7 +601,7 @@ describe("jwt: security review rows", () => {
     }
   });
 
-  it("J7: oversized or non-JSON claims throw", async () => {
+  it("throws for oversized or non-JSON claims", async () => {
     const t = jwtSetup();
     const user = await t.signIn();
     await expect(
@@ -541,7 +643,69 @@ describe("jwt: security review rows", () => {
     expect((await large.ik.jwt.verify(big.token, { audience: "sync" })).status).toBe("valid");
   });
 
-  it("J10: rotation keeps old tokens valid while their key is published, and only the active key signs", async () => {
+  it("checks reserved claims on the copy that is signed, not on a Proxy's first answer", async () => {
+    const t = jwtSetup();
+    const user = await t.signIn();
+    const reserved = ["nbf", "cnf", "sid", "act"];
+    /** Hides each reserved member at its first look, and shows it at every later look. */
+    const shifty = () => {
+      const looked = new Set<PropertyKey>();
+      const target: Record<string, unknown> = {
+        scope: "x",
+        nbf: 1,
+        cnf: { jkt: "x" },
+        sid: "forged",
+        act: { sub: "forged" },
+      };
+      const hidden = (key: PropertyKey) => {
+        if (typeof key !== "string" || !reserved.includes(key) || looked.has(key)) return false;
+        looked.add(key);
+        return true;
+      };
+      return new Proxy(target, {
+        getOwnPropertyDescriptor: (object, key) =>
+          hidden(key) ? undefined : Reflect.getOwnPropertyDescriptor(object, key),
+        has: (object, key) => (hidden(key) ? false : Reflect.has(object, key)),
+      }) as JwtClaims;
+    };
+    // identkit sets no nbf, cnf or act here, and sid only from issue: the rest came from the Proxy.
+    const leaked = (token: string) =>
+      reserved.filter((name) => {
+        const value = parts(token).payload[name];
+        return value !== undefined && !(name === "sid" && value === user.session.id);
+      });
+    // Either the call throws, or the token holds none of the hidden members.
+    const issued = await t
+      .issued(user.token, "sync", { claims: shifty() })
+      .catch((error: unknown) => error);
+    if (!(issued instanceof InvalidArgumentError)) {
+      const { token } = issued as { token: string };
+      expect(leaked(token)).toEqual([]);
+    }
+    const signed = await t.ik.jwt
+      .sign({ audience: "service", subject: { accountId: user.account.id }, claims: shifty() })
+      .catch((error: unknown) => error);
+    if (!(signed instanceof InvalidArgumentError)) {
+      const { token } = signed as { token: string };
+      expect(leaked(token)).toEqual([]);
+    }
+  });
+
+  it("throws for a claim member named __proto__, at any depth, also in an array", async () => {
+    const t = jwtSetup();
+    const user = await t.signIn();
+    for (const claims of [
+      JSON.parse('{"__proto__":{"sub":"x"}}') as object,
+      JSON.parse('{"a":{"__proto__":{"admin":true}}}') as object,
+      JSON.parse('{"a":[{"__proto__":{"admin":true}}]}') as object,
+    ]) {
+      await expect(t.issued(user.token, "sync", { claims })).rejects.toThrow(/__proto__/);
+    }
+  });
+});
+
+describe("jwt: keys", () => {
+  it("rotation keeps old tokens valid while their key is published, and only the active key signs", async () => {
     const t = jwtSetup();
     const user = await t.signIn();
     const old = await t.issued(user.token);
@@ -593,7 +757,121 @@ describe("jwt: security review rows", () => {
     ).toBe("valid");
   });
 
-  it("J11: a refused jwt.issued event fails the call and no token leaves", async () => {
+  it("a broken other key does not stop verify; a broken named key is unknown", async () => {
+    const inner = signerA();
+    const brokenKey = {
+      kty: "OKP",
+      crv: "Ed25519",
+      x: "AAAA",
+      kid: "b",
+      alg: "EdDSA",
+      use: "sig",
+    } as PublicJwk;
+    let extra: PublicJwk[] = [brokenKey];
+    const signer: JwtSigner = {
+      activeKey: () => inner.activeKey(),
+      sign: (kid, data) => inner.sign(kid, data),
+      publicKeys: async () => [...(await inner.publicKeys()), ...extra],
+    };
+    const t = jwtSetup(baseJwt(signer));
+    const user = await t.signIn();
+    const { token } = await t.issued(user.token);
+    expect((await t.ik.jwt.verify(token, { audience: "sync" })).status).toBe("valid");
+    const { header, payload, signature } = parts(token);
+    const asB = `${b64({ ...header, kid: "b" })}.${b64(payload)}.${signature.toString("base64url")}`;
+    expect(await t.ik.jwt.verify(asB, { audience: "sync" })).toEqual({
+      status: "refused",
+      reason: "unknown_key",
+    });
+    await expect(t.ik.jwt.jwks()).rejects.toThrow(InvalidArgumentError);
+    // The named key listed twice: refused, never a guess.
+    extra = await inner.publicKeys();
+    expect(await t.ik.jwt.verify(token, { audience: "sync" })).toEqual({
+      status: "refused",
+      reason: "unknown_key",
+    });
+  });
+
+  it("keeps at most 64 imported verification keys", async () => {
+    const xs = Array.from({ length: 65 }, () => keyPair("EdDSA").publicJwk.x as string);
+    let current = 0;
+    const signer: JwtSigner = {
+      activeKey: () => ({ kid: "a", alg: "EdDSA" }),
+      sign: () => Promise.resolve(new Uint8Array(64)),
+      publicKeys: async () => [
+        { kty: "OKP", crv: "Ed25519", x: xs[current] ?? "", kid: "a", alg: "EdDSA", use: "sig" },
+      ],
+    };
+    const t = jwtSetup(baseJwt(signer));
+    const forged = `${b64({ alg: "EdDSA", typ: "JWT", kid: "a" })}.${b64({})}.${Buffer.alloc(64).toString("base64url")}`;
+    const importKey = vi.spyOn(crypto.subtle, "importKey");
+    try {
+      const importsFor = async (index: number) => {
+        current = index;
+        const before = importKey.mock.calls.length;
+        expect(await t.ik.jwt.verify(forged, { audience: "sync" })).toEqual({
+          status: "refused",
+          reason: "bad_signature",
+        });
+        return importKey.mock.calls.length - before;
+      };
+      expect(await importsFor(0)).toBe(1);
+      expect(await importsFor(0)).toBe(0);
+      for (let index = 1; index < 65; index += 1) expect(await importsFor(index)).toBe(1);
+      // 65 keys seen: the least recently used one (index 0) was dropped, the newest is kept.
+      expect(await importsFor(64)).toBe(0);
+      expect(await importsFor(0)).toBe(1);
+    } finally {
+      importKey.mockRestore();
+    }
+  });
+
+  it("a kid that no key can have costs no signer call", async () => {
+    const inner = signerA();
+    let calls = 0;
+    const signer: JwtSigner = {
+      activeKey: () => inner.activeKey(),
+      sign: (kid, data) => inner.sign(kid, data),
+      publicKeys: () => {
+        calls += 1;
+        return inner.publicKeys();
+      },
+    };
+    const t = jwtSetup(baseJwt(signer));
+    for (const kid of ["a b", "", "x".repeat(65)]) {
+      const token = `${b64({ alg: "EdDSA", typ: "JWT", kid })}.${b64({})}.${Buffer.alloc(64).toString("base64url")}`;
+      expect(await t.ik.jwt.verify(token, { audience: "sync" })).toEqual({
+        status: "refused",
+        reason: "unknown_key",
+      });
+    }
+    expect(calls).toBe(0);
+  });
+
+  it("identkit tokens verify with node:crypto and the JWKS", async () => {
+    for (const signer of [
+      signerA(),
+      createWebCryptoJwtSigner({
+        keys: { e: { alg: "ES256", privateKey: ec.pem } },
+        activeKeyId: "e",
+      }),
+    ]) {
+      const t = jwtSetup(baseJwt(signer));
+      const user = await t.signIn();
+      const { token } = await t.issued(user.token);
+      const { header, signingInput, signature } = parts(token);
+      const jwk = (await t.ik.jwt.jwks()).body.keys.find((k) => k.kid === header["kid"]);
+      expect(jwk).toBeDefined();
+      expect(header["alg"]).toBe(jwk?.alg);
+      expect(nodeVerifies(jwk as PublicJwk, Buffer.from(signingInput), signature)).toBe(true);
+      const tampered = Buffer.from(signingInput.replace(/.$/, (c) => (c === "A" ? "B" : "A")));
+      expect(nodeVerifies(jwk as PublicJwk, tampered, signature)).toBe(false);
+    }
+  });
+});
+
+describe("jwt: audit events", () => {
+  it("fails the call and returns no token when the jwt.issued event is refused", async () => {
     const t = jwtSetup();
     const user = await t.signIn();
     t.sink.refuse = true;
@@ -605,7 +883,7 @@ describe("jwt: security review rows", () => {
     ).rejects.toThrow("audit sink down");
   });
 
-  it("J11: best_effort returns the token and reports the refused event", async () => {
+  it("best_effort returns the token and reports the refused event", async () => {
     const reported: [unknown, AuditEvent][] = [];
     const t = jwtSetup({
       ...baseJwt(),
@@ -628,27 +906,6 @@ describe("jwt: security review rows", () => {
       type: "jwt.issued",
       jwtId: (result as { jwtId: string }).jwtId,
     });
-  });
-
-  it("J13: identkit tokens verify with node:crypto and the JWKS", async () => {
-    for (const signer of [
-      signerA(),
-      createWebCryptoJwtSigner({
-        keys: { e: { alg: "ES256", privateKey: ec.pem } },
-        activeKeyId: "e",
-      }),
-    ]) {
-      const t = jwtSetup(baseJwt(signer));
-      const user = await t.signIn();
-      const { token } = await t.issued(user.token);
-      const { header, signingInput, signature } = parts(token);
-      const jwk = (await t.ik.jwt.jwks()).body.keys.find((k) => k.kid === header["kid"]);
-      expect(jwk).toBeDefined();
-      expect(header["alg"]).toBe(jwk?.alg);
-      expect(nodeVerifies(jwk as PublicJwk, Buffer.from(signingInput), signature)).toBe(true);
-      const tampered = Buffer.from(signingInput.replace(/.$/, (c) => (c === "A" ? "B" : "A")));
-      expect(nodeVerifies(jwk as PublicJwk, tampered, signature)).toBe(false);
-    }
   });
 });
 
@@ -842,234 +1099,7 @@ describe("jwt: verify", () => {
   });
 });
 
-describe("jwt: review r1", () => {
-  it("M1: a claims function cannot move exp by changing its source", async () => {
-    const t = jwtSetup();
-    const user = await t.signIn();
-    // Idle timeout 900 s: after 840 s the session has 60 s left.
-    t.clock.advanceSeconds(840);
-    const sessionEnd = user.session.expiresAt.getTime();
-    const result = await t.issued(user.token, "sync", {
-      ttlSeconds: 3600,
-      claims: (source: JwtSourceView) => {
-        source.expiresAt.setTime(source.expiresAt.getTime() + 36_000_000);
-        return {};
-      },
-    });
-    expect(parts(result.token).payload["exp"]).toBe(sessionEnd / 1000);
-    expect(result.expiresAt.getTime()).toBe(sessionEnd);
-  });
-
-  it("L1: reserved claims are checked on the copy that is signed, not on a Proxy's first answer", async () => {
-    const t = jwtSetup();
-    const user = await t.signIn();
-    const reserved = ["nbf", "cnf", "sid", "act"];
-    /** Hides each reserved member at its first look, and shows it at every later look. */
-    const shifty = () => {
-      const looked = new Set<PropertyKey>();
-      const target: Record<string, unknown> = {
-        scope: "x",
-        nbf: 1,
-        cnf: { jkt: "x" },
-        sid: "forged",
-        act: { sub: "forged" },
-      };
-      const hidden = (key: PropertyKey) => {
-        if (typeof key !== "string" || !reserved.includes(key) || looked.has(key)) return false;
-        looked.add(key);
-        return true;
-      };
-      return new Proxy(target, {
-        getOwnPropertyDescriptor: (object, key) =>
-          hidden(key) ? undefined : Reflect.getOwnPropertyDescriptor(object, key),
-        has: (object, key) => (hidden(key) ? false : Reflect.has(object, key)),
-      }) as JwtClaims;
-    };
-    // identkit sets no nbf, cnf or act here, and sid only from issue: the rest came from the Proxy.
-    const leaked = (token: string) =>
-      reserved.filter((name) => {
-        const value = parts(token).payload[name];
-        return value !== undefined && !(name === "sid" && value === user.session.id);
-      });
-    // Either the call throws, or the token holds none of the hidden members.
-    const issued = await t
-      .issued(user.token, "sync", { claims: shifty() })
-      .catch((error: unknown) => error);
-    if (!(issued instanceof InvalidArgumentError)) {
-      const { token } = issued as { token: string };
-      expect(leaked(token)).toEqual([]);
-    }
-    const signed = await t.ik.jwt
-      .sign({ audience: "service", subject: { accountId: user.account.id }, claims: shifty() })
-      .catch((error: unknown) => error);
-    if (!(signed instanceof InvalidArgumentError)) {
-      const { token } = signed as { token: string };
-      expect(leaked(token)).toEqual([]);
-    }
-  });
-
-  it("N4: a claim member named __proto__ throws, at any depth, also in an array", async () => {
-    const t = jwtSetup();
-    const user = await t.signIn();
-    for (const claims of [
-      JSON.parse('{"__proto__":{"sub":"x"}}') as object,
-      JSON.parse('{"a":{"__proto__":{"admin":true}}}') as object,
-      JSON.parse('{"a":[{"__proto__":{"admin":true}}]}') as object,
-    ]) {
-      await expect(t.issued(user.token, "sync", { claims })).rejects.toThrow(/__proto__/);
-    }
-  });
-
-  it("L2: verify refuses another encoding of the same token bytes", async () => {
-    const t = jwtSetup();
-    const user = await t.signIn();
-    const { token } = await t.issued(user.token);
-    expect((await t.ik.jwt.verify(token, { audience: "sync" })).status).toBe("valid");
-    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    const segments = token.split(".");
-    let changedSegments = 0;
-    for (const [index, segment] of segments.entries()) {
-      // With 2 or 3 characters in the last group, the lowest bit of the last one is unused.
-      if (segment.length % 4 === 0) continue;
-      const last = alphabet.indexOf(segment.charAt(segment.length - 1));
-      const other = `${segment.slice(0, -1)}${alphabet.charAt(last ^ 1)}`;
-      expect(Buffer.from(other, "base64url").equals(Buffer.from(segment, "base64url"))).toBe(true);
-      const changed = segments.map((part, i) => (i === index ? other : part)).join(".");
-      expect(await t.ik.jwt.verify(changed, { audience: "sync" }), `segment ${index}`).toEqual({
-        status: "refused",
-        reason: "malformed",
-      });
-      changedSegments += 1;
-    }
-    // The 64-byte signature is 86 characters, so at least that segment was changed.
-    expect(changedSegments).toBeGreaterThanOrEqual(1);
-    for (const variant of [`${token}==`, `${token.slice(0, -1)}+`, `${token.slice(0, -1)}/`]) {
-      expect(await t.ik.jwt.verify(variant, { audience: "sync" })).toEqual({
-        status: "refused",
-        reason: "malformed",
-      });
-    }
-  });
-
-  it("L4: a broken other key does not stop verify; a broken named key is unknown", async () => {
-    const inner = signerA();
-    const brokenKey = {
-      kty: "OKP",
-      crv: "Ed25519",
-      x: "AAAA",
-      kid: "b",
-      alg: "EdDSA",
-      use: "sig",
-    } as PublicJwk;
-    let extra: PublicJwk[] = [brokenKey];
-    const signer: JwtSigner = {
-      activeKey: () => inner.activeKey(),
-      sign: (kid, data) => inner.sign(kid, data),
-      publicKeys: async () => [...(await inner.publicKeys()), ...extra],
-    };
-    const t = jwtSetup(baseJwt(signer));
-    const user = await t.signIn();
-    const { token } = await t.issued(user.token);
-    expect((await t.ik.jwt.verify(token, { audience: "sync" })).status).toBe("valid");
-    const { header, payload, signature } = parts(token);
-    const asB = `${b64({ ...header, kid: "b" })}.${b64(payload)}.${signature.toString("base64url")}`;
-    expect(await t.ik.jwt.verify(asB, { audience: "sync" })).toEqual({
-      status: "refused",
-      reason: "unknown_key",
-    });
-    await expect(t.ik.jwt.jwks()).rejects.toThrow(InvalidArgumentError);
-    // The named key listed twice: refused, never a guess.
-    extra = await inner.publicKeys();
-    expect(await t.ik.jwt.verify(token, { audience: "sync" })).toEqual({
-      status: "refused",
-      reason: "unknown_key",
-    });
-  });
-
-  it("L5: keeps at most 64 imported verification keys", async () => {
-    const xs = Array.from({ length: 65 }, () => keyPair("EdDSA").publicJwk.x as string);
-    let current = 0;
-    const signer: JwtSigner = {
-      activeKey: () => ({ kid: "a", alg: "EdDSA" }),
-      sign: () => Promise.resolve(new Uint8Array(64)),
-      publicKeys: async () => [
-        { kty: "OKP", crv: "Ed25519", x: xs[current] ?? "", kid: "a", alg: "EdDSA", use: "sig" },
-      ],
-    };
-    const t = jwtSetup(baseJwt(signer));
-    const forged = `${b64({ alg: "EdDSA", typ: "JWT", kid: "a" })}.${b64({})}.${Buffer.alloc(64).toString("base64url")}`;
-    const importKey = vi.spyOn(crypto.subtle, "importKey");
-    try {
-      const importsFor = async (index: number) => {
-        current = index;
-        const before = importKey.mock.calls.length;
-        expect(await t.ik.jwt.verify(forged, { audience: "sync" })).toEqual({
-          status: "refused",
-          reason: "bad_signature",
-        });
-        return importKey.mock.calls.length - before;
-      };
-      expect(await importsFor(0)).toBe(1);
-      expect(await importsFor(0)).toBe(0);
-      for (let index = 1; index < 65; index += 1) expect(await importsFor(index)).toBe(1);
-      // 65 keys seen: the least recently used one (index 0) was dropped, the newest is kept.
-      expect(await importsFor(64)).toBe(0);
-      expect(await importsFor(0)).toBe(1);
-    } finally {
-      importKey.mockRestore();
-    }
-  });
-
-  it("L6: checkSource refuses a token whose sid is a live session of another account", async () => {
-    const t = jwtSetup();
-    const a = await t.signIn();
-    const b = await t.signIn();
-    const tokenFor = async (accountId: string) => {
-      const result = await t.ik.jwt.sign({
-        audience: "service",
-        subject: { accountId, sessionId: b.session.id },
-      });
-      if (result.status !== "issued") throw new Error(result.reason);
-      return result.token;
-    };
-    const verified = async (token: string) =>
-      t.ik.jwt.verify(token, { audience: "service", checkSource: true });
-    expect((await verified(await tokenFor(b.account.id))).status).toBe("valid");
-    expect(await verified(await tokenFor(a.account.id))).toEqual({
-      status: "refused",
-      reason: "source_ended",
-    });
-  });
-
-  it("L6: issue refuses a session that waits for its second factor", async () => {
-    const t = setup({ policy: mfaPolicy, jwt: baseJwt() });
-    const email = "second-factor@example.org";
-    const first = await t.signIn(email);
-    const { secret } = await t.enrolTotp(first.token);
-    t.clock.advanceSeconds(STEP);
-    const { flowId, code } = await t.codeFor(email);
-    const pending = await t.ik.emailSignIn.verifyCode({ flowId, code });
-    if (pending.status !== "second_factor_required") throw new Error(pending.status);
-    expect(
-      await t.ik.jwt.issue({
-        audience: "sync",
-        source: { kind: "session", token: pending.pendingToken },
-      }),
-    ).toEqual({ status: "refused", reason: "no_source" });
-    // The same sign-in, once complete, gets a token.
-    const done = await t.ik.totp.verifySecondFactor(pending.pendingToken, {
-      code: t.totpCode(secret),
-    });
-    if (done.status !== "signed_in") throw new Error(done.status);
-    const issued = await t.ik.jwt.issue({
-      audience: "sync",
-      source: { kind: "session", token: done.token },
-    });
-    expect(issued.status).toBe("issued");
-  });
-});
-
-describe("jwt: review r2", () => {
+describe("jwt: input snapshot", () => {
   const audiences = {
     sync: { ttlSeconds: 300, maxTtlSeconds: 3600 },
     wide: { maxTtlSeconds: 3600, sources: ["subject" as const] },
@@ -1139,27 +1169,5 @@ describe("jwt: review r2", () => {
     });
     if (result.status !== "issued") throw new Error(result.reason);
     expect(parts(result.token).payload["exp"]).toBe(end / 1000);
-  });
-
-  it("a kid that no key can have costs no signer call", async () => {
-    const inner = signerA();
-    let calls = 0;
-    const signer: JwtSigner = {
-      activeKey: () => inner.activeKey(),
-      sign: (kid, data) => inner.sign(kid, data),
-      publicKeys: () => {
-        calls += 1;
-        return inner.publicKeys();
-      },
-    };
-    const t = jwtSetup(baseJwt(signer));
-    for (const kid of ["a b", "", "x".repeat(65)]) {
-      const token = `${b64({ alg: "EdDSA", typ: "JWT", kid })}.${b64({})}.${Buffer.alloc(64).toString("base64url")}`;
-      expect(await t.ik.jwt.verify(token, { audience: "sync" })).toEqual({
-        status: "refused",
-        reason: "unknown_key",
-      });
-    }
-    expect(calls).toBe(0);
   });
 });
