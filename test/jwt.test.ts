@@ -1076,7 +1076,7 @@ describe("jwt: review r2", () => {
     narrow: { ttlSeconds: 30, maxTtlSeconds: 30, sources: ["subject" as const] },
   };
 
-  it("R2-L1: issue signs the audience it checked, also if a claims function changes the input", async () => {
+  it("issue signs the audience it checked, also if a claims function changes the input", async () => {
     const t = jwtSetup({ ...baseJwt(), audiences });
     const user = await t.signIn();
     const input: Parameters<typeof t.ik.jwt.issue>[0] = {
@@ -1100,7 +1100,7 @@ describe("jwt: review r2", () => {
     expect((await t.ik.jwt.verify(result.token, { audience: "sync" })).status).toBe("valid");
   });
 
-  it("R2-L1: sign reads the audience once, so a getter cannot swap it after the check", async () => {
+  it("sign reads the audience once, so a getter cannot swap it after the check", async () => {
     const t = jwtSetup({ ...baseJwt(), audiences });
     const user = await t.signIn();
     let reads = 0;
@@ -1123,7 +1123,7 @@ describe("jwt: review r2", () => {
     ).rejects.toThrow(InvalidArgumentError);
   });
 
-  it("R2-N1: sign reads expiresNotAfter once, with Date's own getTime", async () => {
+  it("sign reads expiresNotAfter once, with Date's own getTime", async () => {
     const t = jwtSetup();
     const user = await t.signIn();
     const end = t.clock.now().getTime() + 120_000;
@@ -1141,7 +1141,7 @@ describe("jwt: review r2", () => {
     expect(parts(result.token).payload["exp"]).toBe(end / 1000);
   });
 
-  it("R2-N3: a kid that no key can have costs no signer call", async () => {
+  it("a kid that no key can have costs no signer call", async () => {
     const inner = signerA();
     let calls = 0;
     const signer: JwtSigner = {
