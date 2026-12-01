@@ -18,31 +18,40 @@ const TEST_NAME = /\b(it|test|describe)(\.each\(.*\))?\(\s*["'`]/;
 
 const inActions = process.env.GITHUB_ACTIONS === "true";
 
-// Workflow command escaping as GitHub Actions expects. In GitHub Actions every line this script
-// prints, git's stderr included, goes through it, so a path, a base or a git message with a
-// newline or a "::" cannot start a command of its own.
-const escapeData = (text) =>
-  String(text).replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
-const escapeProperty = (text) => escapeData(text).replaceAll(":", "%3A").replaceAll(",", "%2C");
+// The GitHub Actions runner reads every output line for workflow commands, in more than one
+// format, so escaping alone cannot make untrusted text safe. In GitHub Actions this script prints
+// fixed text only: never git's stderr, a spawn error message or the base argument. The one
+// untrusted value it prints there is the file path in the `file=` property of a warning; that
+// path is escaped as a property, and each "##[" in it is broken up. Outside GitHub Actions the
+// script prints all of it unchanged, for debugging.
+const escapeProperty = (text) =>
+  String(text)
+    .replaceAll("%", "%25")
+    .replaceAll("\r", "%0D")
+    .replaceAll("\n", "%0A")
+    .replaceAll(":", "%3A")
+    .replaceAll(",", "%2C")
+    .replaceAll("##[", "#%23[");
 
-/** Prints one finding: an annotation in GitHub Actions, a plain line elsewhere. */
+/** Prints one finding; `message` is fixed text from `findingsOf`. */
 function warn(file, line, message) {
-  if (inActions) {
-    console.log(`::warning file=${escapeProperty(file)},line=${line}::${escapeData(message)}`);
-  } else {
-    console.log(`${file}:${line}: ${message}`);
-  }
+  if (inActions) console.log(`::warning file=${escapeProperty(file)},line=${line}::${message}`);
+  else console.log(`${file}:${line}: ${message}`);
 }
 
-/** Prints a note: a warning annotation in GitHub Actions, a plain line elsewhere. */
-function note(message) {
-  console.log(inActions ? `::warning::${escapeData(message)}` : message);
+/** Prints a note: fixed text as a warning annotation in GitHub Actions, `local` elsewhere. */
+function note(fixed, local = fixed) {
+  console.log(inActions ? `::warning::${fixed}` : local);
 }
 
-/** Prints a log line; in GitHub Actions it is one line that does not start with "::". */
-function log(text) {
-  console.log(inActions ? escapeData(text).replace(/^(\s*):/, "$1%3A") : text);
+/** Prints a log line: fixed text in GitHub Actions, `local` elsewhere. */
+function log(fixed, local = fixed) {
+  console.log(inActions ? fixed : local);
 }
+
+/** A Node error code or signal name, printed only when it has the expected shape. */
+const codeName = (value) =>
+  typeof value === "string" && /^[A-Z0-9_]+$/.test(value) ? value : "unknown";
 
 /** The findings of one added line. */
 function findingsOf(file, text) {
@@ -124,7 +133,8 @@ function addedLines(diff) {
 function main() {
   const base = process.argv[2] ?? "origin/main";
   if (base.startsWith("-")) {
-    note(`style warnings skipped: the base ${base} looks like an option`);
+    const message = "style warnings skipped: the base looks like an option";
+    note(message, `${message}: ${base}`);
     return;
   }
   const git = spawnSync(
@@ -145,14 +155,24 @@ function main() {
     { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] },
   );
   const stderr = (git.stderr ?? "").trimEnd();
-  if (git.error || git.status !== 0) {
-    // Warn mode: a missing base is reported, never a failed build.
-    note(`style warnings skipped: git diff against ${base} failed`);
-    log(git.error ? git.error.message : stderr || `git exited with ${git.status ?? git.signal}`);
+  // Warn mode: a missing base is reported, never a failed build.
+  if (git.error) {
+    note(
+      `style warnings skipped: spawn failed: ${codeName(git.error.code)}`,
+      `style warnings skipped: git diff against ${base} failed: ${git.error.message}`,
+    );
+    return;
+  }
+  if (git.status !== 0) {
+    const exit = git.status === null ? codeName(git.signal) : String(git.status);
+    note(
+      `style warnings skipped: git exited ${exit}`,
+      `style warnings skipped: git diff against ${base} failed\n${stderr}`,
+    );
     return;
   }
   // Git warnings, for example about line endings, name paths that come from the change.
-  if (stderr) log(stderr);
+  if (stderr) log("git produced warnings (not shown)", stderr);
   const diff = git.stdout;
   let count = 0;
   for (const { file, line, text } of addedLines(diff)) {
@@ -161,7 +181,8 @@ function main() {
       count += 1;
     }
   }
-  log(`style warnings: ${count} on lines added since ${base}`);
+  const summary = `style warnings: ${count} on lines added since`;
+  log(`${summary} the base`, `${summary} ${base}`);
 }
 
 main();
