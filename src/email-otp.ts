@@ -21,12 +21,18 @@ export const throttleKey = (purpose: OtpPurpose, addressDigest: string) =>
 const CODE_PATTERN = new RegExp(`^[0-9]{${OTP_DIGITS}}$`);
 const FLOW_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
+/**
+ * What the engine issues. `gate` names the send cooldown (`<gate>:<address digest>`) and, for a
+ * code, the flow purpose.
+ */
+export type IssueInput =
+  /** Sign-in code: no session. */
+  | { kind: "code"; gate: "sign_in"; email: string }
+  /** Step-up code: bound to the live session. */
+  | { kind: "code"; gate: "step_up"; email: string; sessionId: string };
+
 export interface OtpEngine {
-  issue(input: {
-    email: string;
-    purpose: OtpPurpose;
-    sessionId: string | null;
-  }): Promise<RequestCodeResult>;
+  issue(input: IssueInput): Promise<RequestCodeResult>;
   check(input: {
     flowId: string;
     code: string;
@@ -67,48 +73,35 @@ export function createOtpEngine(ctx: Context): OtpEngine {
     return { status: "failed", reason };
   }
 
-  async function issue(input: {
-    email: string;
-    purpose: OtpPurpose;
-    sessionId: string | null;
-  }): Promise<RequestCodeResult> {
+  async function issue(input: IssueInput): Promise<RequestCodeResult> {
     const email = normalizeEmail(input.email);
     const addressDigest = await hasher.digest("address", email);
     const now = clock.now();
+    const purpose: OtpPurpose = input.gate;
 
-    const lockedUntil = await store.throttle.peek(throttleKey(input.purpose, addressDigest), now);
+    const lockedUntil = await store.throttle.peek(throttleKey(purpose, addressDigest), now);
     if (lockedUntil) {
-      await ctx.emit({
-        type: "otp.send_refused",
-        addressDigest,
-        purpose: input.purpose,
-        reason: "locked",
-      });
+      await ctx.emit({ type: "otp.send_refused", addressDigest, purpose, reason: "locked" });
       return { status: "locked", retryAfterSeconds: secondsUntil(now, lockedUntil) };
     }
 
     const slot = await store.otp.claimSendSlot(
-      `${input.purpose}:${addressDigest}`,
+      `${input.gate}:${addressDigest}`,
       now,
       rules.resendCooldownSeconds,
     );
     if (!slot.claimed) {
-      await ctx.emit({
-        type: "otp.send_refused",
-        addressDigest,
-        purpose: input.purpose,
-        reason: "cooldown",
-      });
+      await ctx.emit({ type: "otp.send_refused", addressDigest, purpose, reason: "cooldown" });
       return { status: "cooldown", retryAfterSeconds: secondsUntil(now, slot.nextAllowedAt) };
     }
 
-    await store.otp.supersedeOpen(addressDigest, input.purpose, now);
+    await store.otp.supersedeOpen(addressDigest, purpose, now);
     const code = randomNumericCode();
     const base = {
       id: randomId(),
-      purpose: input.purpose,
+      purpose,
       addressDigest,
-      sessionId: input.sessionId,
+      sessionId: input.gate === "step_up" ? input.sessionId : null,
     };
     const flow: OtpFlowRecord = {
       ...base,
@@ -125,10 +118,10 @@ export function createOtpEngine(ctx: Context): OtpEngine {
     await mail.sendCode({
       to: email,
       code,
-      purpose: input.purpose,
+      purpose,
       expiresInMinutes: Math.floor(rules.codeTtlSeconds / 60),
     });
-    await ctx.emit({ type: "otp.sent", flowId: flow.id, addressDigest, purpose: input.purpose });
+    await ctx.emit({ type: "otp.sent", flowId: flow.id, addressDigest, purpose });
     return {
       status: "sent",
       flowId: flow.id,

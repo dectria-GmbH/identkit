@@ -65,7 +65,7 @@ export function createEmailSignIn(
   return {
     async requestCode(input) {
       assertMethodAllowed((await ctx.getPolicy()).signInMethods, "email_otp");
-      return otp.issue({ email: input.email, purpose: "sign_in", sessionId: null });
+      return otp.issue({ kind: "code", gate: "sign_in", email: input.email });
     },
 
     async verifyCode(input) {
