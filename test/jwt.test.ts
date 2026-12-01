@@ -1207,6 +1207,23 @@ describe("jwt: input snapshot", () => {
       "has its own getTime on a Date prototype",
       (end) => Object.create(Date.prototype, { getTime: { value: () => end } }) as Date,
     ],
+    [
+      "is a revoked Proxy of a Date",
+      (end) => {
+        const { proxy, revoke } = Proxy.revocable(new Date(end), {});
+        revoke();
+        return proxy;
+      },
+    ],
+    [
+      "is a Proxy whose getPrototypeOf trap throws",
+      (end) =>
+        new Proxy(new Date(end), {
+          getPrototypeOf: () => {
+            throw new RangeError("trap");
+          },
+        }),
+    ],
   ];
 
   it.each(fakeDates)("sign refuses an expiresNotAfter that %s", async (_, fake) => {

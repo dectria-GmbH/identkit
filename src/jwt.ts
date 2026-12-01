@@ -359,11 +359,12 @@ function requireSubjectId(value: unknown, what: string): string {
 /**
  * The epoch milliseconds of a Date, read once with Date's own `getTime`, so a subclass cannot
  * answer differently later. NaN for a value that is not a real Date, also one that only has
- * `Date.prototype` as its prototype or is a Proxy of a Date.
+ * `Date.prototype` as its prototype or is a Proxy of a Date, a revoked one included.
  */
 function dateMillis(value: unknown): number {
-  if (!(value instanceof Date)) return Number.NaN;
   try {
+    // `instanceof` runs a Proxy's getPrototypeOf trap, which can throw too.
+    if (!(value instanceof Date)) return Number.NaN;
     return Date.prototype.getTime.call(value);
   } catch {
     return Number.NaN;
