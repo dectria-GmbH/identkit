@@ -1,7 +1,7 @@
 import { addSeconds, secondsUntil } from "./clock.js";
 import type { Context, MailSender } from "./context.js";
 import { normalizeEmail } from "./email.js";
-import { InvalidArgumentError, NotConfiguredError } from "./errors.js";
+import { IdentkitError, InvalidArgumentError, NotConfiguredError } from "./errors.js";
 import { newIdToken } from "./id-tokens.js";
 import {
   createInvitationAccept,
@@ -144,6 +144,7 @@ function requireStore(ctx: Context): InvitationStore {
 function requireSender(ctx: Context): NonNullable<MailSender["sendInvitation"]> {
   const { mail } = ctx;
   if (!mail.sendInvitation) throw new NotConfiguredError("mail.sendInvitation");
+  // Read per send, as the other mail members are, so a sender set later is used.
   return async (message) => {
     if (!mail.sendInvitation) throw new NotConfiguredError("mail.sendInvitation");
     await mail.sendInvitation(message);
@@ -254,7 +255,10 @@ export function createInvitations(
           return { status: "already_open", invitation: toInvitationView(open, clock.now()) };
         }
       }
-      throw new Error("the open invitation of the address changed during create; try again");
+      throw new IdentkitError(
+        "invitation_changed",
+        "the open invitation of the address changed twice during create; call it again",
+      );
     },
 
     async inspect(token) {

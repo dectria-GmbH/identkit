@@ -348,6 +348,23 @@ const toAccount = (r: Row): AccountRecord => ({
   identityVerifiedAt: dateOrNull(r["identity_verified_at"]),
 });
 
+/** The columns of an account insert, bound as ?1 to ?8 by `accountValues`. */
+const ACCOUNT_INSERT_COLUMNS =
+  "id, email, webauthn_user_id, status, created_at, person_key_digest, assurance_level, " +
+  "identity_verified_at";
+
+/** The values of an account insert; `accounts.insert` and `insertInvitedAccount` share them. */
+const accountValues = (a: AccountRecord): unknown[] => [
+  a.id,
+  a.email,
+  a.webauthnUserId,
+  a.status,
+  ms(a.createdAt),
+  a.personKeyDigest,
+  a.assuranceLevel,
+  msOrNull(a.identityVerifiedAt),
+];
+
 const OTP_PURPOSES = ["sign_in", "step_up", "sign_in_link"] as const;
 const INVITATION_END_REASONS = ["revoked", "account_disabled", "replaced"] as const;
 const INVITATION_COLUMNS =
@@ -570,19 +587,11 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
       async insert(a) {
         // Atomic: one INSERT. The unique e-mail makes a second insert of the address a no-op.
         const row = await one(
-          `INSERT INTO identkit_accounts (id, email, webauthn_user_id, status, created_at,
-             person_key_digest, assurance_level, identity_verified_at)
+          `INSERT INTO identkit_accounts (${ACCOUNT_INSERT_COLUMNS})
            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
            ON CONFLICT (email) DO NOTHING
            RETURNING id`,
-          a.id,
-          a.email,
-          a.webauthnUserId,
-          a.status,
-          ms(a.createdAt),
-          a.personKeyDigest,
-          a.assuranceLevel,
-          msOrNull(a.identityVerifiedAt),
+          ...accountValues(a),
         );
         return row ? "inserted" : "email_taken";
       },
@@ -1865,22 +1874,14 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
           : `EXISTS (SELECT 1 FROM identkit_invitations WHERE email = ?2
                AND ${openInvitation("?9")})`;
         const values = [
-          a.id,
-          a.email,
-          a.webauthnUserId,
-          a.status,
-          ms(a.createdAt),
-          a.personKeyDigest,
-          a.assuranceLevel,
-          msOrNull(a.identityVerifiedAt),
+          ...accountValues(a),
           ms(at),
           ...(required ? [required.id, required.tokenDigest] : []),
         ];
         const [inserted, accepted] = await db.batch([
           db
             .prepare(
-              `INSERT INTO identkit_accounts (id, email, webauthn_user_id, status, created_at,
-                 person_key_digest, assurance_level, identity_verified_at)
+              `INSERT INTO identkit_accounts (${ACCOUNT_INSERT_COLUMNS})
                SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE ${guard}
                ON CONFLICT (email) DO NOTHING
                RETURNING id`,

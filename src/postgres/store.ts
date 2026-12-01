@@ -190,6 +190,18 @@ const toAccount = (r: Row<"identkit_accounts">): AccountRecord => ({
   identityVerifiedAt: r.identity_verified_at,
 });
 
+/** The row of an account insert; `accounts.insert` and `insertInvitedAccount` share it. */
+const accountRow = (a: AccountRecord) => ({
+  id: a.id,
+  email: a.email,
+  webauthn_user_id: a.webauthnUserId,
+  status: a.status,
+  created_at: a.createdAt,
+  person_key_digest: a.personKeyDigest,
+  assurance_level: a.assuranceLevel,
+  identity_verified_at: a.identityVerifiedAt,
+});
+
 const OTP_PURPOSES = ["sign_in", "step_up", "sign_in_link"] as const;
 
 const toFlow = (r: Row<"identkit_otp_flows">): OtpFlowRecord => ({
@@ -517,16 +529,7 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
       async insert(a) {
         const row = await db
           .insertInto("identkit_accounts")
-          .values({
-            id: a.id,
-            email: a.email,
-            webauthn_user_id: a.webauthnUserId,
-            status: a.status,
-            created_at: a.createdAt,
-            person_key_digest: a.personKeyDigest,
-            assurance_level: a.assuranceLevel,
-            identity_verified_at: a.identityVerifiedAt,
-          })
+          .values(accountRow(a))
           .onConflict((oc) => oc.column("email").doNothing())
           .returning("id")
           .executeTakeFirst();
@@ -1975,16 +1978,7 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
             }
             const inserted = await trx
               .insertInto("identkit_accounts")
-              .values({
-                id: a.id,
-                email: a.email,
-                webauthn_user_id: a.webauthnUserId,
-                status: a.status,
-                created_at: a.createdAt,
-                person_key_digest: a.personKeyDigest,
-                assurance_level: a.assuranceLevel,
-                identity_verified_at: a.identityVerifiedAt,
-              })
+              .values(accountRow(a))
               .onConflict((oc) => oc.column("email").doNothing())
               .returning("id")
               .executeTakeFirst();
