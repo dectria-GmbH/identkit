@@ -1669,7 +1669,7 @@ gave up at a refresh (retired tokens), for its whole life:
   - a retired token at `refresh`, `validate`, `challenge` or `signOut`, however many refreshes
     came after it. A party with a copy of a token cannot refresh it out of sight: the device's
     own token is retired, and its next request ends the session. With `refresh.enabled` off,
-    `refresh` answers `not_enabled` and ends nothing (see the item on turning `refresh.enabled` off);
+    `refresh` answers `not_enabled` and ends nothing (see the item on `refresh.enabled` off);
   - the previous token at `refresh` after the current token was used.
 - The previous token at `validate` answers null and ends nothing, and at `signOut` it ends
   nothing either, so the lost-response path stays open.
@@ -1748,8 +1748,8 @@ Failure behaviour:
   `maxPerAccount` and, with `exclusiveDeviceIds`, holds the device id. `session.revoked` for the
   replaced and the source session is still recorded (best effort). After the writes, a first
   attempt that committed but lost its reply counts as the rollback (`session.revoked` with reason
-  `rolled_back`). If the read of the session's reason fails too, `create` throws its own error and
-  records no `rolled_back` event.
+  `rolled_back`). If the read of the session's reason fails too, `create` throws as it would
+  without the read, not the read's store error, and records no `rolled_back` event.
 - `device_session.refreshed` is strict after the write: a refused event throws, the device keeps
   its previous token, and the lost-response rule lets it refresh again.
 
