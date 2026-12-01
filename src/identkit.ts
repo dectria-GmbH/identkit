@@ -283,7 +283,13 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
     : null;
 
   return {
-    emailSignIn: createEmailSignIn(ctx, otp, internals, clientLimit),
+    emailSignIn: createEmailSignIn(
+      ctx,
+      otp,
+      internals,
+      clientLimit,
+      invitations ? (ctx.store.invitations ?? null) : null,
+    ),
     passkeys: createPasskeys(ctx, core, sessions, internals),
     stepUp: createStepUp(ctx, otp, core, totpEngine, internals),
     sessions,

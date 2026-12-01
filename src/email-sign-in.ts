@@ -6,12 +6,12 @@ import { completeFirstFactor } from "./first-factor.js";
 import {
   assertMethodAllowed,
   type CodeFailure,
-  type Delivery,
   type OtpEngine,
   type RequestCodeResult,
 } from "./email-otp.js";
+import type { InvitationStore } from "./invitation-records.js";
 import type { ClientSendLimit } from "./send-limits.js";
-import { accountForSignIn } from "./sign-in-account.js";
+import { accountForSignIn, knownRecipients } from "./sign-in-account.js";
 import type { IssuedSession, SessionInternals } from "./sessions.js";
 
 export type EmailSignInResult =
@@ -41,7 +41,8 @@ export type RequestSignInCodeResult =
 export interface EmailSignIn {
   /**
    * Sends a sign-in code to the address. With the policy `signInMailRecipients: "known"`, only
-   * to an active account. The result is the same for every address. `clientKey` identifies the
+   * to an active account, or to an address without an account that has an open invitation. The
+   * result is the same for every address. `clientKey` identifies the
    * caller for the per-client send limit (for example the client IP); 1 to 256 characters, else
    * `InvalidArgumentError`. Throws `MethodNotAllowedError` if the policy does not allow e-mail
    * codes.
@@ -56,14 +57,11 @@ export function createEmailSignIn(
   otp: OtpEngine,
   internals: SessionInternals,
   clientLimit: ClientSendLimit,
+  /** The invitation store if invitations are configured, else null. */
+  invitations: InvitationStore | null,
 ): EmailSignIn {
-  const { store, clock, hasher } = ctx;
-
-  /** The recipient policy `known`: one account read for every address, then the decision. */
-  const toActiveAccounts: Delivery = async ({ email }) => {
-    const account = await store.accounts.findByEmail(email);
-    return account !== null && account.status === "active" ? "send" : "not_eligible";
-  };
+  const { clock, hasher } = ctx;
+  const toKnownRecipients = knownRecipients(ctx, invitations);
 
   return {
     async requestCode(input) {
@@ -86,7 +84,7 @@ export function createEmailSignIn(
         kind: "code",
         gate: "sign_in",
         email,
-        ...(policy.signInMailRecipients === "known" ? { deliver: toActiveAccounts } : {}),
+        ...(policy.signInMailRecipients === "known" ? { deliver: toKnownRecipients } : {}),
       });
     },
 
@@ -100,6 +98,7 @@ export function createEmailSignIn(
         ctx,
         checked.flow.email,
         policy.createAccountOnFirstSignIn,
+        invitations,
       );
       if (!found || found.account.status !== "active") {
         // Only the holder of a valid code reaches this point; the answer stays generic.
