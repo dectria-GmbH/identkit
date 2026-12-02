@@ -2,7 +2,7 @@
 
 Identity toolkit for TypeScript: accounts, e-mail codes, passkeys, TOTP, sessions, step-up and approval evidence.
 
-Status: early development, release 0.4.0. It covers sign-in by e-mail code or e-mail link,
+Status: early development, release 0.5.0. It covers sign-in by e-mail code or e-mail link,
 invitations, send limits for sign-in mails, passkeys, TOTP (authenticator apps), sign-in through an
 external OpenID Connect provider (Microsoft, Google or any other), sessions, device sessions for
 apps, delegated agents, personal API tokens, short-lived JWTs for other services, an OAuth
@@ -176,7 +176,8 @@ Standalone functions: `checkApprovalEvidence({ evidence, verifier | hasher })`, 
 
 The exported option schemas (`identkitConfigSchema`, `signInPolicySchema` and the `*OptionsSchema`
 values above) are [zod](https://zod.dev) 4 schemas. identkit validates with zod 4 internally, so
-your own code may use another zod version. See [ADR 0001](docs/adr/0001-zod-4.md).
+your own code may use another zod version. Code that composes an exported schema into its own
+schema must use zod 4. See [ADR 0001](docs/adr/0001-zod-4.md).
 
 `checkApprovalEvidence` returns an object with a `status`. Switch on the exact status and
 accept only the one you mean: the object is always truthy, so never use it as a boolean, and
