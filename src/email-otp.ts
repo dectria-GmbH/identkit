@@ -4,6 +4,7 @@ import { digestsEqual, randomId, randomToken } from "./crypto.js";
 import { normalizeEmail } from "./email.js";
 import { MethodNotAllowedError, NotConfiguredError } from "./errors.js";
 import { codeNormalizer, randomCode } from "./otp-code.js";
+import { lockoutKey } from "./otp-keys.js";
 import type { OtpFlowRecord, OtpPurpose } from "./storage/types.js";
 
 export type RequestCodeResult =
@@ -17,10 +18,6 @@ export type CheckCodeResult = { status: "verified"; flow: OtpFlowRecord } | Code
 
 /** The purposes of a code. A link is redeemed by its token and never checked as a code. */
 export type CodePurpose = Exclude<OtpPurpose, "sign_in_link">;
-
-/** Failures count per address and purpose, so step-up use does not affect sign-in. */
-export const throttleKey = (purpose: CodePurpose, addressDigest: string) =>
-  `otp:${purpose}:${addressDigest}`;
 
 const FLOW_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -242,7 +239,11 @@ export function createOtpEngine(ctx: Context): OtpEngine {
     const now = clock.now();
     const purpose = input.gate;
 
-    const lockedUntil = await store.throttle.peek(throttleKey(purpose, addressDigest), now);
+    const clientDigest = input.gate === "sign_in" ? input.clientDigest : null;
+    const lockedUntil = await store.throttle.peek(
+      lockoutKey(purpose, addressDigest, clientDigest),
+      now,
+    );
     if (lockedUntil) {
       await ctx.emit({ type: "otp.send_refused", addressDigest, purpose, reason: "locked" });
       return { status: "locked", retryAfterSeconds: secondsUntil(now, lockedUntil) };
@@ -255,7 +256,7 @@ export function createOtpEngine(ctx: Context): OtpEngine {
         email,
         addressDigest,
         sessionId: input.gate === "step_up" ? input.sessionId : null,
-        clientDigest: input.gate === "sign_in" ? input.clientDigest : null,
+        clientDigest,
         ttlSeconds: rules.codeTtlSeconds,
         maxAttempts: rules.maxAttemptsPerCode,
         deliver: input.gate === "sign_in" ? input.deliver : undefined,
@@ -323,9 +324,12 @@ export function createOtpEngine(ctx: Context): OtpEngine {
     }
 
     const now = clock.now();
-    const addressKey = throttleKey(input.purpose, flow.addressDigest);
-    if (await store.throttle.peek(addressKey, now)) {
-      return fail("locked", "address_locked", flow);
+    // The client that requested the flow, not the caller: a client's guesses are bound to the
+    // flows it requested, which its send limit bounds.
+    const failureKey = lockoutKey(input.purpose, flow.addressDigest, flow.clientDigest);
+    const lockedReason = input.purpose === "sign_in" ? "client_locked" : "address_locked";
+    if (await store.throttle.peek(failureKey, now)) {
+      return fail("locked", lockedReason, flow);
     }
     if (now.getTime() >= flow.expiresAt.getTime()) {
       return fail("expired", "expired", flow);
@@ -335,16 +339,21 @@ export function createOtpEngine(ctx: Context): OtpEngine {
     if (attempt.status === "unavailable") return fail("invalid", "not_open", flow);
     if (attempt.status === "exhausted") return fail("locked", "attempts_exhausted", flow);
 
-    const throttle = await store.throttle.reserve(addressKey, now, rules.addressLockout);
+    const throttle = await store.throttle.reserve(failureKey, now, rules.lockout);
     if (!throttle.allowed) {
       if (throttle.lockedNow) {
-        await ctx.emit({
-          type: "address.locked",
-          addressDigest: flow.addressDigest,
-          purpose: flow.purpose,
-        });
+        await ctx.emit(
+          input.purpose === "sign_in"
+            ? {
+                type: "otp.client_locked",
+                addressDigest: flow.addressDigest,
+                purpose: flow.purpose,
+                clientDigest: flow.clientDigest ?? "none",
+              }
+            : { type: "address.locked", addressDigest: flow.addressDigest, purpose: flow.purpose },
+        );
       }
-      return fail("locked", "address_locked", flow);
+      return fail("locked", lockedReason, flow);
     }
 
     const matches = digestsEqual(await codeDigest(flow, code), flow.codeDigest);
@@ -365,7 +374,7 @@ export function createOtpEngine(ctx: Context): OtpEngine {
     if (!(await store.otp.consume(flow.id, now))) {
       return fail("invalid", "not_open", flow);
     }
-    await store.throttle.reset(addressKey);
+    await store.throttle.reset(failureKey);
     await ctx.emit({
       type: "otp.verified",
       flowId: flow.id,

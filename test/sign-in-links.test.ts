@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { throttleKey } from "../src/email-otp.js";
+import { lockoutKey } from "../src/otp-keys.js";
 import {
   createHmacHasher,
   createIdentkit,
@@ -393,8 +393,12 @@ describe("sign-in links: inspect, cooldown and supersede", () => {
     const t = linkSetup();
     const email = newAddress();
     const { account } = await t.signIn(email);
-    const key = throttleKey("sign_in", await t.hasher.digest("address", email));
-    const rule = testConfig.emailOtp.addressLockout;
+    const key = lockoutKey(
+      "sign_in",
+      await t.hasher.digest("address", email),
+      await t.hasher.digest("otp-client-key", CLIENT),
+    );
+    const rule = testConfig.emailOtp.lockout;
     for (let i = 0; i <= rule.maxFailures; i += 1) {
       await t.store.throttle.reserve(key, t.clock.now(), rule);
     }

@@ -7,7 +7,7 @@ export const config = {
     codeTtlSeconds: 600,
     maxAttemptsPerCode: 5,
     resendCooldownSeconds: 30,
-    addressLockout: {
+    lockout: {
       maxFailures: 10,
       windowSeconds: 900,
       maxConsecutiveFailures: 100,

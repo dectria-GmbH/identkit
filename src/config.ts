@@ -70,7 +70,11 @@ export const identkitConfigSchema = z
         codeTtlSeconds: seconds(60, MAX_CODE_TTL_SECONDS),
         maxAttemptsPerCode: z.number().int().min(1).max(10),
         resendCooldownSeconds: seconds(1, 3600),
-        addressLockout: lockoutSchema,
+        /**
+         * Failed codes per address and requesting client for sign-in, per address for step-up.
+         * A success resets only that counter.
+         */
+        lockout: lockoutSchema,
       })
       .strict(),
     sessions: z

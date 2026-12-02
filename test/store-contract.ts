@@ -406,6 +406,33 @@ export function runStoreContract(
       expect(await store.otp.consume(f.id, T0)).toBe(false);
     });
 
+    it("throttle: resetPrefix resets the keys that start with the prefix, and only them", async () => {
+      const store = await factory();
+      const rule = {
+        maxFailures: 1,
+        windowSeconds: 900,
+        maxConsecutiveFailures: 1,
+        lockSeconds: 900,
+        maxLockSeconds: 900,
+      };
+      // `_` and `%` are pattern characters of LIKE; the prefix must match them literally.
+      const prefix = `${uid("thr")}_%:`;
+      const reset = [`${prefix}a`, `${prefix}b`, prefix];
+      const kept = [
+        prefix.slice(0, -1),
+        `${prefix.slice(0, -1)};a`,
+        `${prefix.slice(0, -3)}xx:a`,
+        `x${prefix}a`,
+      ];
+      for (const key of [...reset, ...kept]) {
+        await store.throttle.reserve(key, T0, rule);
+        expect((await store.throttle.reserve(key, T0, rule)).lockedNow, key).toBe(true);
+      }
+      await store.throttle.resetPrefix(prefix);
+      for (const key of reset) expect(await store.throttle.peek(key, T0), key).toBeNull();
+      for (const key of kept) expect(await store.throttle.peek(key, T0), key).not.toBeNull();
+    });
+
     it("throttle: locks after the limit, unlocks after the lock time, resets", async () => {
       const store = await factory();
       const key = uid("thr");

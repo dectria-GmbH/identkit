@@ -1,0 +1,24 @@
+/**
+ * Store keys of the e-mail code rules. Sign-in failures count per address and requesting
+ * client, so one client's wrong codes never lock another client out. Step-up failures count per
+ * address: the session is the client.
+ */
+
+/** The prefix of every sign-in failure counter of an address, one per client. */
+export function clientLockoutPrefix(addressDigest: string): string {
+  return `otp:sign_in:${addressDigest}:client:`;
+}
+
+/**
+ * The failure counter (`store.throttle`) of a code. A sign-in flow of a release before 0.6.0
+ * has no client digest and counts in the client bucket `none`.
+ */
+export function lockoutKey(
+  purpose: "sign_in" | "step_up",
+  addressDigest: string,
+  clientDigest: string | null,
+): string {
+  return purpose === "sign_in"
+    ? `${clientLockoutPrefix(addressDigest)}${clientDigest ?? "none"}`
+    : `otp:step_up:${addressDigest}`;
+}

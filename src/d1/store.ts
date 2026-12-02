@@ -117,6 +117,18 @@ function stringList(value: unknown): string[] {
   return parsed;
 }
 
+/**
+ * The least string after every string that starts with `prefix`, in byte order: the prefix with
+ * its last character raised by one. Only for a prefix that ends with an ASCII character.
+ */
+function prefixEnd(prefix: string): string {
+  const last = prefix.charCodeAt(prefix.length - 1);
+  if (Number.isNaN(last) || last >= 0x7f) {
+    throw new Error("a key prefix must end with an ASCII character");
+  }
+  return `${prefix.slice(0, -1)}${String.fromCharCode(last + 1)}`;
+}
+
 /** D1 binds an ArrayBuffer as a BLOB. A copy holds exactly the bytes of the view. */
 const blob = (bytes: Uint8Array): ArrayBuffer => new Uint8Array(bytes).buffer;
 
@@ -797,6 +809,15 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
       },
       async reset(key) {
         await run("DELETE FROM identkit_throttles WHERE key = ?1", key);
+      },
+      async resetPrefix(prefix) {
+        // SQLite compares text by its bytes (BINARY), so the range is exactly the keys that
+        // start with the prefix, and the primary key index serves it.
+        await run(
+          "DELETE FROM identkit_throttles WHERE key >= ?1 AND key < ?2",
+          prefix,
+          prefixEnd(prefix),
+        );
       },
     },
 

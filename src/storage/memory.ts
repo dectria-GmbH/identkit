@@ -269,6 +269,12 @@ export function createMemoryStore(): IdentkitStore {
         throttles.delete(key);
         return Promise.resolve();
       },
+      resetPrefix(prefix) {
+        for (const key of throttles.keys()) {
+          if (key.startsWith(prefix)) throttles.delete(key);
+        }
+        return Promise.resolve();
+      },
     },
     sessions: {
       insert(session) {

@@ -650,6 +650,11 @@ export interface IdentkitStore {
      * incomplete.
      */
     reset(key: string): Promise<void>;
+    /**
+     * `reset` of every key that starts with `prefix`, compared character by character (no
+     * collation, no pattern characters). identkit passes a prefix that ends with `:`.
+     */
+    resetPrefix(prefix: string): Promise<void>;
   };
   sessions: {
     insert(session: SessionRecord): Promise<void>;

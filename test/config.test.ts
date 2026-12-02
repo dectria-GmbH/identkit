@@ -18,7 +18,7 @@ describe("configuration", () => {
       ["emailOtp", "codeTtlSeconds"],
       ["emailOtp", "maxAttemptsPerCode"],
       ["emailOtp", "resendCooldownSeconds"],
-      ["emailOtp", "addressLockout"],
+      ["emailOtp", "lockout"],
       ["sessions", "idleTimeoutSeconds"],
       ["sessions", "absoluteTimeoutSeconds"],
       ["sessions", "pendingTimeoutSeconds"],
@@ -42,14 +42,14 @@ describe("configuration", () => {
   });
 
   it("requires the consecutive-failure limit: at most 100, at least the window limit", () => {
-    for (const section of ["addressLockout", "lockout"] as const) {
+    for (const section of ["emailOtp", "totp"] as const) {
       const missing = structuredClone(testConfig);
-      const rules = section === "lockout" ? missing.totp.lockout : missing.emailOtp.addressLockout;
+      const rules = missing[section].lockout;
       delete (rules as Partial<typeof rules>).maxConsecutiveFailures;
       expect(() => parseConfig(missing), `${section} missing`).toThrow();
       for (const value of [101, 9, 0]) {
         const config = structuredClone(testConfig);
-        const target = section === "lockout" ? config.totp.lockout : config.emailOtp.addressLockout;
+        const target = config[section].lockout;
         target.maxConsecutiveFailures = value;
         expect(() => parseConfig(config), `${section}=${value}`).toThrow();
       }

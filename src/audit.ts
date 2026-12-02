@@ -24,6 +24,7 @@ export type AuditEventType =
   | "otp.verified"
   | "otp.verify_failed"
   | "otp.locked"
+  | "otp.client_locked"
   | "address.locked"
   | "lockout.released"
   | "account.created"
@@ -110,6 +111,11 @@ export interface AuditEvent {
   verificationId?: string;
   challengeId?: string;
   addressDigest?: string;
+  /**
+   * E-mail sign-in events: keyed hash of the caller's `clientKey`, never the key. `none` for a
+   * flow of a release before 0.6.0.
+   */
+  clientDigest?: string;
   purpose?: string;
   method?: string;
   reason?: string;

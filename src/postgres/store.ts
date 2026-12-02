@@ -736,6 +736,11 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
       async reset(key) {
         await db.deleteFrom("identkit_throttles").where("key", "=", key).execute();
       },
+      async resetPrefix(prefix) {
+        // starts_with compares characters; a range or LIKE on the key would follow the
+        // database collation or need an escape. An unlock is rare, so a scan is fine.
+        await sql`DELETE FROM identkit_throttles WHERE starts_with(key, ${prefix})`.execute(db);
+      },
     },
 
     sessions: {

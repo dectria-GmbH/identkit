@@ -83,10 +83,10 @@ describe("e-mail code sign-in", () => {
     expect(flow?.attempts).toBe(testConfig.emailOtp.maxAttemptsPerCode);
   });
 
-  it("rule: address lockout - locks the address after the configured failures across flows", async () => {
+  it("rule: client lockout - locks the address for the client after the configured failures across its flows", async () => {
     const t = setup();
     const email = "person@example.org";
-    const { maxFailures } = testConfig.emailOtp.addressLockout;
+    const { maxFailures } = testConfig.emailOtp.lockout;
     let failures = 0;
     let last;
     while (failures <= maxFailures) {
@@ -102,19 +102,26 @@ describe("e-mail code sign-in", () => {
       t.clock.advanceSeconds(testConfig.emailOtp.resendCooldownSeconds);
     }
     expect(last).toEqual({ status: "failed", reason: "locked" });
-    expect(t.audit.ofType("address.locked")).toHaveLength(1);
-    // While locked, no new code goes out, for this address.
+    expect(t.audit.ofType("otp.client_locked")).toMatchObject([
+      {
+        addressDigest: await t.hasher.digest("address", email),
+        purpose: "sign_in",
+        clientDigest: await t.hasher.digest("otp-client-key", CLIENT),
+      },
+    ]);
+    expect(t.audit.ofType("address.locked")).toEqual([]);
+    // While locked, no new code goes out to this address for this client.
     const blocked = await t.ik.emailSignIn.requestCode({ email, clientKey: CLIENT });
     expect(blocked.status).toBe("locked");
     // After the lock time, sign-in works again.
-    t.clock.advanceSeconds(testConfig.emailOtp.addressLockout.lockSeconds);
+    t.clock.advanceSeconds(testConfig.emailOtp.lockout.lockSeconds);
     expect((await t.signIn(email)).status).toBe("signed_in");
   });
 
-  it("rule: address lockout - each further lock lasts twice as long until a success", async () => {
+  it("rule: client lockout - each further lock lasts twice as long until a success", async () => {
     const t = setup();
     const email = "person@example.org";
-    const { maxFailures, lockSeconds } = testConfig.emailOtp.addressLockout;
+    const { maxFailures, lockSeconds } = testConfig.emailOtp.lockout;
     async function failUntilLocked() {
       let failures = 0;
       while (failures <= maxFailures) {
@@ -147,11 +154,11 @@ describe("e-mail code sign-in", () => {
     expect((await t.ik.emailSignIn.requestCode({ email, clientKey: CLIENT })).status).toBe("sent");
   });
 
-  it("rule: address lockout - an attacker who stays at the window limit is locked at the consecutive limit", async () => {
+  it("rule: client lockout - an attacker who stays at the window limit is locked at the consecutive limit", async () => {
     const t = setup();
     const email = "victim@example.org";
     const { maxFailures, windowSeconds, maxConsecutiveFailures, lockSeconds } =
-      testConfig.emailOtp.addressLockout;
+      testConfig.emailOtp.lockout;
     const compared = () =>
       t.audit.ofType("otp.verify_failed").filter((e) => e.reason === "wrong_code").length;
     const end = t.clock.now().getTime() + 86_400_000;
@@ -175,7 +182,7 @@ describe("e-mail code sign-in", () => {
         ) {
           await t.ik.emailSignIn.verifyCode({ flowId: requested.flowId, code: otherCode(code) });
           inWindow += 1;
-          if (comparedAtFirstLock === null && t.audit.ofType("address.locked").length > 0) {
+          if (comparedAtFirstLock === null && t.audit.ofType("otp.client_locked").length > 0) {
             comparedAtFirstLock = compared();
           }
         }
@@ -192,11 +199,11 @@ describe("e-mail code sign-in", () => {
     expect(compared()).toBe(maxConsecutiveFailures + 6);
   });
 
-  it("rule: address lockout - an operator unlock lets the owner sign in while the attacker's lock runs", async () => {
+  it("rule: client lockout - an operator unlock clears the lock of the client", async () => {
     const t = setup();
     const email = "victim@example.org";
     const owner = await t.signIn(email);
-    const { maxFailures } = testConfig.emailOtp.addressLockout;
+    const { maxFailures } = testConfig.emailOtp.lockout;
     async function attack(target: string) {
       let failures = 0;
       while (failures <= maxFailures) {
@@ -231,10 +238,37 @@ describe("e-mail code sign-in", () => {
     expect((await t.signIn("newcomer@example.org")).status).toBe("signed_in");
   });
 
+  it("rule: client lockout - one client's wrong codes up to and past its lock leave another client's codes working", async () => {
+    const t = setup();
+    const email = "victim@example.org";
+    const { maxFailures } = testConfig.emailOtp.lockout;
+    const attacker = "203.0.113.66";
+    let failures = 0;
+    while (failures <= maxFailures + 3) {
+      t.clock.advanceSeconds(testConfig.emailOtp.resendCooldownSeconds);
+      const requested = await t.ik.emailSignIn.requestCode({ email, clientKey: attacker });
+      if (requested.status !== "sent") break;
+      const code = t.mail.last()?.code ?? "";
+      for (let i = 0; i < testConfig.emailOtp.maxAttemptsPerCode - 1; i += 1) {
+        await t.ik.emailSignIn.verifyCode({ flowId: requested.flowId, code: otherCode(code) });
+        failures += 1;
+      }
+    }
+    expect(t.audit.ofType("otp.client_locked")).toHaveLength(1);
+    t.clock.advanceSeconds(testConfig.emailOtp.resendCooldownSeconds);
+    expect((await t.ik.emailSignIn.requestCode({ email, clientKey: attacker })).status).toBe(
+      "locked",
+    );
+    // The owner's client is not locked: its request goes out and its code signs in.
+    t.clock.advanceSeconds(testConfig.emailOtp.resendCooldownSeconds);
+    const owner = await t.codeFor(email);
+    expect((await t.ik.emailSignIn.verifyCode(owner)).status).toBe("signed_in");
+  });
+
   it("rule: address lockout - sign-in and step-up failures are counted apart", async () => {
     const t = setup();
     const session = await t.signIn("person@example.org");
-    const { maxFailures } = testConfig.emailOtp.addressLockout;
+    const { maxFailures } = testConfig.emailOtp.lockout;
     let failures = 0;
     while (failures <= maxFailures) {
       t.clock.advanceSeconds(testConfig.emailOtp.resendCooldownSeconds);
