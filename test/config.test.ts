@@ -14,6 +14,7 @@ describe("configuration", () => {
 
   it("has no hidden defaults: every time and limit value is required", () => {
     const paths: [string, string][] = [
+      ["emailOtp", "code"],
       ["emailOtp", "codeTtlSeconds"],
       ["emailOtp", "maxAttemptsPerCode"],
       ["emailOtp", "resendCooldownSeconds"],

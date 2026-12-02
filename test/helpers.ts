@@ -16,6 +16,7 @@ import {
   type SendLimitOptions,
   type SignInPolicy,
 } from "../src/index.js";
+import type { CodeFormat } from "../src/otp-code.js";
 import type { SecretSealer } from "../src/sealer.js";
 import type { IdentkitStore } from "../src/storage/types.js";
 import {
@@ -35,6 +36,7 @@ export const RP_ID = "portal.example";
 /** Example values for tests. See the README for which values are assumptions. */
 export const testConfig = {
   emailOtp: {
+    code: { alphabet: "digits", length: 8 } as CodeFormat,
     codeTtlSeconds: 600,
     maxAttemptsPerCode: 5,
     resendCooldownSeconds: 30,
@@ -223,9 +225,10 @@ export function setup(options: SetupOptions = {}) {
   };
 }
 
-/** A code from the same alphabet that differs from `code`. */
+/** A code of the same length and alphabet that differs from `code`. */
 export function otherCode(code: string): string {
-  return code === "000000" ? "000001" : "000000";
+  const zeros = "0".repeat(code.length);
+  return code === zeros ? `${zeros.slice(1)}1` : zeros;
 }
 
 /** E-mail code first, then a second factor (passkey or TOTP) if the account has one. */

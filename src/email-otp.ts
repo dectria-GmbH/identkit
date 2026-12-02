@@ -1,8 +1,9 @@
 import { addSeconds, secondsUntil } from "./clock.js";
 import type { Context } from "./context.js";
-import { digestsEqual, randomId, randomNumericCode, randomToken, OTP_DIGITS } from "./crypto.js";
+import { digestsEqual, randomId, randomToken } from "./crypto.js";
 import { normalizeEmail } from "./email.js";
 import { MethodNotAllowedError, NotConfiguredError } from "./errors.js";
+import { codeNormalizer, randomCode } from "./otp-code.js";
 import type { OtpFlowRecord, OtpPurpose } from "./storage/types.js";
 
 export type RequestCodeResult =
@@ -21,7 +22,6 @@ export type CodePurpose = Exclude<OtpPurpose, "sign_in_link">;
 export const throttleKey = (purpose: CodePurpose, addressDigest: string) =>
   `otp:${purpose}:${addressDigest}`;
 
-const CODE_PATTERN = new RegExp(`^[0-9]{${OTP_DIGITS}}$`);
 const FLOW_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
@@ -120,6 +120,7 @@ async function trySend(send: () => Promise<void>): Promise<boolean> {
 export function createOtpEngine(ctx: Context): OtpEngine {
   const { config, store, hasher, clock, mail } = ctx;
   const rules = config.emailOtp;
+  const normalizeCode = codeNormalizer(rules.code);
 
   const codeDigest = (flow: FlowBase, code: string) =>
     hasher.digest(
@@ -251,7 +252,7 @@ export function createOtpEngine(ctx: Context): OtpEngine {
         maxAttempts: rules.maxAttemptsPerCode,
         deliver: input.gate === "sign_in" ? input.deliver : undefined,
         // A flow without a mail stores the digest of a random 256-bit value: no code verifies it.
-        newSecret: (mailed) => (mailed ? randomNumericCode() : randomToken()),
+        newSecret: (mailed) => (mailed ? randomCode(rules.code) : randomToken()),
         digest: codeDigest,
         send: (flow, code, expiresInMinutes) =>
           mail.sendCode({ to: email, code, purpose, expiresInMinutes }),
@@ -265,7 +266,7 @@ export function createOtpEngine(ctx: Context): OtpEngine {
 
   async function issueLink(input: IssueLinkInput): Promise<IssueLinkResult> {
     const { email, addressDigest } = await address(input.email);
-    // No address lock: a 6-digit code can be guessed, a 256-bit link cannot.
+    // No address lock: a code can be guessed, a 256-bit link cannot.
     const issued = await issueFlow(
       {
         purpose: "sign_in_link",
@@ -295,8 +296,7 @@ export function createOtpEngine(ctx: Context): OtpEngine {
     purpose: CodePurpose;
     sessionId: string | null;
   }): Promise<CheckCodeResult> {
-    const code: unknown = input.code;
-    const codeIsWellFormed = typeof code === "string" && CODE_PATTERN.test(code);
+    const code = normalizeCode(input.code);
     const flow =
       typeof input.flowId === "string" && FLOW_ID_PATTERN.test(input.flowId)
         ? await store.otp.findById(input.flowId)
@@ -306,10 +306,10 @@ export function createOtpEngine(ctx: Context): OtpEngine {
       !flow ||
       flow.purpose !== input.purpose ||
       flow.sessionId !== input.sessionId ||
-      !codeIsWellFormed
+      code === null
     ) {
       // Same hashing work as a real comparison, then the same failure as a wrong code.
-      await hasher.digest("otp-code", `unknown\u0000${typeof code === "string" ? code : ""}`);
+      await hasher.digest("otp-code", `unknown\u0000${code ?? ""}`);
       return fail("invalid", flow ? "flow_mismatch" : "unknown_flow", flow);
     }
 
@@ -338,7 +338,7 @@ export function createOtpEngine(ctx: Context): OtpEngine {
       return fail("locked", "address_locked", flow);
     }
 
-    const matches = digestsEqual(await codeDigest(flow, input.code), flow.codeDigest);
+    const matches = digestsEqual(await codeDigest(flow, code), flow.codeDigest);
     if (!matches) {
       const lastAttempt = attempt.attempts >= flow.maxAttempts;
       const failure = await fail(lastAttempt ? "locked" : "invalid", "wrong_code", flow);

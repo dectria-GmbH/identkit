@@ -3,6 +3,7 @@ export const ORIGIN = "https://portal.example";
 
 export const config = {
   emailOtp: {
+    code: { alphabet: "digits", length: 8 },
     codeTtlSeconds: 600,
     maxAttemptsPerCode: 5,
     resendCooldownSeconds: 30,

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { codeFormatSchema } from "./otp-code.js";
 
 /**
  * Upper bound for the lifetime of a one-time code. NIST SP 800-63B-4 and OWASP ASVS 5.0.0
@@ -64,6 +65,8 @@ export const identkitConfigSchema = z
   .object({
     emailOtp: z
       .object({
+        /** Alphabet and length of sign-in and step-up codes. */
+        code: codeFormatSchema,
         codeTtlSeconds: seconds(60, MAX_CODE_TTL_SECONDS),
         maxAttemptsPerCode: z.number().int().min(1).max(10),
         resendCooldownSeconds: seconds(1, 3600),

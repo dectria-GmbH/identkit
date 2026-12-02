@@ -297,7 +297,7 @@ describe("rule: no account enumeration with signInMailRecipients known", () => {
     if (answer.status !== "sent") throw new Error("not sent");
     await t.mail.runDeferred();
     const code = t.mail.last()?.code ?? "";
-    expect(code).toMatch(/^[0-9]{6}$/);
+    expect(code).toMatch(/^[0-9]{8}$/);
     expect(
       (await t.ik.emailSignIn.verifyCode({ flowId: answer.flowId, code: otherCode(code) })).status,
     ).toBe("failed");
@@ -317,7 +317,7 @@ describe("rule: no account enumeration with signInMailRecipients known", () => {
     await t.ik.emailSignIn.requestCode({ email: ACTIVE });
     await t.mail.runDeferred();
     const serialized = JSON.stringify(t.audit.events);
-    expect(code).toMatch(/^[0-9]{6}$/);
+    expect(code).toMatch(/^[0-9]{8}$/);
     expect(serialized).not.toContain(code);
     for (const email of KINDS) expect(serialized).not.toContain(email);
     expect(t.audit.ofType("otp.send_failed")).toHaveLength(1);

@@ -4,7 +4,6 @@ import {
   importHmacKey,
   lazyKey,
   randomBytes,
-  randomInt,
   toBase64Url,
   toHex,
   utf8,
@@ -81,15 +80,6 @@ const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 /** True if the value has the shape of a token from `randomToken`. */
 export function isTokenShaped(value: unknown): value is string {
   return typeof value === "string" && TOKEN_PATTERN.test(value);
-}
-
-export const OTP_DIGITS = 6;
-
-/** A uniformly random numeric one-time code with `OTP_DIGITS` digits. */
-export function randomNumericCode(): string {
-  return randomInt(0, 10 ** OTP_DIGITS)
-    .toString()
-    .padStart(OTP_DIGITS, "0");
 }
 
 /** Constant-time comparison of two hex digests. Different lengths compare unequal. */

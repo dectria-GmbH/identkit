@@ -33,7 +33,7 @@ describe("e-mail code sign-in", () => {
       "purpose",
       "to",
     ]);
-    expect(message?.code).toMatch(/^[0-9]{6}$/);
+    expect(message?.code).toMatch(/^[0-9]{8}$/);
     expect(message?.expiresInMinutes).toBe(10);
   });
 
