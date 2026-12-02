@@ -209,6 +209,30 @@ describe("d1", { timeout: 30_000 }, () => {
     }
   }, 60_000);
 
+  it("migrations: 0009 keeps the open flows of the earlier schema, which read as clientDigest null", async () => {
+    const { db, stop } = await startLocalD1();
+    try {
+      const earlier = D1_MIGRATIONS.filter((m) => m.name < "0009_");
+      expect(earlier.map((m) => m.name)).toContain("0008_invitations.sql");
+      await migrateIdentkitD1(db, { migrations: earlier });
+      await db
+        .prepare(
+          `INSERT INTO identkit_otp_flows (id, purpose, email, address_digest, session_id,
+             code_digest, created_at, expires_at, attempts, max_attempts)
+           VALUES ('old-flow', 'sign_in', 'old@example.org', 'old-addr', NULL, 'digest', ?1, ?2,
+             0, 5)`,
+        )
+        .bind(T0.getTime(), addSeconds(T0, 600).getTime())
+        .run();
+      expect(await migrateIdentkitD1(db)).toEqual(["0009_otp_client.sql"]);
+      const flow = await createD1Store(db).otp.findById("old-flow");
+      expect(flow).toMatchObject({ id: "old-flow", clientDigest: null, consumedAt: null });
+      expect((await createD1Store(db).otp.reserveAttempt("old-flow", T0)).status).toBe("reserved");
+    } finally {
+      await stop();
+    }
+  }, 60_000);
+
   it("migrations: a failing migration rolls back, also its record", async () => {
     const { db, stop } = await startLocalD1();
     try {

@@ -14,7 +14,14 @@ import {
   createRecordingMailSender,
   createTestSealer,
 } from "../src/testing/index.js";
-import { emailFirstPolicy, setup, testConfig, tracingStore, type SetupOptions } from "./helpers.js";
+import {
+  emailFirstPolicy,
+  setup,
+  testConfig,
+  tracingStore,
+  type SetupOptions,
+  CLIENT,
+} from "./helpers.js";
 import { invitationSetup, newAddress, withWrongSecret } from "./invitation-helpers.js";
 
 const TOKEN = /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/;
@@ -24,7 +31,7 @@ const COOLDOWN = testConfig.emailOtp.resendCooldownSeconds;
 function linkSetup(options: SetupOptions = {}) {
   const t = setup({ signInLinks: {}, ...options });
   async function linkFor(email: string) {
-    const requested = await t.ik.emailSignIn.requestLink({ email });
+    const requested = await t.ik.emailSignIn.requestLink({ email, clientKey: CLIENT });
     if (requested.status !== "sent") throw new Error(`not sent: ${requested.status}`);
     const sent = t.mail.links.at(-1);
     if (!sent || sent.to !== email) throw new Error("no link mail");
@@ -62,9 +69,9 @@ const failedInvalid = { status: "failed", reason: "invalid" };
 describe("sign-in links: configuration", () => {
   it("every link call throws NotConfiguredError without the option", async () => {
     const { ik } = setup();
-    await expect(ik.emailSignIn.requestLink({ email: newAddress() })).rejects.toThrow(
-      NotConfiguredError,
-    );
+    await expect(
+      ik.emailSignIn.requestLink({ email: newAddress(), clientKey: CLIENT }),
+    ).rejects.toThrow(NotConfiguredError);
     await expect(ik.emailSignIn.inspectLink("x")).rejects.toThrow(NotConfiguredError);
     await expect(ik.emailSignIn.redeemLink({ token: "x" })).rejects.toThrow(NotConfiguredError);
   });
@@ -93,9 +100,9 @@ describe("sign-in links: configuration", () => {
     const t = linkSetup();
     const { token } = await t.linkFor(newAddress());
     t.policy.current = { ...emailFirstPolicy, signInMethods: ["passkey"] };
-    await expect(t.ik.emailSignIn.requestLink({ email: newAddress() })).rejects.toThrow(
-      "method not allowed",
-    );
+    await expect(
+      t.ik.emailSignIn.requestLink({ email: newAddress(), clientKey: CLIENT }),
+    ).rejects.toThrow("method not allowed");
     await expect(t.ik.emailSignIn.inspectLink(token)).rejects.toThrow("method not allowed");
     await expect(t.ik.emailSignIn.redeemLink({ token })).rejects.toThrow("method not allowed");
   });
@@ -210,7 +217,7 @@ describe("sign-in links: request and redeem", () => {
   it("malformed tokens, unknown ids and code flows answer invalid", async () => {
     const t = linkSetup();
     const { token } = await t.linkFor(newAddress());
-    const code = await t.ik.emailSignIn.requestCode({ email: newAddress() });
+    const code = await t.ik.emailSignIn.requestCode({ email: newAddress(), clientKey: CLIENT });
     if (code.status !== "sent") throw new Error(code.status);
     const secret = token.split(".")[1] ?? "";
     for (const value of [
@@ -274,7 +281,7 @@ describe("sign-in links: request and redeem", () => {
     });
     const { invitation, email } = await t.invite();
     t.clock.advanceSeconds(COOLDOWN);
-    await t.ik.emailSignIn.requestLink({ email });
+    await t.ik.emailSignIn.requestLink({ email, clientKey: CLIENT });
     const sent = t.mail.links.at(-1);
     if (sent?.to !== email) throw new Error("no link mail");
     expect(await t.ik.emailSignIn.redeemLink({ token: sent.token })).toMatchObject({
@@ -347,8 +354,8 @@ describe("sign-in links: inspect, cooldown and supersede", () => {
   it("a link request inside the cooldown of a code request answers cooldown", async () => {
     const t = linkSetup();
     const email = newAddress();
-    await t.ik.emailSignIn.requestCode({ email });
-    expect(await t.ik.emailSignIn.requestLink({ email })).toEqual({
+    await t.ik.emailSignIn.requestCode({ email, clientKey: CLIENT });
+    expect(await t.ik.emailSignIn.requestLink({ email, clientKey: CLIENT })).toEqual({
       status: "cooldown",
       retryAfterSeconds: COOLDOWN,
     });
@@ -392,7 +399,9 @@ describe("sign-in links: inspect, cooldown and supersede", () => {
       await t.store.throttle.reserve(key, t.clock.now(), rule);
     }
     t.clock.advanceSeconds(COOLDOWN);
-    expect(await t.ik.emailSignIn.requestCode({ email })).toMatchObject({ status: "locked" });
+    expect(await t.ik.emailSignIn.requestCode({ email, clientKey: CLIENT })).toMatchObject({
+      status: "locked",
+    });
     const locked = await t.linkFor(email);
     expect(await t.ik.emailSignIn.redeemLink({ token: locked.token })).toMatchObject({
       status: "signed_in",
@@ -464,7 +473,9 @@ describe("sign-in links: recipient policy known and audit", () => {
     const traces = [];
     for (const email of Object.values(kinds)) {
       calls.length = 0;
-      expect(await t.ik.emailSignIn.requestLink({ email })).toMatchObject({ status: "sent" });
+      expect(await t.ik.emailSignIn.requestLink({ email, clientKey: CLIENT })).toMatchObject({
+        status: "sent",
+      });
       traces.push([...calls]);
     }
     expect(traces[0]).toContain("accounts.findByEmail");
@@ -478,7 +489,7 @@ describe("sign-in links: recipient policy known and audit", () => {
   it("known recipients: an unknown address gets no link mail and no account", async () => {
     const t = linkSetup({ policy: knownPolicy });
     const email = newAddress();
-    await t.ik.emailSignIn.requestLink({ email });
+    await t.ik.emailSignIn.requestLink({ email, clientKey: CLIENT });
     expect(t.mail.links).toHaveLength(0);
     expect(t.audit.ofType("otp.send_refused")).toEqual([
       expect.objectContaining({ purpose: "sign_in_link", reason: "not_eligible" }),

@@ -6,12 +6,16 @@
  * Each run creates its own schema and drops it at the end.
  */
 import { randomBytes } from "node:crypto";
+import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   createPostgresStore,
   migrateIdentkit,
+  MIGRATIONS_DIR,
   type IdentkitDatabase,
 } from "../../src/postgres/index.js";
 import type {
@@ -269,6 +273,7 @@ describe.skipIf(!url)("postgresql", () => {
       "0009_window_counts.sql",
       "0010_invitations_and_sign_in_links.sql",
       "0011_validate_otp_purpose.sql",
+      "0012_otp_client.sql",
     ]);
     expect(await migrateIdentkit(db)).toEqual([]);
     store = createPostgresStore(db);
@@ -283,6 +288,51 @@ describe.skipIf(!url)("postgresql", () => {
 
   runStoreContract("postgresql", () => requireStore());
   runStoreFlows("postgresql", requireStore);
+
+  it("migrations: 0012 keeps the open flows of the earlier schema, which read as clientDigest null", async () => {
+    if (!url) throw new Error("no DATABASE_URL");
+    const upgradeSchema = `identkit_upgrade_${tag()}`;
+    const earlier = await mkdtemp(join(tmpdir(), "identkit-migrations-"));
+    const admin = new pg.Client({ connectionString: url });
+    await admin.connect();
+    await admin.query(`CREATE SCHEMA ${upgradeSchema}`);
+    const upgradeDb = new Kysely<IdentkitDatabase>({
+      dialect: new PostgresDialect({
+        pool: new pg.Pool({
+          connectionString: url,
+          max: 2,
+          options: `-c search_path=${upgradeSchema}`,
+        }),
+      }),
+    });
+    try {
+      for (const name of (await readdir(MIGRATIONS_DIR)).filter((n) => n < "0012_")) {
+        await copyFile(join(MIGRATIONS_DIR, name), join(earlier, name));
+      }
+      expect(await migrateIdentkit(upgradeDb, { directory: earlier })).toContain(
+        "0011_validate_otp_purpose.sql",
+      );
+      const createdAt = new Date("2030-01-01T00:00:00.000Z");
+      const expiresAt = new Date("2030-01-01T00:10:00.000Z");
+      await sql`INSERT INTO identkit_otp_flows (id, purpose, email, address_digest, session_id,
+          code_digest, created_at, expires_at, attempts, max_attempts)
+        VALUES ('old-flow', 'sign_in', 'old@example.org', 'old-addr', NULL, 'digest',
+          ${createdAt}, ${expiresAt}, 0, 5)`.execute(upgradeDb);
+      expect(await migrateIdentkit(upgradeDb)).toEqual(["0012_otp_client.sql"]);
+      const upgraded = createPostgresStore(upgradeDb);
+      expect(await upgraded.otp.findById("old-flow")).toMatchObject({
+        id: "old-flow",
+        clientDigest: null,
+        consumedAt: null,
+      });
+      expect((await upgraded.otp.reserveAttempt("old-flow", createdAt)).status).toBe("reserved");
+    } finally {
+      await upgradeDb.destroy();
+      await admin.query(`DROP SCHEMA ${upgradeSchema} CASCADE`);
+      await admin.end();
+      await rm(earlier, { recursive: true, force: true });
+    }
+  });
 
   it("deleting an account row removes its device sessions", async () => {
     if (!db) throw new Error("database not initialised");

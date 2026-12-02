@@ -38,14 +38,19 @@ export type Delivery = (address: {
  * (`<gate>:<address digest>`).
  */
 export type IssueCodeInput =
-  /** Sign-in code: no session; `deliver` with the recipient policy `known`. */
-  | { gate: "sign_in"; email: string; deliver?: Delivery }
+  /**
+   * Sign-in code: no session. `clientDigest` is the keyed hash of the caller's `clientKey`;
+   * `deliver` with the recipient policy `known`.
+   */
+  | { gate: "sign_in"; email: string; clientDigest: string; deliver?: Delivery }
   /** Step-up code: bound to the live session. */
   | { gate: "step_up"; email: string; sessionId: string };
 
 /** A sign-in link to issue: single use, no address lock, the cooldown of the sign-in code. */
 export interface IssueLinkInput {
   email: string;
+  /** The keyed hash of the caller's `clientKey`. */
+  clientDigest: string;
   ttlSeconds: number;
   /** With the recipient policy `known`. */
   deliver?: Delivery;
@@ -89,6 +94,7 @@ interface FlowSpec {
   email: string;
   addressDigest: string;
   sessionId: string | null;
+  clientDigest: string | null;
   ttlSeconds: number;
   maxAttempts: number;
   deliver: Delivery | undefined;
@@ -210,6 +216,7 @@ export function createOtpEngine(ctx: Context): OtpEngine {
     const flow: OtpFlowRecord = {
       ...base,
       email: spec.email,
+      clientDigest: spec.clientDigest,
       codeDigest: await spec.digest(base, secret),
       createdAt: now,
       expiresAt: addSeconds(now, spec.ttlSeconds),
@@ -248,6 +255,7 @@ export function createOtpEngine(ctx: Context): OtpEngine {
         email,
         addressDigest,
         sessionId: input.gate === "step_up" ? input.sessionId : null,
+        clientDigest: input.gate === "sign_in" ? input.clientDigest : null,
         ttlSeconds: rules.codeTtlSeconds,
         maxAttempts: rules.maxAttemptsPerCode,
         deliver: input.gate === "sign_in" ? input.deliver : undefined,
@@ -274,6 +282,7 @@ export function createOtpEngine(ctx: Context): OtpEngine {
         email,
         addressDigest,
         sessionId: null,
+        clientDigest: input.clientDigest,
         ttlSeconds: input.ttlSeconds,
         // The attempt counter counts redemptions, so one makes the link single use.
         maxAttempts: 1,

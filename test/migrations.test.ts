@@ -176,4 +176,11 @@ describe("migrations", () => {
       "ALTER TABLE identkit_otp_flows VALIDATE CONSTRAINT identkit_otp_flows_purpose_check",
     ]);
   });
+
+  it("adds the client digest of a flow as a nullable column only", () => {
+    const text = readFileSync(join(MIGRATIONS_DIR, "0012_otp_client.sql"), "utf8");
+    expect(splitStatements(text)).toEqual([
+      "ALTER TABLE identkit_otp_flows ADD COLUMN client_digest text",
+    ]);
+  });
 });

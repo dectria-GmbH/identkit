@@ -147,8 +147,8 @@ export interface IdentkitOptions {
   /**
    * Limits on the mails identkit sends. Every value has a default: sign-in mails are limited to
    * 30 per `clientKey` per 15 minutes. Needs a store with `windowCounts` while a limit is on;
-   * `createIdentkit` throws `NotConfiguredError("store.windowCounts")` if it is missing, also if
-   * no call passes a `clientKey`, and `InvalidArgumentError` for invalid options.
+   * `createIdentkit` throws `NotConfiguredError("store.windowCounts")` if it is missing, and
+   * `InvalidArgumentError` for invalid options.
    *
    * Apply the migrations (PostgreSQL 0009, D1 0007) before you deploy this release.
    */

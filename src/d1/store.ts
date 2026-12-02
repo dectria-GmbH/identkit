@@ -396,6 +396,7 @@ const toFlow = (r: Row): OtpFlowRecord => ({
   email: text(r["email"]),
   addressDigest: text(r["address_digest"]),
   sessionId: textOrNull(r["session_id"]),
+  clientDigest: textOrNull(r["client_digest"]),
   codeDigest: text(r["code_digest"]),
   createdAt: date(r["created_at"]),
   expiresAt: date(r["expires_at"]),
@@ -675,8 +676,8 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
         await run(
           `INSERT INTO identkit_otp_flows (id, purpose, email, address_digest, session_id,
              code_digest, created_at, expires_at, attempts, max_attempts, consumed_at,
-             superseded_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
+             superseded_at, client_digest)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`,
           f.id,
           f.purpose,
           f.email,
@@ -689,6 +690,7 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
           f.maxAttempts,
           msOrNull(f.consumedAt),
           msOrNull(f.supersededAt),
+          f.clientDigest,
         );
       },
       async findById(id) {

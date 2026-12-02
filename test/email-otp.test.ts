@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createMemoryStore, InvalidEmailError, MethodNotAllowedError } from "../src/index.js";
 import type { IdentkitStore } from "../src/storage/types.js";
-import { otherCode, setup, testConfig, tracingStore } from "./helpers.js";
+import { otherCode, setup, testConfig, tracingStore, CLIENT } from "./helpers.js";
 
 describe("e-mail code sign-in", () => {
   it("signs in with the mailed code and creates the account on first sign-in", async () => {
@@ -104,7 +104,7 @@ describe("e-mail code sign-in", () => {
     expect(last).toEqual({ status: "failed", reason: "locked" });
     expect(t.audit.ofType("address.locked")).toHaveLength(1);
     // While locked, no new code goes out, for this address.
-    const blocked = await t.ik.emailSignIn.requestCode({ email });
+    const blocked = await t.ik.emailSignIn.requestCode({ email, clientKey: CLIENT });
     expect(blocked.status).toBe("locked");
     // After the lock time, sign-in works again.
     t.clock.advanceSeconds(testConfig.emailOtp.addressLockout.lockSeconds);
@@ -135,14 +135,16 @@ describe("e-mail code sign-in", () => {
     await failUntilLocked();
     // Second lock: twice the base lock time.
     t.clock.advanceSeconds(lockSeconds);
-    expect((await t.ik.emailSignIn.requestCode({ email })).status).toBe("locked");
+    expect((await t.ik.emailSignIn.requestCode({ email, clientKey: CLIENT })).status).toBe(
+      "locked",
+    );
     t.clock.advanceSeconds(lockSeconds);
     expect((await t.signIn(email)).status).toBe("signed_in");
     // The success reset the count: the next lock is back to the base time.
     t.clock.advanceSeconds(testConfig.emailOtp.resendCooldownSeconds);
     await failUntilLocked();
     t.clock.advanceSeconds(lockSeconds);
-    expect((await t.ik.emailSignIn.requestCode({ email })).status).toBe("sent");
+    expect((await t.ik.emailSignIn.requestCode({ email, clientKey: CLIENT })).status).toBe("sent");
   });
 
   it("rule: address lockout - an attacker who stays at the window limit is locked at the consecutive limit", async () => {
@@ -159,7 +161,7 @@ describe("e-mail code sign-in", () => {
       const windowStart = t.clock.now().getTime();
       let inWindow = 0;
       while (inWindow < maxFailures) {
-        const requested = await t.ik.emailSignIn.requestCode({ email });
+        const requested = await t.ik.emailSignIn.requestCode({ email, clientKey: CLIENT });
         if (requested.status === "locked") {
           t.clock.advanceSeconds(requested.retryAfterSeconds);
           break;
@@ -210,7 +212,9 @@ describe("e-mail code sign-in", () => {
         }
       }
       t.clock.advanceSeconds(testConfig.emailOtp.resendCooldownSeconds);
-      expect((await t.ik.emailSignIn.requestCode({ email: target })).status).toBe("locked");
+      expect(
+        (await t.ik.emailSignIn.requestCode({ email: target, clientKey: CLIENT })).status,
+      ).toBe("locked");
     }
 
     await attack(email);
@@ -252,22 +256,27 @@ describe("e-mail code sign-in", () => {
       await t.ik.sessions.validate(session.token);
     }
     expect((await t.ik.stepUp.requestEmailCode(session.token)).status).toBe("locked");
-    expect((await t.ik.emailSignIn.requestCode({ email: "person@example.org" })).status).toBe(
-      "sent",
-    );
+    expect(
+      (await t.ik.emailSignIn.requestCode({ email: "person@example.org", clientKey: CLIENT }))
+        .status,
+    ).toBe("sent");
   });
 
   it("rule: resend cooldown - refuses a second code inside the cooldown", async () => {
     const t = setup();
     await t.codeFor("person@example.org");
     t.clock.advanceSeconds(testConfig.emailOtp.resendCooldownSeconds - 1);
-    const second = await t.ik.emailSignIn.requestCode({ email: "person@example.org" });
+    const second = await t.ik.emailSignIn.requestCode({
+      email: "person@example.org",
+      clientKey: CLIENT,
+    });
     expect(second).toEqual({ status: "cooldown", retryAfterSeconds: 1 });
     expect(t.mail.sent).toHaveLength(1);
     t.clock.advanceSeconds(1);
-    expect((await t.ik.emailSignIn.requestCode({ email: "person@example.org" })).status).toBe(
-      "sent",
-    );
+    expect(
+      (await t.ik.emailSignIn.requestCode({ email: "person@example.org", clientKey: CLIENT }))
+        .status,
+    ).toBe("sent");
     expect(t.mail.sent).toHaveLength(2);
   });
 
@@ -378,9 +387,9 @@ describe("e-mail code sign-in", () => {
       42,
       ["a@example.org"],
     ]) {
-      await expect(t.ik.emailSignIn.requestCode({ email: email as string })).rejects.toBeInstanceOf(
-        InvalidEmailError,
-      );
+      await expect(
+        t.ik.emailSignIn.requestCode({ email: email as string, clientKey: CLIENT }),
+      ).rejects.toBeInstanceOf(InvalidEmailError);
     }
     expect(t.mail.sent).toHaveLength(0);
   });
@@ -413,7 +422,7 @@ describe("e-mail code sign-in", () => {
       },
     });
     await expect(
-      t.ik.emailSignIn.requestCode({ email: "person@example.org" }),
+      t.ik.emailSignIn.requestCode({ email: "person@example.org", clientKey: CLIENT }),
     ).rejects.toBeInstanceOf(MethodNotAllowedError);
   });
 
@@ -446,8 +455,14 @@ describe("rule: no account enumeration", () => {
     const t = setup();
     await t.signIn("known@example.org");
     t.clock.advanceSeconds(testConfig.emailOtp.resendCooldownSeconds);
-    const known = await t.ik.emailSignIn.requestCode({ email: "known@example.org" });
-    const unknown = await t.ik.emailSignIn.requestCode({ email: "unknown@example.org" });
+    const known = await t.ik.emailSignIn.requestCode({
+      email: "known@example.org",
+      clientKey: CLIENT,
+    });
+    const unknown = await t.ik.emailSignIn.requestCode({
+      email: "unknown@example.org",
+      clientKey: CLIENT,
+    });
     const shape = (r: typeof known) =>
       r.status === "sent"
         ? {
@@ -472,12 +487,12 @@ describe("rule: no account enumeration", () => {
 
     calls.length = 0;
     const mailBefore = t.mail.sent.length;
-    await t.ik.emailSignIn.requestCode({ email: "known@example.org" });
+    await t.ik.emailSignIn.requestCode({ email: "known@example.org", clientKey: CLIENT });
     const knownCalls = [...calls];
     const knownMails = t.mail.sent.length - mailBefore;
 
     calls.length = 0;
-    await t.ik.emailSignIn.requestCode({ email: "unknown@example.org" });
+    await t.ik.emailSignIn.requestCode({ email: "unknown@example.org", clientKey: CLIENT });
     expect(calls).toEqual(knownCalls);
     expect(t.mail.sent.length - mailBefore - knownMails).toBe(knownMails);
     expect(knownCalls.some((c) => c.startsWith("accounts."))).toBe(false);
@@ -516,10 +531,12 @@ describe("rule: no account enumeration", () => {
     const t = setup();
     await t.signIn("known@example.org");
     t.clock.advanceSeconds(testConfig.emailOtp.resendCooldownSeconds);
-    await t.ik.emailSignIn.requestCode({ email: "known@example.org" });
-    await t.ik.emailSignIn.requestCode({ email: "unknown@example.org" });
-    expect(await t.ik.emailSignIn.requestCode({ email: "known@example.org" })).toEqual(
-      await t.ik.emailSignIn.requestCode({ email: "unknown@example.org" }),
+    await t.ik.emailSignIn.requestCode({ email: "known@example.org", clientKey: CLIENT });
+    await t.ik.emailSignIn.requestCode({ email: "unknown@example.org", clientKey: CLIENT });
+    expect(
+      await t.ik.emailSignIn.requestCode({ email: "known@example.org", clientKey: CLIENT }),
+    ).toEqual(
+      await t.ik.emailSignIn.requestCode({ email: "unknown@example.org", clientKey: CLIENT }),
     );
   });
 

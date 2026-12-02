@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SecretHasher, SignInPolicy } from "../src/index.js";
 import { createRecordingMailSender } from "../src/testing/index.js";
-import { emailFirstPolicy, otherCode, setup, testConfig, tracingStore } from "./helpers.js";
+import { emailFirstPolicy, otherCode, setup, testConfig, tracingStore, CLIENT } from "./helpers.js";
 
 const knownPolicy: SignInPolicy = { ...emailFirstPolicy, signInMailRecipients: "known" };
 
@@ -49,7 +49,7 @@ describe("rule: no account enumeration with signInMailRecipients known", () => {
     const mails = t.mail.sent.length;
     const answers = [];
     for (const email of KINDS) {
-      answers.push(shape(t, await t.ik.emailSignIn.requestCode({ email })));
+      answers.push(shape(t, await t.ik.emailSignIn.requestCode({ email, clientKey: CLIENT })));
     }
     expect(answers[1]).toEqual(answers[0]);
     expect(answers[2]).toEqual(answers[0]);
@@ -107,7 +107,7 @@ describe("rule: no account enumeration with signInMailRecipients known", () => {
     };
     for (const email of KINDS) {
       const before = t.audit.events.length;
-      await t.ik.emailSignIn.requestCode({ email });
+      await t.ik.emailSignIn.requestCode({ email, clientKey: CLIENT });
       expect(eventsAtDefer.at(-1)).toHaveLength(before + 1);
     }
     expect(eventsAtDefer.map((types) => types.at(-1))).toEqual([
@@ -127,7 +127,9 @@ describe("rule: no account enumeration with signInMailRecipients known", () => {
       throw new Error("sink down");
     };
     for (const email of KINDS) {
-      await expect(t.ik.emailSignIn.requestCode({ email })).rejects.toThrow("sink down");
+      await expect(t.ik.emailSignIn.requestCode({ email, clientKey: CLIENT })).rejects.toThrow(
+        "sink down",
+      );
     }
     expect(t.mail.pending).toEqual([]);
     expect(t.mail.sent).toHaveLength(mails);
@@ -137,7 +139,7 @@ describe("rule: no account enumeration with signInMailRecipients known", () => {
     const t = setup({ deferMail: true });
     await withAccounts(t);
     const mails = t.mail.sent.length;
-    await t.ik.emailSignIn.requestCode({ email: ACTIVE });
+    await t.ik.emailSignIn.requestCode({ email: ACTIVE, clientKey: CLIENT });
     const task = t.mail.pending[0];
     if (!task) throw new Error("no task");
     await t.mail.runDeferred();
@@ -151,7 +153,7 @@ describe("rule: no account enumeration with signInMailRecipients known", () => {
     const mails = t.mail.sent.length;
     const send = t.mail.sendCode.bind(t.mail);
     t.mail.sendCode = () => Promise.reject(new Error("mail provider down"));
-    await t.ik.emailSignIn.requestCode({ email: ACTIVE });
+    await t.ik.emailSignIn.requestCode({ email: ACTIVE, clientKey: CLIENT });
     const task = t.mail.pending[0];
     if (!task) throw new Error("no task");
     await t.mail.runDeferred();
@@ -172,7 +174,7 @@ describe("rule: no account enumeration with signInMailRecipients known", () => {
       await held;
       await send(message);
     };
-    await t.ik.emailSignIn.requestCode({ email: ACTIVE });
+    await t.ik.emailSignIn.requestCode({ email: ACTIVE, clientKey: CLIENT });
     const task = t.mail.pending.shift();
     if (!task) throw new Error("no task");
     const run = Promise.all([task(), task()]);
@@ -185,7 +187,7 @@ describe("rule: no account enumeration with signInMailRecipients known", () => {
     const t = setup();
     await withAccounts(t);
     const events = t.audit.events.length;
-    for (const email of KINDS) await t.ik.emailSignIn.requestCode({ email });
+    for (const email of KINDS) await t.ik.emailSignIn.requestCode({ email, clientKey: CLIENT });
     const recorded = t.audit.events.slice(events);
     expect(recorded.map((e) => [e.type, e.reason])).toEqual([
       ["otp.sent", undefined],
@@ -199,10 +201,13 @@ describe("rule: no account enumeration with signInMailRecipients known", () => {
   it("known recipients: a throwing sender answers sent and records otp.send_failed", async () => {
     const t = setup();
     await withAccounts(t);
-    const before = shape(t, await t.ik.emailSignIn.requestCode({ email: UNKNOWN }));
+    const before = shape(
+      t,
+      await t.ik.emailSignIn.requestCode({ email: UNKNOWN, clientKey: CLIENT }),
+    );
     t.mail.sendCode = () => Promise.reject(new Error("mail provider down"));
     const events = t.audit.events.length;
-    const answer = await t.ik.emailSignIn.requestCode({ email: ACTIVE });
+    const answer = await t.ik.emailSignIn.requestCode({ email: ACTIVE, clientKey: CLIENT });
     expect(shape(t, answer)).toEqual(before);
     if (answer.status !== "sent") throw new Error("not sent");
     expect(t.audit.events.slice(events).map((e) => [e.type, e.flowId])).toEqual([
@@ -216,7 +221,7 @@ describe("rule: no account enumeration with signInMailRecipients known", () => {
     t.mail.sendCode = () => {
       throw new Error("mail provider down");
     };
-    const answer = await t.ik.emailSignIn.requestCode({ email: ACTIVE });
+    const answer = await t.ik.emailSignIn.requestCode({ email: ACTIVE, clientKey: CLIENT });
     if (answer.status !== "sent") throw new Error("not sent");
     expect(t.audit.ofType("otp.send_failed")).toEqual([]);
     await t.mail.runDeferred();
@@ -229,7 +234,7 @@ describe("rule: no account enumeration with signInMailRecipients known", () => {
     const t = setup({ deferMail: true });
     await withAccounts(t);
     t.mail.sendCode = () => Promise.reject(new Error("mail provider down"));
-    await t.ik.emailSignIn.requestCode({ email: ACTIVE });
+    await t.ik.emailSignIn.requestCode({ email: ACTIVE, clientKey: CLIENT });
     t.audit.emit = () => {
       throw new Error("sink down");
     };
@@ -242,7 +247,9 @@ describe("rule: no account enumeration with signInMailRecipients known", () => {
     await withAccounts(t);
     const mails = t.mail.sent.length;
     for (const [i, email] of KINDS.entries()) {
-      expect((await t.ik.emailSignIn.requestCode({ email })).status).toBe("sent");
+      expect((await t.ik.emailSignIn.requestCode({ email, clientKey: CLIENT })).status).toBe(
+        "sent",
+      );
       expect(t.mail.pending).toHaveLength(i + 1);
       expect(t.mail.sent).toHaveLength(mails);
     }
@@ -262,9 +269,12 @@ describe("rule: no account enumeration with signInMailRecipients known", () => {
   });
 
   it("known recipients: 50 requests for unknown addresses send no mail", async () => {
-    const t = setup({ policy: knownPolicy });
+    const t = setup({ policy: knownPolicy, sendLimits: { perClient: null } });
     for (let i = 0; i < 50; i += 1) {
-      const answer = await t.ik.emailSignIn.requestCode({ email: `nobody${i}@example.org` });
+      const answer = await t.ik.emailSignIn.requestCode({
+        email: `nobody${i}@example.org`,
+        clientKey: CLIENT,
+      });
       expect(answer.status).toBe("sent");
     }
     expect(t.mail.sent).toEqual([]);
@@ -275,7 +285,7 @@ describe("rule: no account enumeration with signInMailRecipients known", () => {
     const digests = recordCodeDigests();
     const t = setup({ policy: knownPolicy, wrapHasher: digests.wrap });
     expect(knownPolicy.createAccountOnFirstSignIn).toBe(true);
-    const answer = await t.ik.emailSignIn.requestCode({ email: UNKNOWN });
+    const answer = await t.ik.emailSignIn.requestCode({ email: UNKNOWN, clientKey: CLIENT });
     if (answer.status !== "sent") throw new Error("not sent");
     // The flow digest binds a 256-bit random value, not a code.
     expect(digests.values).toHaveLength(1);
@@ -293,7 +303,7 @@ describe("rule: no account enumeration with signInMailRecipients known", () => {
   it("known recipients: an active account gets a code and signs in", async () => {
     const t = setup({ deferMail: true });
     await withAccounts(t);
-    const answer = await t.ik.emailSignIn.requestCode({ email: ACTIVE });
+    const answer = await t.ik.emailSignIn.requestCode({ email: ACTIVE, clientKey: CLIENT });
     if (answer.status !== "sent") throw new Error("not sent");
     await t.mail.runDeferred();
     const code = t.mail.last()?.code ?? "";
@@ -309,12 +319,12 @@ describe("rule: no account enumeration with signInMailRecipients known", () => {
   it("audit events of known recipients never contain the code or the address", async () => {
     const t = setup({ deferMail: true });
     await withAccounts(t);
-    for (const email of KINDS) await t.ik.emailSignIn.requestCode({ email });
+    for (const email of KINDS) await t.ik.emailSignIn.requestCode({ email, clientKey: CLIENT });
     await t.mail.runDeferred();
     const code = t.mail.last()?.code ?? "";
     t.clock.advanceSeconds(testConfig.emailOtp.resendCooldownSeconds);
     t.mail.sendCode = () => Promise.reject(new Error("mail provider down"));
-    await t.ik.emailSignIn.requestCode({ email: ACTIVE });
+    await t.ik.emailSignIn.requestCode({ email: ACTIVE, clientKey: CLIENT });
     await t.mail.runDeferred();
     const serialized = JSON.stringify(t.audit.events);
     expect(code).toMatch(/^[0-9]{8}$/);
@@ -329,13 +339,13 @@ describe("signInMailRecipients any", () => {
   it("ignores defer, awaits the sender and lets its error go up", async () => {
     const t = setup({ deferMail: true });
     const mails = t.mail.sent.length;
-    await t.ik.emailSignIn.requestCode({ email: UNKNOWN });
+    await t.ik.emailSignIn.requestCode({ email: UNKNOWN, clientKey: CLIENT });
     expect(t.mail.sent).toHaveLength(mails + 1);
     expect(t.mail.pending).toEqual([]);
     t.mail.sendCode = () => Promise.reject(new Error("mail provider down"));
-    await expect(t.ik.emailSignIn.requestCode({ email: ACTIVE })).rejects.toThrow(
-      "mail provider down",
-    );
+    await expect(
+      t.ik.emailSignIn.requestCode({ email: ACTIVE, clientKey: CLIENT }),
+    ).rejects.toThrow("mail provider down");
     expect(t.audit.ofType("otp.send_failed")).toEqual([]);
   });
 
@@ -344,7 +354,7 @@ describe("signInMailRecipients any", () => {
     const t = setup({ store });
     expect(emailFirstPolicy.signInMailRecipients).toBeUndefined();
     calls.length = 0;
-    await t.ik.emailSignIn.requestCode({ email: UNKNOWN });
+    await t.ik.emailSignIn.requestCode({ email: UNKNOWN, clientKey: CLIENT });
     expect(calls.some((c) => c.startsWith("accounts."))).toBe(false);
   });
 });
@@ -364,8 +374,8 @@ describe("signInMailRecipients and step-up", () => {
   it("the policy refuses another value", async () => {
     const t = setup();
     t.policy.current = { ...emailFirstPolicy, signInMailRecipients: "all" as "any" };
-    await expect(t.ik.emailSignIn.requestCode({ email: UNKNOWN })).rejects.toThrow(
-      /signInMailRecipients/,
-    );
+    await expect(
+      t.ik.emailSignIn.requestCode({ email: UNKNOWN, clientKey: CLIENT }),
+    ).rejects.toThrow(/signInMailRecipients/);
   });
 });

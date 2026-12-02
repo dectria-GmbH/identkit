@@ -30,6 +30,8 @@ import {
   type FakeIdentityVerificationOptions,
 } from "../src/testing/index.js";
 
+/** The `clientKey` of the test calls that request a sign-in mail. */
+export const CLIENT = "198.51.100.7";
 export const ORIGIN = "https://portal.example";
 export const RP_ID = "portal.example";
 
@@ -154,8 +156,8 @@ export function setup(options: SetupOptions = {}) {
     ...(options.counterStep !== undefined ? { counterStep: options.counterStep } : {}),
   });
 
-  async function codeFor(email: string) {
-    const requested = await ik.emailSignIn.requestCode({ email });
+  async function codeFor(email: string, clientKey = CLIENT) {
+    const requested = await ik.emailSignIn.requestCode({ email, clientKey });
     if (requested.status !== "sent") throw new Error(`code not sent: ${requested.status}`);
     const code = mail.last()?.code;
     if (!code) throw new Error("no mail");

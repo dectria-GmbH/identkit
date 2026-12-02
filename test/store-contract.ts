@@ -40,6 +40,7 @@ function flow(overrides: Partial<OtpFlowRecord> = {}): OtpFlowRecord {
     email: "x@example.org",
     addressDigest: uid("addr"),
     sessionId: null,
+    clientDigest: uid("client"),
     codeDigest: "c",
     createdAt: T0,
     expiresAt: addSeconds(T0, 600),
@@ -341,6 +342,16 @@ export function runStoreContract(
       expect(blocked.claimed).toBe(false);
       expect(blocked.nextAllowedAt.getTime()).toBe(addSeconds(T0, 30).getTime());
       expect((await store.otp.claimSendSlot(key, addSeconds(T0, 30), 30)).claimed).toBe(true);
+    });
+
+    it("otp: a flow reads back with its client digest, also a null one", async () => {
+      const store = await factory();
+      const withClient = flow();
+      const withoutClient = flow({ purpose: "step_up", sessionId: uid("ses"), clientDigest: null });
+      await store.otp.insert(withClient);
+      await store.otp.insert(withoutClient);
+      expect(await store.otp.findById(withClient.id)).toEqual(withClient);
+      expect(await store.otp.findById(withoutClient.id)).toEqual(withoutClient);
     });
 
     it("otp: attempts are capped, also under concurrency", async () => {

@@ -28,6 +28,11 @@ export interface OtpFlowRecord {
   addressDigest: string;
   /** Session the code belongs to. Set for `step_up`, null for `sign_in`. */
   sessionId: string | null;
+  /**
+   * Keyed hash of the `clientKey` that requested a sign-in code or link. Null for `step_up`, and
+   * for a flow that a release before 0.6.0 wrote.
+   */
+  clientDigest: string | null;
   codeDigest: string;
   createdAt: Date;
   expiresAt: Date;

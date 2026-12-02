@@ -102,7 +102,10 @@ async function benchNode() {
     policy: basePolicy,
     apiTokens: API_TOKENS,
   });
-  const requested = await ik.emailSignIn.requestCode({ email: "person@example.org" });
+  const requested = await ik.emailSignIn.requestCode({
+    email: "person@example.org",
+    clientKey: "198.51.100.7",
+  });
   const signedIn = await ik.emailSignIn.verifyCode({
     flowId: requested.flowId,
     code: mail.last().code,

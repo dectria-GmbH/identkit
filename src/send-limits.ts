@@ -25,10 +25,7 @@ const windowLimitSchema = z
  */
 export const sendLimitOptionsSchema = z
   .object({
-    /**
-     * Sign-in mails per `clientKey` and fixed window. Applies only when a call passes a
-     * `clientKey`. Default 30 per 900 seconds.
-     */
+    /** Sign-in mails per `clientKey` and fixed window. Default 30 per 900 seconds. */
     perClient: windowLimitSchema.nullable().default({ max: 30, windowSeconds: 900 }),
     /**
      * Invitation mails (`create` and `resend`) per `limitKey` and fixed window. Applies only when
@@ -77,12 +74,11 @@ export interface InvitationSendLimit {
 /** The per-client limit of sign-in mails, as the sign-in calls use it. */
 export interface ClientSendLimit {
   /**
-   * Counts one sign-in mail for the client. Throws `InvalidArgumentError` for a key that is not
-   * a string of 1 to 256 characters. Without a `clientKey`, or with the limit off, it counts
-   * nothing.
+   * Counts one sign-in mail for the client. Pass a key checked with `requireClientKey`. With
+   * the limit off it counts nothing.
    */
   reserve(
-    clientKey: unknown,
+    clientKey: string,
   ): Promise<{ status: "reserved" } | { status: "refused"; retryAfterSeconds: number }>;
 }
 
@@ -111,6 +107,15 @@ export function checkSendKey(value: unknown, name: "clientKey" | "limitKey"): st
     throw new InvalidArgumentError(`${name} must be a string of 1 to 256 characters`);
   }
   return value;
+}
+
+/** A `clientKey`: required, a string of 1 to 256 characters. */
+export function requireClientKey(value: unknown): string {
+  const key = checkSendKey(value, "clientKey");
+  if (key === undefined) {
+    throw new InvalidArgumentError("clientKey must be a string of 1 to 256 characters");
+  }
+  return key;
 }
 
 type WindowRule = z.output<typeof windowLimitSchema>;
@@ -174,10 +179,9 @@ export function createSendLimits(
 
   const clientLimit: ClientSendLimit = {
     async reserve(clientKey) {
-      const key = checkSendKey(clientKey, "clientKey");
       const rule = settings.perClient;
-      if (key === undefined || rule === null) return { status: "reserved" };
-      const counterKey = `mail:client:${await ctx.hasher.digest("send-client-key", key)}`;
+      if (rule === null) return { status: "reserved" };
+      const counterKey = `mail:client:${await ctx.hasher.digest("send-client-key", clientKey)}`;
       const refused = await reserveCounters(requireCounts(), ctx.clock.now(), [
         { key: counterKey, rule, reason: "client_limit" },
       ]);

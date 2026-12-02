@@ -12,7 +12,7 @@ import {
 } from "./email-otp.js";
 import type { InvitationStore } from "./invitation-records.js";
 import { isRecord } from "./records.js";
-import type { ClientSendLimit } from "./send-limits.js";
+import { requireClientKey, type ClientSendLimit } from "./send-limits.js";
 import { accountForSignIn, knownRecipients } from "./sign-in-account.js";
 import type { IssuedSession, SessionInternals } from "./sessions.js";
 import {
@@ -52,12 +52,12 @@ export interface EmailSignIn {
   /**
    * Sends a sign-in code to the address. With the policy `signInMailRecipients: "known"`, only
    * to an active account, or to an address without an account that has an open invitation. The
-   * result is the same for every address. `clientKey` identifies the
-   * caller for the per-client send limit (for example the client IP); 1 to 256 characters, else
-   * `InvalidArgumentError`. Throws `MethodNotAllowedError` if the policy does not allow e-mail
-   * codes.
+   * result is the same for every address. `clientKey` (required, 1 to 256 characters, else
+   * `InvalidArgumentError`) identifies the caller, for example the client IP: the send limit,
+   * the cooldown, the code lockout and the supersede of an earlier code apply per client.
+   * Throws `MethodNotAllowedError` if the policy does not allow e-mail codes.
    */
-  requestCode(input: { email: string; clientKey?: string }): Promise<RequestSignInCodeResult>;
+  requestCode(input: { email: string; clientKey: string }): Promise<RequestSignInCodeResult>;
   /** Verifies the code of a flow. A code works once, only for the flow that requested it. */
   verifyCode(input: { flowId: string; code: string }): Promise<EmailSignInResult>;
   /**
@@ -65,7 +65,7 @@ export interface EmailSignIn {
    * code (one sign-in mail per address and cooldown, code or link). Returns no token and no
    * flow id. Throws `NotConfiguredError` without the option `signInLinks`.
    */
-  requestLink(input: { email: string; clientKey?: string }): Promise<RequestSignInLinkResult>;
+  requestLink(input: { email: string; clientKey: string }): Promise<RequestSignInLinkResult>;
   /**
    * Read only: whether the link can be redeemed, and its address, for a page that asks "Sign
    * in as ...?". Never consumes and never writes. Without `email_otp` in the policy it throws
@@ -103,7 +103,7 @@ export function createEmailSignIn(
    */
   async function reserveClient(
     email: string,
-    clientKey: unknown,
+    clientKey: string,
     purpose: "sign_in" | "sign_in_link",
   ): Promise<{ status: "rate_limited"; retryAfterSeconds: number } | null> {
     const limited = await clientLimit.reserve(clientKey);
@@ -156,11 +156,13 @@ export function createEmailSignIn(
       const policy = await ctx.getPolicy();
       assertMethodAllowed(policy.signInMethods, "email_otp");
       const email = normalizeEmail(input.email);
-      const limited = await reserveClient(email, input.clientKey, "sign_in");
+      const clientKey = requireClientKey(input.clientKey);
+      const limited = await reserveClient(email, clientKey, "sign_in");
       if (limited) return limited;
       return otp.issueCode({
         gate: "sign_in",
         email,
+        clientDigest: await hasher.digest("otp-client-key", clientKey),
         ...(policy.signInMailRecipients === "known" ? { deliver: toKnownRecipients } : {}),
       });
     },
@@ -178,10 +180,12 @@ export function createEmailSignIn(
       const policy = await ctx.getPolicy();
       assertMethodAllowed(policy.signInMethods, "email_otp");
       const email = normalizeEmail(input.email);
-      const limited = await reserveClient(email, input.clientKey, "sign_in_link");
+      const clientKey = requireClientKey(input.clientKey);
+      const limited = await reserveClient(email, clientKey, "sign_in_link");
       if (limited) return limited;
       return otp.issueLink({
         email,
+        clientDigest: await hasher.digest("otp-client-key", clientKey),
         ttlSeconds,
         ...(policy.signInMailRecipients === "known" ? { deliver: toKnownRecipients } : {}),
       });

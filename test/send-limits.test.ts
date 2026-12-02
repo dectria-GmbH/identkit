@@ -71,10 +71,11 @@ describe("send limit per client", () => {
     expect(refused.status).toBe("rate_limited");
     expect(calls).toEqual(["windowCounts.reserve"]);
     expect(t.mail.sent).toHaveLength(mails);
-    // The address has no send gate: a request without the client key is sent at once.
-    expect((await t.ik.emailSignIn.requestCode({ email: "second@example.org" })).status).toBe(
-      "sent",
-    );
+    // Another client gets a code for the address at once.
+    expect(
+      (await t.ik.emailSignIn.requestCode({ email: "second@example.org", clientKey: "192.0.2.1" }))
+        .status,
+    ).toBe("sent");
   });
 
   it("at the last second of a window retryAfterSeconds is 1; the next window allows", async () => {
@@ -121,12 +122,19 @@ describe("send limit per client", () => {
     expect(known).toEqual(unknown);
   });
 
-  it("without clientKey no client limit applies", async () => {
-    const t = setup({ sendLimits: { perClient: { max: 1, windowSeconds: 900 } } });
-    for (let i = 0; i < 5; i += 1) {
-      const result = await t.ik.emailSignIn.requestCode({ email: `p${i}@example.org` });
-      expect(result.status).toBe("sent");
-    }
+  it("error: requestCode and requestLink without a clientKey throw InvalidArgumentError before any store call", async () => {
+    const { store, calls } = recordingStore();
+    const t = setup({ store, signInLinks: { ttlSeconds: 600 } });
+    const input = { email: "person@example.org" } as { email: string; clientKey: string };
+    await expect(t.ik.emailSignIn.requestCode(input)).rejects.toThrow(
+      new InvalidArgumentError("clientKey must be a string of 1 to 256 characters"),
+    );
+    await expect(t.ik.emailSignIn.requestLink(input)).rejects.toThrow(
+      new InvalidArgumentError("clientKey must be a string of 1 to 256 characters"),
+    );
+    expect(calls).toEqual([]);
+    expect(t.mail.sent).toHaveLength(0);
+    expect(t.mail.links).toHaveLength(0);
   });
 
   it("the store holds no client key in a counter key", async () => {
