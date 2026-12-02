@@ -73,7 +73,7 @@ async function createAccount(t: Setup, email: string) {
 }
 
 describe("accounts.unlock", () => {
-  it("clears the running lock of every key: sign-in codes of every client, step-up codes, TOTP checks and enrolment", async () => {
+  it("clears the running lock of every key: sign-in, step-up, TOTP and enrolment", async () => {
     const t = setup();
     const account = await createAccount(t, "person@example.org");
     const keys = await accountKeys(t, account.id, account.email);

@@ -122,7 +122,7 @@ describe("send limit per client", () => {
     expect(known).toEqual(unknown);
   });
 
-  it("error: requestCode and requestLink without a clientKey throw InvalidArgumentError before any store call", async () => {
+  it("error: a missing clientKey throws before any store call", async () => {
     const { store, calls } = recordingStore();
     const t = setup({ store, signInLinks: { ttlSeconds: 600 } });
     const input = { email: "person@example.org" } as { email: string; clientKey: string };
@@ -247,7 +247,7 @@ describe("send limit options", () => {
     }
   });
 
-  it("the address caps are on by default: 3 mails per address and client, 10 per address, per hour", async () => {
+  it("the address caps are on by default: 3 per client, 10 per address, per hour", async () => {
     const clock = createFakeClock();
     const ik = createIdentkit({
       config: testConfig,
@@ -271,7 +271,7 @@ describe("send limit options", () => {
     expect(await request("198.51.100.99")).toEqual({ status: "mail_limited" });
   });
 
-  it("error: createIdentkit refuses a store without windowCounts, also with every send limit off", () => {
+  it("error: createIdentkit refuses a store without windowCounts", () => {
     const { windowCounts: _, ...withoutCounts } = createMemoryStore();
     const store = withoutCounts as IdentkitStore;
     expect(() => create(undefined, store)).toThrow(new NotConfiguredError("store.windowCounts"));

@@ -391,7 +391,7 @@ describe("sign-in links: inspect, cooldown and supersede", () => {
     });
   });
 
-  it("links and invitations work for an address with a spent attempt budget and a locked client", async () => {
+  it("links and invitations work with a spent budget and a locked client", async () => {
     const t = invitationSetup({ config: budgetConfig, signInLinks: {} });
     const { max, windowSeconds } = budgetConfig.emailOtp.addressAttempts;
     const rule = budgetConfig.emailOtp.lockout;

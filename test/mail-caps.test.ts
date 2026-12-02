@@ -21,7 +21,7 @@ function capSetup() {
 }
 
 describe("rule: sign-in mail caps per address", () => {
-  it("error: requestCode answers mail_limited at perAddressClient, and another client still gets a code", async () => {
+  it("error: requestCode stops at perAddressClient; another client gets a code", async () => {
     const t = capSetup();
     for (let i = 0; i < caps.perAddressClient.max; i += 1) {
       expect((await t.code("203.0.113.1")).status).toBe("sent");
@@ -37,7 +37,7 @@ describe("rule: sign-in mail caps per address", () => {
     expect(await t.addressCount()).toBe(caps.perAddressClient.max + 1);
   });
 
-  it("error: requestCode and requestLink answer mail_limited at perAddress, codes and links counted together", async () => {
+  it("error: codes and links count together against perAddress", async () => {
     const t = capSetup();
     for (let i = 0; i < caps.perAddress.max; i += 1) {
       const clientKey = `198.51.100.${i}`;
@@ -176,7 +176,7 @@ const request = (t: ReturnType<typeof setup>, clientKey = "203.0.113.1") =>
   t.ik.emailSignIn.requestCode({ email: EMAIL, clientKey });
 
 describe("rule: refused requests write nothing", () => {
-  it("no supersede, no flow and no mail for each refusal: client limit, cooldown, client lock, budget, mail cap", async () => {
+  it("no supersede, no flow and no mail for each refusal", async () => {
     const cases = {
       rate_limited: await refusal(
         { sendLimits: { perClient: { max: 1, windowSeconds: 900 } } },

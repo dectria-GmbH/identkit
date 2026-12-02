@@ -55,7 +55,7 @@ describe("e-mail code format", () => {
     for (const chars of seen) expect([...chars].toSorted().join("")).toBe(BASE32);
   });
 
-  it("error: verifyCode answers invalid for a code of the wrong length, without an attempt", async () => {
+  it("error: verifyCode answers invalid for a wrong-length code, without an attempt", async () => {
     const t = setup();
     const { flowId, code } = await t.codeFor("person@example.org");
     for (const malformed of [code.slice(0, 6), `${code}0`, `${code.slice(0, 7)}A`, ""]) {
@@ -69,7 +69,7 @@ describe("e-mail code format", () => {
     expect((await t.ik.emailSignIn.verifyCode({ flowId, code })).status).toBe("signed_in");
   });
 
-  it("rule: code format - a base32 code verifies in lower case, with spaces and dashes, and with O, I and L", async () => {
+  it("rule: code format - base32 input in lower case, with separators and O, I, L", async () => {
     for (let round = 0; round < 3; round += 1) {
       const t = setup({ config: withCode({ alphabet: "base32", length: 8 }) });
       const { flowId, code } = await t.codeFor("person@example.org");
@@ -79,7 +79,7 @@ describe("e-mail code format", () => {
     }
   });
 
-  it("error: verifyCode answers invalid for a base32 code with a character outside the alphabet", async () => {
+  it("error: a base32 code with a foreign character answers invalid", async () => {
     const t = setup({ config: withCode({ alphabet: "base32", length: 8 }) });
     const { flowId, code } = await t.codeFor("person@example.org");
     for (const malformed of [`${code.slice(0, 7)}U`, `${code.slice(0, 7)}*`, `${code}\u0000`]) {

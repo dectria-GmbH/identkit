@@ -79,7 +79,7 @@ describe("rule: address attempt budget", () => {
     ]);
   });
 
-  it("error: verifyCode answers locked for the right code of an open flow when the budget is spent", async () => {
+  it("error: the right code answers locked once the budget is spent", async () => {
     const t = budgetSetup();
     const { flowId, code } = await t.codeFor(EMAIL);
     await t.spendBudget();
@@ -92,7 +92,7 @@ describe("rule: address attempt budget", () => {
     expect(t.audit.ofType("session.created")).toHaveLength(0);
   });
 
-  it("a success does not reset the budget: after the owner's sign-in, attackers get only the rest", async () => {
+  it("a success does not reset the budget: attackers get only the rest", async () => {
     const t = budgetSetup();
     await t.guess(client(1), maxFailures);
     const requested = await t.request(CLIENT);
@@ -143,11 +143,7 @@ describe("rule: address attempt budget", () => {
         t.clock.set(until);
         continue;
       }
-      if (requested.status === "mail_limited") throw new Error("mail cap on");
-      if (requested.status !== "sent") {
-        t.clock.advanceSeconds(requested.retryAfterSeconds);
-        continue;
-      }
+      if (requested.status !== "sent") throw new Error(requested.status);
       const code = t.mail.last()?.code ?? "";
       for (let i = 0; i < maxAttemptsPerCode; i += 1) {
         const result = await t.ik.emailSignIn.verifyCode({

@@ -90,7 +90,7 @@ describe("e-mail code sign-in", () => {
     expect(flow?.attempts).toBe(testConfig.emailOtp.maxAttemptsPerCode);
   });
 
-  it("rule: client lockout - locks the address for the client after the configured failures across its flows", async () => {
+  it("rule: client lockout - locks the client after its failures across flows", async () => {
     const t = setup();
     const email = "person@example.org";
     const { maxFailures } = testConfig.emailOtp.lockout;
@@ -162,7 +162,7 @@ describe("e-mail code sign-in", () => {
     expect((await t.ik.emailSignIn.requestCode({ email, clientKey: CLIENT })).status).toBe("sent");
   });
 
-  it("rule: client lockout - an attacker who stays at the window limit is locked at the consecutive limit", async () => {
+  it("rule: client lockout - the consecutive limit locks a client at the window cap", async () => {
     const t = setup();
     const email = "victim@example.org";
     const { maxFailures, windowSeconds, maxConsecutiveFailures, lockSeconds } =
@@ -183,7 +183,7 @@ describe("e-mail code sign-in", () => {
       while (inWindow < maxFailures) {
         const requested = await t.ik.emailSignIn.requestCode({ email, clientKey: CLIENT });
         if (requested.status === "locked") {
-          // The answer has no end time; the attacker learns it by trying, the test from the store.
+          // The answer has no end time: the attacker learns it by trying, the test reads it.
           const until = await t.store.throttle.peek(lock, t.clock.now());
           if (!until) throw new Error("locked without a running lock");
           t.clock.set(until);
@@ -254,7 +254,7 @@ describe("e-mail code sign-in", () => {
     expect((await t.signIn("newcomer@example.org")).status).toBe("signed_in");
   });
 
-  it("rule: client lockout - one client's wrong codes up to and past its lock leave another client's codes working", async () => {
+  it("rule: client lockout - one client's lock leaves another client's codes working", async () => {
     const t = setup();
     const email = "victim@example.org";
     const { maxFailures } = testConfig.emailOtp.lockout;
@@ -330,7 +330,7 @@ describe("e-mail code sign-in", () => {
     expect(t.mail.sent).toHaveLength(2);
   });
 
-  it("rule: resend cooldown - another client gets a code inside the cooldown of the first", async () => {
+  it("rule: resend cooldown - another client gets a code in the first one's cooldown", async () => {
     const t = setup();
     await t.codeFor("person@example.org");
     const other = await t.ik.emailSignIn.requestCode({
@@ -342,7 +342,10 @@ describe("e-mail code sign-in", () => {
     // The first client's cooldown still runs.
     expect(
       await t.ik.emailSignIn.requestCode({ email: "person@example.org", clientKey: CLIENT }),
-    ).toEqual({ status: "cooldown", retryAfterSeconds: testConfig.emailOtp.resendCooldownSeconds });
+    ).toEqual({
+      status: "cooldown",
+      retryAfterSeconds: testConfig.emailOtp.resendCooldownSeconds,
+    });
   });
 
   it("a new code supersedes the previous code of the same address and client", async () => {
@@ -364,7 +367,7 @@ describe("e-mail code sign-in", () => {
     expect((await t.ik.emailSignIn.verifyCode(owner)).status).toBe("signed_in");
   });
 
-  it("parallel requests: one client gets one code, two clients get one open code each", async () => {
+  it("parallel requests: one client gets one code, two clients one each", async () => {
     const t = setup();
     const email = "person@example.org";
     const same = await Promise.all(
@@ -665,7 +668,7 @@ describe("rule: no account enumeration", () => {
 });
 
 describe("audit: client digest", () => {
-  it("sign-in code events carry the keyed hash of the clientKey, never the key; step-up events none", async () => {
+  it("sign-in code events carry the clientKey hash, never the key", async () => {
     const t = setup({ sendLimits: { perClient: { max: 3, windowSeconds: 900 } } });
     const email = "person@example.org";
     const digest = await t.hasher.digest("otp-client-key", CLIENT);

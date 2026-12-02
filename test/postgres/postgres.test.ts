@@ -289,7 +289,7 @@ describe.skipIf(!url)("postgresql", () => {
   runStoreContract("postgresql", () => requireStore());
   runStoreFlows("postgresql", requireStore);
 
-  it("migrations: 0012 keeps the open flows of the earlier schema, which read as clientDigest null", async () => {
+  it("migrations: 0012 keeps earlier open flows, with clientDigest null", async () => {
     if (!url) throw new Error("no DATABASE_URL");
     const upgradeSchema = `identkit_upgrade_${tag()}`;
     const earlier = await mkdtemp(join(tmpdir(), "identkit-migrations-"));

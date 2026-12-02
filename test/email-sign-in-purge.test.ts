@@ -15,7 +15,7 @@ const lockRule = (lockSeconds: number) => ({
 });
 
 describe("emailSignIn.purge", () => {
-  it("deletes expired flows, old send gates and idle sign-in failure counters, not a running lock", async () => {
+  it("deletes expired flows, old gates and idle counters, not a running lock", async () => {
     const t = setup();
     const session = await t.signIn("owner@example.org");
     expect((await t.ik.stepUp.requestEmailCode(session.token)).status).toBe("sent");
@@ -74,7 +74,7 @@ describe("emailSignIn.purge", () => {
     });
   });
 
-  it("error: purge throws InvalidArgumentError for options that are not an object or a bad limit", async () => {
+  it("error: purge refuses bad options with InvalidArgumentError", async () => {
     const t = setup();
     for (const options of ["x", null, { limit: 0 }, { limit: 10_001 }, { limit: 1.5 }]) {
       await expect(

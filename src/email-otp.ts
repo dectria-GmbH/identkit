@@ -135,7 +135,7 @@ interface FlowSpec {
   email: string;
   addressDigest: string;
   sessionId: string | null;
-  /** The requesting client of a sign-in mail, which counts against the mail caps; null for step-up. */
+  /** The requesting client of a sign-in mail; it counts against the mail caps. Null for step-up. */
   clientDigest: string | null;
   ttlSeconds: number;
   maxAttempts: number;

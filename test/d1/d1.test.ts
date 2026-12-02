@@ -222,7 +222,7 @@ describe("d1", { timeout: 30_000 }, () => {
     }
   }, 60_000);
 
-  it("migrations: 0009 keeps the open flows of the earlier schema, which read as clientDigest null", async () => {
+  it("migrations: 0009 keeps earlier open flows, with clientDigest null", async () => {
     const { db, stop } = await startLocalD1();
     try {
       const earlier = D1_MIGRATIONS.filter((m) => m.name < "0009_");

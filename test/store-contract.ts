@@ -388,7 +388,7 @@ export function runStoreContract(
       expect(await store.otp.reserveAttempt("missing", T0)).toEqual({ status: "unavailable" });
     });
 
-    it("otp: supersedeOpen ends only the open flows of its address, purpose and client", async () => {
+    it("otp: supersedeOpen ends only open flows of its address, purpose and client", async () => {
       const store = await factory();
       const addressDigest = uid("addr");
       const mine = uid("client");
@@ -436,7 +436,7 @@ export function runStoreContract(
       expect(await store.otp.consume(f.id, T0)).toBe(false);
     });
 
-    it("throttle: resetPrefix resets the keys that start with the prefix, and only them", async () => {
+    it("throttle: resetPrefix resets only the keys that start with the prefix", async () => {
       const store = await factory();
       const rule = {
         maxFailures: 1,
@@ -463,7 +463,7 @@ export function runStoreContract(
       for (const key of kept) expect(await store.throttle.peek(key, T0), key).not.toBeNull();
     });
 
-    it("throttle: purge deletes idle keys of the prefix up to its limit, never a running lock or window", async () => {
+    it("throttle: purge deletes idle keys of the prefix, never a running lock", async () => {
       const store = await factory();
       // Long before the rows of the other cases, so a shared database gives exact counts.
       const old = new Date("2000-01-01T00:00:00.000Z");
@@ -503,7 +503,7 @@ export function runStoreContract(
       );
     });
 
-    it("otp: purge deletes expired flows and old send gates up to its limit per table", async () => {
+    it("otp: purge deletes expired flows and old gates up to its limit per table", async () => {
       const store = await factory();
       const old = new Date("2000-01-01T00:00:00.000Z");
       const before = addSeconds(old, 2 * 86_400);
@@ -2128,7 +2128,7 @@ export function runStoreContract(
       });
     });
 
-    it("window counts: get reads the stored window and count without counting, reset deletes one key", async () => {
+    it("window counts: get reads without counting, reset deletes one key", async () => {
       const counts = (await factory()).windowCounts;
       const key = uid("budget");
       const neighbour = `${key}x`;
