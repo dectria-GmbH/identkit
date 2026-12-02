@@ -291,13 +291,12 @@ describe("passkey sign-in", () => {
     await t.userWithPasskey("person@example.org");
     const stranger = createSoftwareAuthenticator({ origin: ORIGIN });
     const { options } = await t.ik.passkeys.startSignIn();
-    const fake = stranger.register({
+    stranger.register({
       rp: { id: "portal.example", name: "x" },
       user: { id: "dXNlcg", name: "u", displayName: "u" },
       challenge: options.challenge,
       pubKeyCredParams: [],
     });
-    void fake;
     expect(
       (await t.ik.passkeys.finishSignIn(stranger.assert({ ...options, rpId: "portal.example" })))
         .status,

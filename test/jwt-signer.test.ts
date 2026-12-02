@@ -124,15 +124,17 @@ describe("createWebCryptoJwtSigner", () => {
       ["EdDSA", keyPair("ES256").jwk],
       [
         "ES256",
-        generateKeyPairSync("ec", { namedCurve: "P-384" })
-          .privateKey.export({ format: "pem", type: "pkcs8" })
-          .toString(),
+        generateKeyPairSync("ec", { namedCurve: "P-384" }).privateKey.export({
+          format: "pem",
+          type: "pkcs8",
+        }),
       ],
       [
         "ES256",
-        generateKeyPairSync("rsa", { modulusLength: 2048 })
-          .privateKey.export({ format: "pem", type: "pkcs8" })
-          .toString(),
+        generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({
+          format: "pem",
+          type: "pkcs8",
+        }),
       ],
     ];
     for (const [alg, privateKey] of cases) {
@@ -145,9 +147,10 @@ describe("createWebCryptoJwtSigner", () => {
   });
 
   it("refuses a PEM that is not PKCS#8", async () => {
-    const sec1 = generateKeyPairSync("ec", { namedCurve: "P-256" })
-      .privateKey.export({ format: "pem", type: "sec1" })
-      .toString();
+    const sec1 = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({
+      format: "pem",
+      type: "sec1",
+    });
     for (const privateKey of [
       sec1,
       "not a key",

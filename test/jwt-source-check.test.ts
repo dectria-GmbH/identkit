@@ -140,7 +140,14 @@ const expire: Ending = { end: pastEnd };
 
 const endings: Record<Source["kind"], [string, Ending][]> = {
   session: [
-    ["revoked", { end: async (t, source) => void (await t.ik.sessions.revoke(source.token)) }],
+    [
+      "revoked",
+      {
+        end: async (t, source) => {
+          await t.ik.sessions.revoke(source.token);
+        },
+      },
+    ],
     ["at its idle end", expire],
     [
       "at its absolute end",
@@ -156,7 +163,14 @@ const endings: Record<Source["kind"], [string, Ending][]> = {
     ["with its account disabled", disableAccount],
   ],
   device: [
-    ["signed out", { end: async (t, source) => void (await t.ik.devices.signOut(source.token)) }],
+    [
+      "signed out",
+      {
+        end: async (t, source) => {
+          await t.ik.devices.signOut(source.token);
+        },
+      },
+    ],
     ["at its idle end", expire],
     [
       "at its fixed end",
