@@ -7,6 +7,7 @@ import { completeFirstFactor } from "./first-factor.js";
 import {
   assertMethodAllowed,
   type CodeFailure,
+  type MailLimited,
   type OtpEngine,
   type RequestCodeResult,
 } from "./email-otp.js";
@@ -43,10 +44,11 @@ export type EmailSignInResult =
 
 /**
  * `rate_limited`: the send limit of the `clientKey` refused the request. The same for every
- * address. Answer it with HTTP 429.
+ * address. Answer it with HTTP 429. `mail_limited`: a mail cap of the address refused it; it
+ * has no end time.
  */
 export type RequestSignInCodeResult =
-  RequestCodeResult | { status: "rate_limited"; retryAfterSeconds: number };
+  RequestCodeResult | MailLimited | { status: "rate_limited"; retryAfterSeconds: number };
 
 export interface EmailSignIn {
   /**
@@ -159,8 +161,7 @@ export function createEmailSignIn(
       const clientKey = requireClientKey(input.clientKey);
       const limited = await reserveClient(email, clientKey, "sign_in");
       if (limited) return limited;
-      return otp.issueCode({
-        gate: "sign_in",
+      return otp.issueSignInCode({
         email,
         clientDigest: await hasher.digest("otp-client-key", clientKey),
         ...(policy.signInMailRecipients === "known" ? { deliver: toKnownRecipients } : {}),

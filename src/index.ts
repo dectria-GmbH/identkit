@@ -88,7 +88,7 @@ export {
 } from "./errors.js";
 export { NodeCryptoUnavailableError } from "./node-crypto.js";
 export { normalizeEmail, InvalidEmailError } from "./email.js";
-export type { RequestCodeResult, CodeFailure } from "./email-otp.js";
+export type { RequestCodeResult, MailLimited, CodeFailure } from "./email-otp.js";
 export type { CodeFormat } from "./otp-code.js";
 export type { EmailSignIn, EmailSignInResult, RequestSignInCodeResult } from "./email-sign-in.js";
 export { sendLimitOptionsSchema, type SendLimitOptions, type SendLimits } from "./send-limits.js";

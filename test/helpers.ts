@@ -168,7 +168,9 @@ export function setup(options: SetupOptions = {}) {
     ...(options.jwt ? { jwt: options.jwt } : {}),
     ...(options.devices ? { devices: options.devices } : {}),
     ...(options.agents ? { agents: options.agents } : {}),
-    ...(options.sendLimits ? { sendLimits: options.sendLimits } : {}),
+    // The address mail caps are off unless a test turns them on: the tests of the other rules
+    // request more mails per address than the caps allow.
+    sendLimits: { perAddress: null, perAddressClient: null, ...options.sendLimits },
     ...(options.invitations ? { invitations: options.invitations } : {}),
     ...(options.signInLinks ? { signInLinks: options.signInLinks } : {}),
   });

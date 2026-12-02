@@ -145,8 +145,9 @@ export interface IdentkitOptions {
    */
   agents?: AgentOptions;
   /**
-   * Limits on the mails identkit sends. Every value has a default: sign-in mails are limited to
-   * 30 per `clientKey` per 15 minutes. `createIdentkit` throws `InvalidArgumentError` for
+   * Limits on the mails identkit sends. Every value has a default: sign-in mails (codes and
+   * links) are limited to 30 per `clientKey` per 15 minutes, 10 per address per hour and 3 per
+   * address and `clientKey` per hour. `createIdentkit` throws `InvalidArgumentError` for
    * invalid options.
    *
    * Apply the migrations (PostgreSQL 0009, D1 0007) before you deploy this release.
@@ -236,14 +237,14 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
     emit: createEmitter(options.audit, clock),
   };
 
-  const otp = createOtpEngine(ctx);
   const invitationSettings = options.invitations
     ? parseInvitationOptions(options.invitations)
     : null;
-  const { sendLimits, clientLimit, invitationLimit } = createSendLimits(
+  const { sendLimits, clientLimit, addressLimit, invitationLimit } = createSendLimits(
     ctx,
     parseSendLimitOptions(options.sendLimits),
   );
+  const otp = createOtpEngine(ctx, addressLimit);
   const onAllSessionsRevoked = options.onAllSessionsRevoked ?? null;
   if (onAllSessionsRevoked !== null && typeof onAllSessionsRevoked !== "function") {
     throw new TypeError("onAllSessionsRevoked must be a function");

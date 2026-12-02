@@ -142,6 +142,7 @@ describe("rule: address attempt budget", () => {
         t.clock.set(until);
         continue;
       }
+      if (requested.status === "mail_limited") throw new Error("mail cap on");
       if (requested.status !== "sent") {
         t.clock.advanceSeconds(requested.retryAfterSeconds);
         continue;

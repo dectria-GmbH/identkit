@@ -28,6 +28,18 @@ export const sendLimitOptionsSchema = z
     /** Sign-in mails per `clientKey` and fixed window. Default 30 per 900 seconds. */
     perClient: windowLimitSchema.nullable().default({ max: 30, windowSeconds: 900 }),
     /**
+     * Sign-in mails (codes and links) per address and fixed window, from every client. Default
+     * 10 per 3600 seconds.
+     */
+    perAddress: windowLimitSchema.nullable().default({ max: 10, windowSeconds: 3600 }),
+    /**
+     * Sign-in mails per address and client, per fixed window, so one client cannot fill
+     * `perAddress`. Default 3 per 3600 seconds. Required while `perAddress` is on, and `max`
+     * times the windows of it that one `perAddress` window overlaps must stay below
+     * `perAddress.max`.
+     */
+    perAddressClient: windowLimitSchema.nullable().default({ max: 3, windowSeconds: 3600 }),
+    /**
      * Invitation mails (`create` and `resend`) per `limitKey` and fixed window. Applies only when
      * a call passes a `limitKey`. Default 50 per 3600 seconds.
      */
@@ -40,7 +52,39 @@ export const sendLimitOptionsSchema = z
     /** All invitation mails of the deployment per fixed window. Default null (off). */
     invitationsCap: windowLimitSchema.nullable().default(null),
   })
-  .strict();
+  .strict()
+  .refine((value) => value.perAddress === null || value.perAddressClient !== null, {
+    message: "must be set while perAddress is on, so one client cannot fill perAddress",
+    path: ["perAddressClient"],
+    when: (payload) => payload.issues.length === 0,
+  })
+  .refine(
+    ({ perAddress, perAddressClient }) =>
+      perAddress === null ||
+      perAddressClient === null ||
+      perAddressClient.max * overlappingWindows(perAddress, perAddressClient) < perAddress.max,
+    {
+      message:
+        "lets one client fill perAddress: perAddressClient.max times the perAddressClient " +
+        "windows that one perAddress window overlaps must stay below perAddress.max",
+      path: ["perAddressClient", "max"],
+      when: (payload) => payload.issues.length === 0,
+    },
+  );
+
+const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+
+/**
+ * The windows of `inner` that one window of `outer` overlaps. Both start at multiples of their
+ * length, so an `outer` window starts at most `inner - gcd` seconds into an `inner` window.
+ */
+function overlappingWindows(
+  outer: { windowSeconds: number },
+  inner: { windowSeconds: number },
+): number {
+  const g = gcd(outer.windowSeconds, inner.windowSeconds);
+  return 1 + Math.ceil((outer.windowSeconds - g) / inner.windowSeconds);
+}
 
 export type SendLimitOptions = z.input<typeof sendLimitOptionsSchema>;
 type SendLimitSettings = z.output<typeof sendLimitOptionsSchema>;
@@ -69,6 +113,15 @@ export interface InvitationSendLimit {
         retryAfterSeconds: number;
       }
   >;
+}
+
+/** The per-address caps of sign-in mails, as the e-mail code engine uses them. */
+export interface AddressSendLimit {
+  /**
+   * Counts one sign-in mail (code or link): per address and client, then per address. A
+   * refusal keeps the count of the earlier key. False if a cap is reached.
+   */
+  reserve(input: { addressDigest: string; clientDigest: string }): Promise<boolean>;
 }
 
 /** The per-client limit of sign-in mails, as the sign-in calls use it. */
@@ -151,7 +204,12 @@ async function reserveCounters<R extends string>(
 export function createSendLimits(
   ctx: Context,
   settings: SendLimitSettings,
-): { sendLimits: SendLimits; clientLimit: ClientSendLimit; invitationLimit: InvitationSendLimit } {
+): {
+  sendLimits: SendLimits;
+  clientLimit: ClientSendLimit;
+  addressLimit: AddressSendLimit;
+  invitationLimit: InvitationSendLimit;
+} {
   const counts = ctx.store.windowCounts;
 
   const clientLimit: ClientSendLimit = {
@@ -165,6 +223,29 @@ export function createSendLimits(
       return refused
         ? { status: "refused", retryAfterSeconds: refused.retryAfterSeconds }
         : { status: "reserved" };
+    },
+  };
+
+  const addressLimit: AddressSendLimit = {
+    async reserve({ addressDigest, clientDigest }) {
+      const { perAddress, perAddressClient } = settings;
+      const counters: Counter<"mail_limit">[] = [];
+      // Per client first: a client at its own cap does not spend the address cap.
+      if (perAddressClient !== null) {
+        counters.push({
+          key: `mail:address-client:${addressDigest}:${clientDigest}`,
+          rule: perAddressClient,
+          reason: "mail_limit",
+        });
+      }
+      if (perAddress !== null) {
+        counters.push({
+          key: `mail:address:${addressDigest}`,
+          rule: perAddress,
+          reason: "mail_limit",
+        });
+      }
+      return (await reserveCounters(counts, ctx.clock.now(), counters)) === null;
     },
   };
 
@@ -215,5 +296,5 @@ export function createSendLimits(
     },
   };
 
-  return { sendLimits, clientLimit, invitationLimit };
+  return { sendLimits, clientLimit, addressLimit, invitationLimit };
 }

@@ -188,18 +188,24 @@ const create = (sendLimits: unknown, store: IdentkitStore = createMemoryStore())
     sendLimits: sendLimits as SendLimitOptions,
   });
 
+const hour = (max: number) => ({ max, windowSeconds: 3600 });
+
 describe("send limit options", () => {
   it("refuses values outside the bounds and unknown members", () => {
-    for (const perClient of [
-      { max: 0, windowSeconds: 900 },
-      { max: 10_001, windowSeconds: 900 },
-      { max: 30, windowSeconds: 59 },
-      { max: 30, windowSeconds: 86_401 },
-      { max: 1.5, windowSeconds: 900 },
-      { max: 30 },
-      { max: 30, windowSeconds: 900, burst: 2 },
-    ]) {
-      expect(() => create({ perClient }), JSON.stringify(perClient)).toThrow(InvalidArgumentError);
+    for (const name of ["perClient", "perAddress", "perAddressClient"]) {
+      for (const rule of [
+        { max: 0, windowSeconds: 900 },
+        { max: 10_001, windowSeconds: 900 },
+        { max: 30, windowSeconds: 59 },
+        { max: 30, windowSeconds: 86_401 },
+        { max: 1.5, windowSeconds: 900 },
+        { max: 30 },
+        { max: 30, windowSeconds: 900, burst: 2 },
+      ]) {
+        const label = `${name} ${JSON.stringify(rule)}`;
+        expect(() => create({ [name]: rule }), label).toThrow(InvalidArgumentError);
+        expect(() => create({ [name]: rule }), label).toThrow(`sendLimits: ${name}`);
+      }
     }
     expect(() => create({ perSender: null })).toThrow(InvalidArgumentError);
     expect(() => create("on")).toThrow(InvalidArgumentError);
@@ -209,7 +215,60 @@ describe("send limit options", () => {
     expect(() => create({ perClient: { max: 1, windowSeconds: 60 } })).not.toThrow();
     expect(() => create({ perClient: { max: 10_000, windowSeconds: 86_400 } })).not.toThrow();
     expect(() => create({ perClient: null })).not.toThrow();
+    expect(() => create({ perAddress: null, perAddressClient: null })).not.toThrow();
     expect(() => create(undefined)).not.toThrow();
+  });
+
+  it("error: refuses address caps that one client can fill", () => {
+    const refused = [
+      // No client cap while the address cap is on.
+      [
+        { perAddress: hour(10), perAddressClient: null },
+        "sendLimits: perAddressClient must be set",
+      ],
+      [{ perAddress: hour(3) }, "sendLimits: perAddressClient.max lets one client fill"],
+      [{ perAddress: hour(10), perAddressClient: hour(10) }, "perAddressClient.max"],
+      // A shorter client window: one hour overlaps 60 windows of 60 s.
+      [{ perAddress: hour(10), perAddressClient: { max: 1, windowSeconds: 60 } }, "fill"],
+      // One hour overlaps five windows of 1000 s: 5 x 3 = 15.
+      [{ perAddress: hour(15), perAddressClient: { max: 3, windowSeconds: 1000 } }, "fill"],
+    ] as const;
+    for (const [limits, message] of refused) {
+      expect(() => create(limits), JSON.stringify(limits)).toThrow(InvalidArgumentError);
+      expect(() => create(limits), JSON.stringify(limits)).toThrow(message);
+    }
+    for (const limits of [
+      { perAddress: hour(16), perAddressClient: { max: 3, windowSeconds: 1000 } },
+      { perAddress: hour(4) },
+      { perAddress: { max: 2, windowSeconds: 60 }, perAddressClient: hour(1) },
+      { perAddress: null, perAddressClient: hour(3) },
+    ]) {
+      expect(() => create(limits), JSON.stringify(limits)).not.toThrow();
+    }
+  });
+
+  it("the address caps are on by default: 3 mails per address and client, 10 per address, per hour", async () => {
+    const clock = createFakeClock();
+    const ik = createIdentkit({
+      config: testConfig,
+      store: createMemoryStore(),
+      hasher: createHmacHasher(new Uint8Array(32)),
+      mail: createRecordingMailSender(),
+      audit: createRecordingAuditSink(),
+      clock,
+      policy: emailFirstPolicy,
+      isPrivilegedAccount: () => false,
+      sealer: createTestSealer(),
+    });
+    const email = "person@example.org";
+    const request = (clientKey: string) => ik.emailSignIn.requestCode({ email, clientKey });
+    for (let i = 0; i < 3; i += 1) {
+      expect((await request(CLIENT)).status).toBe("sent");
+      clock.advanceSeconds(testConfig.emailOtp.resendCooldownSeconds);
+    }
+    expect(await request(CLIENT)).toEqual({ status: "mail_limited" });
+    for (let i = 0; i < 7; i += 1) expect((await request(`198.51.100.${i}`)).status).toBe("sent");
+    expect(await request("198.51.100.99")).toEqual({ status: "mail_limited" });
   });
 
   it("error: createIdentkit refuses a store without windowCounts, also with every send limit off", () => {
