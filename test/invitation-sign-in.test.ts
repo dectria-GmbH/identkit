@@ -66,6 +66,7 @@ describe("invitations and the recipient policy known", () => {
     expect(traces[0]).toEqual([
       "windowCounts.reserve",
       "throttle.peek",
+      "windowCounts.get",
       "otp.claimSendSlot",
       "accounts.findByEmail",
       "invitations.listOpenByAddress",

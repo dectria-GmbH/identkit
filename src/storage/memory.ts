@@ -1010,6 +1010,14 @@ export function createMemoryStore(): IdentkitStore {
         }
         return Promise.resolve("reserved");
       },
+      get(key) {
+        const stored = windowCounts.get(key);
+        return Promise.resolve(stored ? copy(stored) : null);
+      },
+      reset(key) {
+        windowCounts.delete(key);
+        return Promise.resolve();
+      },
       purge({ before, limit }) {
         let deleted = 0;
         for (const [key, stored] of windowCounts) {

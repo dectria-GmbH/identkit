@@ -2056,6 +2056,17 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
         }
         return "reserved";
       },
+      async get(key) {
+        const row = await db
+          .selectFrom("identkit_window_counts")
+          .select(["window_start", "count"])
+          .where("key", "=", key)
+          .executeTakeFirst();
+        return row ? { windowStart: row.window_start, count: row.count } : null;
+      },
+      async reset(key) {
+        await db.deleteFrom("identkit_window_counts").where("key", "=", key).execute();
+      },
       async purge({ before, limit }) {
         // Bounded: the keys first, then one DELETE that checks the rule again.
         const result = await db

@@ -49,6 +49,8 @@ export const testConfig = {
       lockSeconds: 900,
       maxLockSeconds: 86_400,
     },
+    // High, so the tests of the other rules never reach it; `budgetConfig` has the README values.
+    addressAttempts: { max: 1000, windowSeconds: 86_400 },
   },
   sessions: { idleTimeoutSeconds: 900, absoluteTimeoutSeconds: 43_200, pendingTimeoutSeconds: 300 },
   stepUp: { validitySeconds: 300 },
@@ -69,6 +71,25 @@ export const testConfig = {
       lockSeconds: 900,
       maxLockSeconds: 86_400,
     },
+  },
+};
+
+/**
+ * The README example values of the e-mail code rules: client lockout 5 per 15 minutes, 10 in a
+ * row, then escalating locks; 20 code checks per address and day.
+ */
+export const budgetConfig = {
+  ...testConfig,
+  emailOtp: {
+    ...testConfig.emailOtp,
+    lockout: {
+      maxFailures: 5,
+      windowSeconds: 900,
+      maxConsecutiveFailures: 10,
+      lockSeconds: 900,
+      maxLockSeconds: 86_400,
+    },
+    addressAttempts: { max: 20, windowSeconds: 86_400 },
   },
 };
 

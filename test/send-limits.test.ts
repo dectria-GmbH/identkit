@@ -212,16 +212,11 @@ describe("send limit options", () => {
     expect(() => create(undefined)).not.toThrow();
   });
 
-  it("a store without windowCounts needs the client limit turned off", async () => {
+  it("error: createIdentkit refuses a store without windowCounts, also with every send limit off", () => {
     const { windowCounts: _, ...withoutCounts } = createMemoryStore();
-    expect(() => create(undefined, withoutCounts)).toThrow(
-      new NotConfiguredError("store.windowCounts"),
-    );
-    const ik = create({ perClient: null }, withoutCounts);
-    // The client key is still checked, and counts nothing.
-    const sent = await ik.emailSignIn.requestCode({ email: "p@example.org", clientKey: CLIENT });
-    expect(sent.status).toBe("sent");
-    await expect(ik.sendLimits.purge()).rejects.toThrow(
+    const store = withoutCounts as IdentkitStore;
+    expect(() => create(undefined, store)).toThrow(new NotConfiguredError("store.windowCounts"));
+    expect(() => create({ perClient: null }, store)).toThrow(
       new NotConfiguredError("store.windowCounts"),
     );
   });

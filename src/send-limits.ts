@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { addSeconds, secondsUntil } from "./clock.js";
+import { addSeconds, secondsUntil, windowStartAt } from "./clock.js";
 import type { Context } from "./context.js";
-import { InvalidArgumentError, NotConfiguredError } from "./errors.js";
+import { InvalidArgumentError } from "./errors.js";
 import { isRecord } from "./records.js";
 import type { IdentkitStore } from "./storage/types.js";
 import { boundedLimit } from "./token-parts.js";
@@ -44,7 +44,7 @@ export const sendLimitOptionsSchema = z
 
 export type SendLimitOptions = z.input<typeof sendLimitOptionsSchema>;
 type SendLimitSettings = z.output<typeof sendLimitOptionsSchema>;
-type WindowCounts = NonNullable<IdentkitStore["windowCounts"]>;
+type WindowCounts = IdentkitStore["windowCounts"];
 
 export interface SendLimits {
   /**
@@ -92,12 +92,6 @@ export function parseSendLimitOptions(options: unknown): SendLimitSettings {
     throw new InvalidArgumentError(`sendLimits: ${detail}`);
   }
   return parsed.data;
-}
-
-/** Windows start at multiples of their length since the epoch, so every instance agrees. */
-function windowStartAt(now: Date, windowSeconds: number): Date {
-  const length = windowSeconds * 1000;
-  return new Date(Math.floor(now.getTime() / length) * length);
 }
 
 /** A `clientKey` or `limitKey`: undefined, or a string of 1 to 256 characters. */
@@ -153,36 +147,19 @@ async function reserveCounters<R extends string>(
   return { reason: refused.reason, retryAfterSeconds: secondsUntil(now, windowEnd) };
 }
 
-/**
- * The send limits. Throws `NotConfiguredError("store.windowCounts")` if a limit is on and the
- * store has no `windowCounts`; the invitation limits count only with `invitations` true.
- */
+/** The send limits; the invitation limits count only with invitations configured. */
 export function createSendLimits(
   ctx: Context,
   settings: SendLimitSettings,
-  scope: { invitations: boolean },
 ): { sendLimits: SendLimits; clientLimit: ClientSendLimit; invitationLimit: InvitationSendLimit } {
-  const counts = ctx.store.windowCounts ?? null;
-  const invitationRules = [
-    settings.invitationsPerLimitKey,
-    settings.invitationsPerRef,
-    settings.invitationsCap,
-  ];
-  const limitOn =
-    settings.perClient !== null ||
-    (scope.invitations && invitationRules.some((rule) => rule !== null));
-  if (limitOn && counts === null) throw new NotConfiguredError("store.windowCounts");
-  const requireCounts = (): WindowCounts => {
-    if (counts === null) throw new NotConfiguredError("store.windowCounts");
-    return counts;
-  };
+  const counts = ctx.store.windowCounts;
 
   const clientLimit: ClientSendLimit = {
     async reserve(clientKey) {
       const rule = settings.perClient;
       if (rule === null) return { status: "reserved" };
       const counterKey = `mail:client:${await ctx.hasher.digest("send-client-key", clientKey)}`;
-      const refused = await reserveCounters(requireCounts(), ctx.clock.now(), [
+      const refused = await reserveCounters(counts, ctx.clock.now(), [
         { key: counterKey, rule, reason: "client_limit" },
       ]);
       return refused
@@ -221,7 +198,7 @@ export function createSendLimits(
         });
       }
       if (counters.length === 0) return { status: "reserved" };
-      const refused = await reserveCounters(requireCounts(), ctx.clock.now(), counters);
+      const refused = await reserveCounters(counts, ctx.clock.now(), counters);
       return refused ? { status: "refused", ...refused } : { status: "reserved" };
     },
   };
@@ -234,7 +211,7 @@ export function createSendLimits(
       const limit = boundedLimit(options?.limit, DEFAULT_PURGE_LIMIT, MAX_PURGE_LIMIT);
       // Windows last at most one day, so a running window never started this long ago.
       const before = addSeconds(ctx.clock.now(), -DAY_SECONDS);
-      return requireCounts().purge({ before, limit });
+      return counts.purge({ before, limit });
     },
   };
 

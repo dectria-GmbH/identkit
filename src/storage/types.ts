@@ -1030,11 +1030,11 @@ export interface IdentkitStore {
     purge(options: { before: Date; limit: number }): Promise<number>;
   };
   /**
-   * Fixed-window counters, one row per key. Optional in the type, so a store of an earlier
-   * release still compiles; `createIdentkit` throws `NotConfiguredError("store.windowCounts")`
-   * if a send limit is on and the store has no `windowCounts`. The built-in stores implement it.
+   * Fixed-window counters, one row per key: the send limits and the attempt budget of e-mail
+   * codes. Required since 0.6.0; `createIdentkit` throws `NotConfiguredError("store.windowCounts")`
+   * for a store without it.
    */
-  windowCounts?: {
+  windowCounts: {
     /**
      * For each key in order: if the stored window starts before `windowStart`, starts the window
      * at `windowStart` with count 1; else adds 1 if the count is below `max` (at least 1). Stops
@@ -1045,6 +1045,10 @@ export interface IdentkitStore {
     reserve(
       keys: readonly { key: string; windowStart: Date; max: number }[],
     ): Promise<"reserved" | { limitReached: string }>;
+    /** The stored window and count of the key, or null. Writes nothing. */
+    get(key: string): Promise<{ windowStart: Date; count: number } | null>;
+    /** Deletes the row of the key. */
+    reset(key: string): Promise<void>;
     /** Deletes at most `limit` rows whose window started before `before`. Returns how many. */
     purge(options: { before: Date; limit: number }): Promise<number>;
   };

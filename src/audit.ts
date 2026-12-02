@@ -26,6 +26,7 @@ export type AuditEventType =
   | "otp.locked"
   | "otp.client_locked"
   | "address.locked"
+  | "address.attempts_exhausted"
   | "lockout.released"
   | "account.created"
   | "account.disabled"

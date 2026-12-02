@@ -14,6 +14,7 @@ export const config = {
       lockSeconds: 900,
       maxLockSeconds: 86_400,
     },
+    addressAttempts: { max: 1000, windowSeconds: 86_400 },
   },
   sessions: { idleTimeoutSeconds: 900, absoluteTimeoutSeconds: 43_200, pendingTimeoutSeconds: 300 },
   stepUp: { validitySeconds: 300 },

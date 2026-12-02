@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { lockoutKey } from "../src/otp-keys.js";
+import { windowStartAt } from "../src/clock.js";
+import { attemptBudgetKey, lockoutKey } from "../src/otp-keys.js";
 import {
   createHmacHasher,
   createIdentkit,
@@ -15,6 +16,7 @@ import {
   createTestSealer,
 } from "../src/testing/index.js";
 import {
+  budgetConfig,
   emailFirstPolicy,
   setup,
   testConfig,
@@ -386,6 +388,52 @@ describe("sign-in links: inspect, cooldown and supersede", () => {
     expect(t.audit.ofType("otp.send_refused").at(-1)).toMatchObject({
       purpose: "sign_in_link",
       reason: "client_limit",
+    });
+  });
+
+  it("links and invitations work for an address with a spent attempt budget and a locked client", async () => {
+    const t = invitationSetup({ config: budgetConfig, signInLinks: {} });
+    const { max, windowSeconds } = budgetConfig.emailOtp.addressAttempts;
+    const rule = budgetConfig.emailOtp.lockout;
+    /** Spends the address's sign-in budget and locks CLIENT for it. */
+    async function exhaust(email: string) {
+      const addressDigest = await t.hasher.digest("address", email);
+      const budget = {
+        key: attemptBudgetKey("sign_in", addressDigest),
+        windowStart: windowStartAt(t.clock.now(), windowSeconds),
+        max,
+      };
+      for (let i = 0; i < max; i += 1) await t.store.windowCounts.reserve([budget]);
+      const client = await t.hasher.digest("otp-client-key", CLIENT);
+      for (let i = 0; i <= rule.maxFailures; i += 1) {
+        await t.store.throttle.reserve(
+          lockoutKey("sign_in", addressDigest, client),
+          t.clock.now(),
+          rule,
+        );
+      }
+    }
+
+    const email = newAddress();
+    await exhaust(email);
+    expect(await t.ik.emailSignIn.requestCode({ email, clientKey: CLIENT })).toEqual({
+      status: "locked",
+    });
+    const otherClient = "203.0.113.9";
+    expect(await t.ik.emailSignIn.requestCode({ email, clientKey: otherClient })).toEqual({
+      status: "locked",
+    });
+    for (const clientKey of [CLIENT, otherClient]) {
+      t.clock.advanceSeconds(COOLDOWN);
+      expect((await t.ik.emailSignIn.requestLink({ email, clientKey })).status).toBe("sent");
+      const token = t.mail.links.at(-1)?.token ?? "";
+      expect(await t.ik.emailSignIn.redeemLink({ token })).toMatchObject({ status: "signed_in" });
+    }
+
+    const invited = await t.invite();
+    await exhaust(invited.email);
+    expect(await t.ik.invitations.accept({ token: invited.token })).toMatchObject({
+      status: "signed_in",
     });
   });
 

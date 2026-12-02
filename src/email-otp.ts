@@ -5,6 +5,7 @@ import { normalizeEmail } from "./email.js";
 import { MethodNotAllowedError, NotConfiguredError } from "./errors.js";
 import { codeNormalizer, randomCode } from "./otp-code.js";
 import { lockoutKey } from "./otp-keys.js";
+import { createAddressBudget } from "./address-budget.js";
 import type { OtpFlowRecord, OtpPurpose } from "./storage/types.js";
 
 /**
@@ -128,6 +129,7 @@ export function createOtpEngine(ctx: Context): OtpEngine {
   const { config, store, hasher, clock, mail } = ctx;
   const rules = config.emailOtp;
   const normalizeCode = codeNormalizer(rules.code);
+  const budget = createAddressBudget(ctx);
 
   const codeDigest = (flow: FlowBase, code: string) =>
     hasher.digest(
@@ -252,6 +254,16 @@ export function createOtpEngine(ctx: Context): OtpEngine {
       await ctx.emit({ type: "otp.send_refused", addressDigest, purpose, reason: "locked" });
       return { status: "locked" };
     }
+    // No code could be checked, so none is sent.
+    if (!(await budget.available(purpose, addressDigest))) {
+      await ctx.emit({
+        type: "otp.send_refused",
+        addressDigest,
+        purpose,
+        reason: "address_budget",
+      });
+      return { status: "locked" };
+    }
 
     const issued = await issueFlow(
       {
@@ -338,6 +350,12 @@ export function createOtpEngine(ctx: Context): OtpEngine {
     if (now.getTime() >= flow.expiresAt.getTime()) {
       return fail("expired", "expired", flow);
     }
+    // A read before any count: a check that this read refuses costs neither the flow nor the
+    // client. The reserve below stays the gate: checks that pass this read together cannot
+    // compare more than `max` codes, and one that loses the race there has spent both.
+    if (!(await budget.available(input.purpose, flow.addressDigest))) {
+      return fail("locked", "address_budget", flow);
+    }
 
     const attempt = await store.otp.reserveAttempt(flow.id, now);
     if (attempt.status === "unavailable") return fail("invalid", "not_open", flow);
@@ -358,6 +376,10 @@ export function createOtpEngine(ctx: Context): OtpEngine {
         );
       }
       return fail("locked", lockedReason, flow);
+    }
+    // After the client's own counter: a locked client cannot spend the address's budget.
+    if (!(await budget.reserve(input.purpose, flow.addressDigest))) {
+      return fail("locked", "address_budget", flow);
     }
 
     const matches = digestsEqual(await codeDigest(flow, code), flow.codeDigest);

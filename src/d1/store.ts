@@ -1987,6 +1987,18 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
         }
         return "reserved";
       },
+      async get(key) {
+        const row = await one(
+          "SELECT window_start, count FROM identkit_window_counts WHERE key = ?1",
+          key,
+        );
+        return row
+          ? { windowStart: date(row["window_start"]), count: integer(row["count"]) }
+          : null;
+      },
+      async reset(key) {
+        await run("DELETE FROM identkit_window_counts WHERE key = ?1", key);
+      },
       async purge({ before, limit }) {
         // Bounded: one DELETE of at most `limit` keys that match the rule.
         const rows = await all(

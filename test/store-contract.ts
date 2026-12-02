@@ -265,11 +265,6 @@ function oauthCode(
 
 const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : 1);
 
-function windowCountsOf(store: IdentkitStore) {
-  if (!store.windowCounts) throw new Error("store has no windowCounts");
-  return store.windowCounts;
-}
-
 function invitationsOf(store: IdentkitStore) {
   if (!store.invitations) throw new Error("store has no invitations");
   return store.invitations;
@@ -1975,7 +1970,7 @@ export function runStoreContract(
     });
 
     it("window counts: each key stops at its max and a refusal keeps earlier counts", async () => {
-      const counts = windowCountsOf(await factory());
+      const counts = (await factory()).windowCounts;
       const windowStart = T0;
       const narrow = { key: uid("narrow"), windowStart, max: 2 };
       const wide = { key: uid("wide"), windowStart, max: 3 };
@@ -1991,7 +1986,7 @@ export function runStoreContract(
     });
 
     it("window counts: concurrent reserves never pass max", async () => {
-      const counts = windowCountsOf(await factory());
+      const counts = (await factory()).windowCounts;
       const burst = { key: uid("burst"), windowStart: T0, max: 5 };
       const results = await Promise.all(Array.from({ length: 20 }, () => counts.reserve([burst])));
       expect(results.filter((r) => r === "reserved")).toHaveLength(5);
@@ -1999,7 +1994,7 @@ export function runStoreContract(
     });
 
     it("window counts: a new window starts again at one", async () => {
-      const counts = windowCountsOf(await factory());
+      const counts = (await factory()).windowCounts;
       const key = uid("client");
       expect(await counts.reserve([{ key, windowStart: T0, max: 1 }])).toBe("reserved");
       expect(await counts.reserve([{ key, windowStart: T0, max: 1 }])).toEqual({
@@ -2014,7 +2009,7 @@ export function runStoreContract(
     });
 
     it("window counts: an older windowStart counts in the stored window", async () => {
-      const counts = windowCountsOf(await factory());
+      const counts = (await factory()).windowCounts;
       const key = uid("client");
       const current = addSeconds(T0, 900);
       expect(await counts.reserve([{ key, windowStart: current, max: 2 }])).toBe("reserved");
@@ -2028,8 +2023,38 @@ export function runStoreContract(
       });
     });
 
+    it("window counts: get reads the stored window and count without counting, reset deletes one key", async () => {
+      const counts = (await factory()).windowCounts;
+      const key = uid("budget");
+      const neighbour = `${key}x`;
+      expect(await counts.get(key)).toBeNull();
+      for (const k of [key, key, neighbour]) {
+        expect(await counts.reserve([{ key: k, windowStart: T0, max: 3 }])).toBe("reserved");
+      }
+      expect(await counts.get(key)).toEqual({ windowStart: T0, count: 2 });
+      expect(await counts.get(key)).toEqual({ windowStart: T0, count: 2 });
+      await counts.reset(key);
+      await counts.reset(uid("never-stored"));
+      expect(await counts.get(key)).toBeNull();
+      expect(await counts.get(neighbour)).toEqual({ windowStart: T0, count: 1 });
+      // A reset key starts again at one.
+      expect(await counts.reserve([{ key, windowStart: T0, max: 1 }])).toBe("reserved");
+      expect(await counts.get(key)).toEqual({ windowStart: T0, count: 1 });
+    });
+
+    it("window counts: at max - 1, of many concurrent reserves exactly one passes", async () => {
+      const counts = (await factory()).windowCounts;
+      const budget = { key: uid("budget"), windowStart: T0, max: 20 };
+      for (let i = 0; i < budget.max - 1; i += 1) {
+        expect(await counts.reserve([budget])).toBe("reserved");
+      }
+      const results = await Promise.all(Array.from({ length: 10 }, () => counts.reserve([budget])));
+      expect(results.filter((r) => r === "reserved")).toHaveLength(1);
+      expect(await counts.get(budget.key)).toEqual({ windowStart: T0, count: budget.max });
+    });
+
     it("window counts: purge deletes old windows up to its limit, not a running one", async () => {
-      const counts = windowCountsOf(await factory());
+      const counts = (await factory()).windowCounts;
       const old = [uid("old"), uid("old"), uid("old")];
       for (const key of old) {
         expect(await counts.reserve([{ key, windowStart: T0, max: 1 }])).toBe("reserved");

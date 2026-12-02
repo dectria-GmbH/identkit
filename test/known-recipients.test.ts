@@ -71,6 +71,7 @@ describe("rule: no account enumeration with signInMailRecipients known", () => {
     expect(traces[0]).toEqual([
       "windowCounts.reserve",
       "throttle.peek",
+      "windowCounts.get",
       "otp.claimSendSlot",
       "accounts.findByEmail",
       "otp.supersedeOpen",

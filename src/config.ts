@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { maxClientChecks } from "./attempt-bound.js";
 import { codeFormatSchema } from "./otp-code.js";
 
 /**
@@ -75,8 +76,34 @@ export const identkitConfigSchema = z
          * A success resets only that counter.
          */
         lockout: lockoutSchema,
+        /**
+         * Code checks per address and purpose, from every client, per fixed window. A success
+         * does not reset it; an unlock does. Bounds the guesses of an attacker with many clients.
+         * `max` must lie above what `lockout` lets one client check within the window, so one
+         * client alone never spends it.
+         */
+        addressAttempts: z
+          .object({
+            max: z.number().int().min(1).max(1000),
+            windowSeconds: seconds(3600, DAY),
+          })
+          .strict(),
       })
-      .strict(),
+      .strict()
+      .refine(
+        (value) =>
+          maxClientChecks(value.lockout, value.addressAttempts.windowSeconds) <
+          value.addressAttempts.max,
+        {
+          message:
+            "emailOtp.lockout lets one client reach emailOtp.addressAttempts.max within " +
+            "addressAttempts.windowSeconds: lower maxConsecutiveFailures, raise maxLockSeconds " +
+            "or raise addressAttempts.max",
+          path: ["addressAttempts", "max"],
+          // Only for values that passed their own bounds: one issue per wrong value.
+          when: (payload) => payload.issues.length === 0,
+        },
+      ),
     sessions: z
       .object({
         idleTimeoutSeconds: seconds(60, DAY),

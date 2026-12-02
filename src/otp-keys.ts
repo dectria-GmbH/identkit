@@ -22,3 +22,13 @@ export function lockoutKey(
     ? `${clientLockoutPrefix(addressDigest)}${clientDigest ?? "none"}`
     : `otp:step_up:${addressDigest}`;
 }
+
+/** The attempt budget (`store.windowCounts`) of an address and purpose, for every client. */
+export function attemptBudgetKey(purpose: "sign_in" | "step_up", addressDigest: string): string {
+  return `otp-attempts:${purpose}:${addressDigest}`;
+}
+
+/** Counts the first refusal of the attempt budget in a window, so its event is written once. */
+export function budgetExhaustedKey(purpose: "sign_in" | "step_up", addressDigest: string): string {
+  return `otp-attempts-exhausted:${purpose}:${addressDigest}`;
+}

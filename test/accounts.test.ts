@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { newAccountRecord } from "../src/accounts.js";
 import { createMemoryStore } from "../src/index.js";
 import type { IdentkitStore, ThrottleRule } from "../src/storage/types.js";
-import { lockoutKey } from "../src/otp-keys.js";
+import { windowStartAt } from "../src/clock.js";
+import { attemptBudgetKey, lockoutKey } from "../src/otp-keys.js";
 import { totpEnrolmentThrottleKey, totpThrottleKey } from "../src/throttle-keys.js";
 import { setup } from "./helpers.js";
 
@@ -48,6 +49,23 @@ async function countsCleared(store: IdentkitStore, key: string, at: Date) {
   return true;
 }
 
+/** Fills the attempt budget of both purposes; returns a check that each is still full. */
+async function fillBudgets(t: Setup, email: string) {
+  const addressDigest = await t.hasher.digest("address", email);
+  const keys = [
+    attemptBudgetKey("sign_in", addressDigest),
+    attemptBudgetKey("step_up", addressDigest),
+  ];
+  const windowStart = windowStartAt(t.clock.now(), 86_400);
+  for (const key of keys) {
+    await t.store.windowCounts.reserve([{ key, windowStart, max: 1 }]);
+  }
+  return async () => {
+    const counts = await Promise.all(keys.map((key) => t.store.windowCounts.get(key)));
+    return counts.map((count) => count?.count ?? 0);
+  };
+}
+
 async function createAccount(t: Setup, email: string) {
   const created = await t.ik.accounts.create({ email });
   if (created.status !== "created") throw new Error("not created");
@@ -64,7 +82,11 @@ describe("accounts.unlock", () => {
     for (const key of [...Object.values(keys), ...Object.values(otherKeys)]) {
       await lock(t.store, key, t.clock.now());
     }
+    const budgets = await fillBudgets(t, account.email);
+    const otherBudgets = await fillBudgets(t, other.email);
     expect(await t.ik.accounts.unlock(account.id)).toBe(true);
+    expect(await budgets(), "attempt budgets").toEqual([0, 0]);
+    expect(await otherBudgets(), "other attempt budgets").toEqual([1, 1]);
     for (const [name, key] of Object.entries(keys)) {
       expect(await countsCleared(t.store, key, t.clock.now()), name).toBe(true);
     }
@@ -153,6 +175,7 @@ describe("accounts.unlock", () => {
     const account = await createAccount(t, "person@example.org");
     const keys = await accountKeys(t, account.id, account.email);
     for (const key of Object.values(keys)) await lock(t.store, key, t.clock.now());
+    const budgets = await fillBudgets(t, account.email);
 
     const recording = t.audit;
     const emit = (event: Parameters<typeof recording.emit>[0]) => recording.events.push(event);
@@ -165,5 +188,6 @@ describe("accounts.unlock", () => {
     for (const [name, key] of Object.entries(keys)) {
       expect(await t.store.throttle.peek(key, t.clock.now()), name).not.toBeNull();
     }
+    expect(await budgets(), "attempt budgets").toEqual([1, 1]);
   });
 });
