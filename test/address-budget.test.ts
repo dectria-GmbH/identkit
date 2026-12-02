@@ -244,3 +244,55 @@ describe("rule: address attempt budget", () => {
     expect(t.audit.ofType("address.attempts_exhausted")).toHaveLength(2);
   });
 });
+
+/** Percent with two significant digits, as the README table prints it. */
+const percent = (p: number) =>
+  `${(p * 100).toLocaleString("en-US", { maximumSignificantDigits: 2 })} %`;
+
+/** The chance that at least one of `guesses` uniform guesses hits a code from `space` codes. */
+const hitChance = (guesses: number, space: number) => -Math.expm1(guesses * Math.log1p(-1 / space));
+
+describe("guess odds: the README table", () => {
+  it("many clients get `max` checks per address and window, every window", async () => {
+    const t = budgetSetup();
+    let n = 0;
+    for (let window = 0; window < 3; window += 1) {
+      const start = windowStartAt(t.clock.now(), windowSeconds).getTime();
+      if (window > 0) t.clock.set(new Date(start + windowSeconds * 1000));
+      for (;;) {
+        n += 1;
+        const requested = await t.request(client(n));
+        if (requested.status !== "sent") break;
+        const code = t.mail.last()?.code ?? "";
+        for (let i = 0; i < maxAttemptsPerCode; i += 1) {
+          await t.ik.emailSignIn.verifyCode({ flowId: requested.flowId, code: otherCode(code) });
+        }
+      }
+    }
+    expect(t.compared()).toBe(3 * max);
+    expect(t.audit.ofType("address.attempts_exhausted")).toHaveLength(3);
+  });
+
+  it("yearly guesses and hit chances with the README example budget", () => {
+    // README values: 20 checks per address and day, whatever the owner does.
+    expect({ max, windowSeconds }).toEqual({ max: 20, windowSeconds: 86_400 });
+    const guesses = max * 365;
+    const rows = [
+      ["6 digits", 10 ** 6],
+      ["8 digits", 10 ** 8],
+      ["10 digits", 10 ** 10],
+      ["base32, 8 characters", 32 ** 8],
+    ] as const;
+    const table = rows.map(([format, space]) => {
+      const one = hitChance(guesses, space);
+      return [format, percent(one), percent(-Math.expm1(50 * Math.log1p(-one)))];
+    });
+    expect(guesses).toBe(7300);
+    expect(table).toEqual([
+      ["6 digits", "0.73 %", "31 %"],
+      ["8 digits", "0.0073 %", "0.36 %"],
+      ["10 digits", "0.000073 %", "0.0036 %"],
+      ["base32, 8 characters", "0.00000066 %", "0.000033 %"],
+    ]);
+  });
+});
