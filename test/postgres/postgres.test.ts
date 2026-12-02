@@ -334,6 +334,16 @@ describe.skipIf(!url)("postgresql", () => {
     }
   });
 
+  it("migrations: the send gate and counter purges have an index on their age column", async () => {
+    if (!db) throw new Error("database not initialised");
+    const { rows } = await sql<{ indexdef: string }>`
+      SELECT indexdef FROM pg_indexes
+      WHERE tablename IN ('identkit_otp_send_gates', 'identkit_throttles')`.execute(db);
+    const definitions = rows.map((row) => row.indexdef).join("\n");
+    expect(definitions).toContain("(last_sent_at)");
+    expect(definitions).toContain("(window_start)");
+  });
+
   it("deleting an account row removes its device sessions", async () => {
     if (!db) throw new Error("database not initialised");
     const s = requireStore();

@@ -33,6 +33,17 @@ function account(email = `${uid("a")}@example.org`) {
   };
 }
 
+/** A throttle rule that locks at the second attempt for `lockSeconds`. */
+function lockRule(lockSeconds: number) {
+  return {
+    maxFailures: 1,
+    windowSeconds: 900,
+    maxConsecutiveFailures: 1,
+    lockSeconds,
+    maxLockSeconds: lockSeconds,
+  };
+}
+
 function flow(overrides: Partial<OtpFlowRecord> = {}): OtpFlowRecord {
   return {
     id: uid("flow"),
@@ -450,6 +461,76 @@ export function runStoreContract(
       await store.throttle.resetPrefix(prefix);
       for (const key of reset) expect(await store.throttle.peek(key, T0), key).toBeNull();
       for (const key of kept) expect(await store.throttle.peek(key, T0), key).not.toBeNull();
+    });
+
+    it("throttle: purge deletes idle keys of the prefix up to its limit, never a running lock or window", async () => {
+      const store = await factory();
+      // Long before the rows of the other cases, so a shared database gives exact counts.
+      const old = new Date("2000-01-01T00:00:00.000Z");
+      const before = addSeconds(old, 2 * 86_400);
+      const prefix = `${uid("thr")}_%:`;
+      const idle = [`${prefix}a`, `${prefix}b`];
+      const endedLock = `${prefix}ended`;
+      const runningLock = `${prefix}running-lock`;
+      const runningWindow = `${prefix}running-window`;
+      const outside = [`${prefix.slice(0, -3)}xx:a`, `x${prefix}a`];
+      for (const key of [...idle, ...outside])
+        await store.throttle.reserve(key, old, lockRule(900));
+      await store.throttle.reserve(endedLock, old, lockRule(900));
+      expect((await store.throttle.reserve(endedLock, old, lockRule(900))).lockedNow).toBe(true);
+      // The window started before `before`; the lock ends after it.
+      const late = addSeconds(before, -60);
+      await store.throttle.reserve(runningLock, late, lockRule(3600));
+      expect((await store.throttle.reserve(runningLock, late, lockRule(3600))).lockedNow).toBe(
+        true,
+      );
+      await store.throttle.reserve(runningWindow, before, lockRule(900));
+
+      expect(await store.throttle.purge({ prefix, before, limit: 2 })).toBe(2);
+      expect(await store.throttle.purge({ prefix, before, limit: 1000 })).toBe(1);
+      expect(await store.throttle.purge({ prefix, before, limit: 1000 })).toBe(0);
+
+      // A deleted key starts again; a kept key still counts its earlier attempt or lock.
+      for (const key of [...idle, endedLock]) {
+        expect((await store.throttle.reserve(key, old, lockRule(900))).allowed, key).toBe(true);
+      }
+      for (const key of outside) {
+        expect((await store.throttle.reserve(key, old, lockRule(900))).allowed, key).toBe(false);
+      }
+      expect(await store.throttle.peek(runningLock, before)).not.toBeNull();
+      expect((await store.throttle.reserve(runningWindow, before, lockRule(900))).allowed).toBe(
+        false,
+      );
+    });
+
+    it("otp: purge deletes expired flows and old send gates up to its limit per table", async () => {
+      const store = await factory();
+      const old = new Date("2000-01-01T00:00:00.000Z");
+      const before = addSeconds(old, 2 * 86_400);
+      const expired = [0, 1, 2].map(() =>
+        flow({ createdAt: old, expiresAt: addSeconds(old, 600) }),
+      );
+      const kept = [
+        flow({ createdAt: old, expiresAt: before }),
+        flow({ createdAt: before, expiresAt: addSeconds(before, 600) }),
+      ];
+      for (const f of [...expired, ...kept]) await store.otp.insert(f);
+      const oldGates = [uid("gate"), uid("gate"), uid("gate")];
+      const recentGate = uid("gate");
+      for (const gate of oldGates) await store.otp.claimSendSlot(gate, old, 30);
+      await store.otp.claimSendSlot(recentGate, before, 30);
+
+      expect(await store.otp.purge({ before, limit: 2 })).toEqual({ flows: 2, sendGates: 2 });
+      expect(await store.otp.purge({ before, limit: 1000 })).toEqual({ flows: 1, sendGates: 1 });
+      expect(await store.otp.purge({ before, limit: 1000 })).toEqual({ flows: 0, sendGates: 0 });
+
+      for (const f of expired) expect(await store.otp.findById(f.id)).toBeNull();
+      for (const f of kept) expect(await store.otp.findById(f.id)).toEqual(f);
+      // A deleted gate has no cooldown; the kept one still has its own.
+      for (const gate of oldGates) {
+        expect((await store.otp.claimSendSlot(gate, old, 30)).claimed, gate).toBe(true);
+      }
+      expect((await store.otp.claimSendSlot(recentGate, before, 30)).claimed).toBe(false);
     });
 
     it("throttle: locks after the limit, unlocks after the lock time, resets", async () => {

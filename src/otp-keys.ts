@@ -4,9 +4,12 @@
  * address: the session is the client.
  */
 
+/** The prefix of every sign-in failure counter, also of the per-address keys before 0.6.0. */
+export const SIGN_IN_LOCKOUT_PREFIX = "otp:sign_in:";
+
 /** The prefix of every sign-in failure counter of an address, one per client. */
 export function clientLockoutPrefix(addressDigest: string): string {
-  return `otp:sign_in:${addressDigest}:client:`;
+  return `${SIGN_IN_LOCKOUT_PREFIX}${addressDigest}:client:`;
 }
 
 /**

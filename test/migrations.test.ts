@@ -177,9 +177,13 @@ describe("migrations", () => {
     ]);
   });
 
-  it("adds the client digest of a flow as a nullable column only", () => {
+  it("builds the purge indexes before it locks the flows for the client digest column", () => {
     const text = readFileSync(join(MIGRATIONS_DIR, "0012_otp_client.sql"), "utf8");
+    // The ALTER holds an exclusive lock on the flows until the commit, so it comes last.
     expect(splitStatements(text)).toEqual([
+      "CREATE INDEX identkit_otp_send_gates_last_sent_idx ON identkit_otp_send_gates " +
+        "(last_sent_at)",
+      "CREATE INDEX identkit_throttles_window_start_idx ON identkit_throttles (window_start)",
       "ALTER TABLE identkit_otp_flows ADD COLUMN client_digest text",
     ]);
   });

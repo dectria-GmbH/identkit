@@ -747,6 +747,26 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
         );
         return row !== null;
       },
+      async purge({ before, limit }) {
+        // Bounded: one DELETE of at most `limit` rows that match the rule, per table.
+        const flows = await all(
+          `DELETE FROM identkit_otp_flows WHERE id IN (
+             SELECT id FROM identkit_otp_flows WHERE expires_at < ?1 LIMIT ?2
+           )
+           RETURNING id`,
+          ms(before),
+          limit,
+        );
+        const gates = await all(
+          `DELETE FROM identkit_otp_send_gates WHERE gate_key IN (
+             SELECT gate_key FROM identkit_otp_send_gates WHERE last_sent_at < ?1 LIMIT ?2
+           )
+           RETURNING gate_key`,
+          ms(before),
+          limit,
+        );
+        return { flows: flows.length, sendGates: gates.length };
+      },
     },
 
     throttle: {
@@ -820,6 +840,23 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
           prefix,
           prefixEnd(prefix),
         );
+      },
+      async purge({ prefix, before, limit }) {
+        // Bounded: one DELETE of at most `limit` idle rows in the key range of the prefix.
+        const rows = await all(
+          `DELETE FROM identkit_throttles WHERE key IN (
+             SELECT key FROM identkit_throttles
+             WHERE key >= ?1 AND key < ?2 AND window_start < ?3
+               AND (locked_until IS NULL OR locked_until < ?3)
+             LIMIT ?4
+           )
+           RETURNING key`,
+          prefix,
+          prefixEnd(prefix),
+          ms(before),
+          limit,
+        );
+        return rows.length;
       },
     },
 

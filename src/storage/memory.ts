@@ -252,6 +252,26 @@ export function createMemoryStore(): IdentkitStore {
         flow.consumedAt = at;
         return Promise.resolve(true);
       },
+      purge({ before, limit }) {
+        const cutoff = before.getTime();
+        let deletedFlows = 0;
+        for (const [id, flow] of flows) {
+          if (deletedFlows >= limit) break;
+          if (flow.expiresAt.getTime() < cutoff) {
+            flows.delete(id);
+            deletedFlows += 1;
+          }
+        }
+        let deletedGates = 0;
+        for (const [key, lastSent] of sendGates) {
+          if (deletedGates >= limit) break;
+          if (lastSent.getTime() < cutoff) {
+            sendGates.delete(key);
+            deletedGates += 1;
+          }
+        }
+        return Promise.resolve({ flows: deletedFlows, sendGates: deletedGates });
+      },
     },
     throttle: {
       reserve(key, at, rule) {
@@ -275,6 +295,22 @@ export function createMemoryStore(): IdentkitStore {
           if (key.startsWith(prefix)) throttles.delete(key);
         }
         return Promise.resolve();
+      },
+      purge({ prefix, before, limit }) {
+        const cutoff = before.getTime();
+        let deleted = 0;
+        for (const [key, state] of throttles) {
+          if (deleted >= limit) break;
+          if (
+            key.startsWith(prefix) &&
+            state.windowStart.getTime() < cutoff &&
+            (state.lockedUntil === null || state.lockedUntil.getTime() < cutoff)
+          ) {
+            throttles.delete(key);
+            deleted += 1;
+          }
+        }
+        return Promise.resolve(deleted);
       },
     },
     sessions: {

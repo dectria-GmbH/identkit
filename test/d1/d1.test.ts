@@ -197,6 +197,19 @@ describe("d1", { timeout: 30_000 }, () => {
     });
   });
 
+  it("migrations: the send gate purge reads an index, not the whole table", async () => {
+    const { results } = await requireDb()
+      .prepare(
+        "EXPLAIN QUERY PLAN SELECT gate_key FROM identkit_otp_send_gates " +
+          "WHERE last_sent_at < ?1 LIMIT ?2",
+      )
+      .bind(0, 1)
+      .all();
+    expect(results.map((row) => String(row["detail"])).join("\n")).toMatch(
+      /USING (COVERING )?INDEX identkit_otp_send_gates_last_sent_idx/,
+    );
+  });
+
   it("migrations: concurrent runs apply each migration once", async () => {
     const { db, stop } = await startLocalD1();
     try {

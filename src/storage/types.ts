@@ -638,6 +638,11 @@ export interface IdentkitStore {
     reserveAttempt(id: string, at: Date): Promise<ReserveAttemptResult>;
     /** Atomically marks an open flow consumed. Returns false if it was not open. */
     consume(id: string, at: Date): Promise<boolean>;
+    /**
+     * Deletes at most `limit` flows that expired before `before`, and at most `limit` send
+     * gates whose last send was before `before`. Returns how many of each.
+     */
+    purge(options: { before: Date; limit: number }): Promise<{ flows: number; sendGates: number }>;
   };
   throttle: {
     /**
@@ -661,6 +666,12 @@ export interface IdentkitStore {
      * collation, no pattern characters). identkit passes a prefix that ends with `:`.
      */
     resetPrefix(prefix: string): Promise<void>;
+    /**
+     * Deletes at most `limit` rows of keys that start with `prefix` (compared as in
+     * `resetPrefix`) whose window started before `before` and that have no lock ending at or
+     * after `before`. A running lock is never deleted. Returns how many.
+     */
+    purge(options: { prefix: string; before: Date; limit: number }): Promise<number>;
   };
   sessions: {
     insert(session: SessionRecord): Promise<void>;

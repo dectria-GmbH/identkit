@@ -2,7 +2,7 @@ import type { AccountView } from "./accounts.js";
 import type { SecondFactorMethod, SignInPolicy } from "./config.js";
 import type { Context } from "./context.js";
 import { normalizeEmail } from "./email.js";
-import { NotConfiguredError } from "./errors.js";
+import { InvalidArgumentError, NotConfiguredError } from "./errors.js";
 import { completeFirstFactor } from "./first-factor.js";
 import {
   assertMethodAllowed,
@@ -13,7 +13,10 @@ import {
   type RequestCodeResult,
 } from "./email-otp.js";
 import type { InvitationStore } from "./invitation-records.js";
+import { addSeconds } from "./clock.js";
+import { SIGN_IN_LOCKOUT_PREFIX } from "./otp-keys.js";
 import { isRecord } from "./records.js";
+import { boundedLimit } from "./token-parts.js";
 import { requireClientKey, type ClientSendLimit } from "./send-limits.js";
 import { accountForSignIn, knownRecipients } from "./sign-in-account.js";
 import type { IssuedSession, SessionInternals } from "./sessions.js";
@@ -80,7 +83,27 @@ export interface EmailSignIn {
    * the person starts. A link works once.
    */
   redeemLink(input: { token: string }): Promise<EmailSignInResult>;
+  /**
+   * Deletes what e-mail codes and links leave behind: flows that expired more than a day ago
+   * (sign-in and step-up), send gates last used more than a day ago, and sign-in failure
+   * counters whose window started and whose lock ended more than a day plus
+   * `emailOtp.lockout.windowSeconds` ago. A running window or lock is never deleted. At most
+   * `limit` rows per table (default 1000, at most 10000). Returns how many of each. Call it on
+   * a schedule.
+   */
+  purge(options?: { limit?: number }): Promise<EmailSignInPurgeResult>;
 }
+
+/** What `emailSignIn.purge` deleted. */
+export interface EmailSignInPurgeResult {
+  flows: number;
+  sendGates: number;
+  throttles: number;
+}
+
+const DAY_SECONDS = 86_400;
+const DEFAULT_PURGE_LIMIT = 1000;
+const MAX_PURGE_LIMIT = 10_000;
 
 /** What e-mail sign-in uses besides the engine. Null members are not configured. */
 export interface EmailSignInParts {
@@ -207,6 +230,24 @@ export function createEmailSignIn(
       const checked = await checkLink(ctx, token);
       if (checked.status !== "verified") return checked;
       return signInWith(checked.flow, policy);
+    },
+
+    async purge(options) {
+      if (options !== undefined && !isRecord(options)) {
+        throw new InvalidArgumentError("purge options must be an object");
+      }
+      const limit = boundedLimit(options?.limit, DEFAULT_PURGE_LIMIT, MAX_PURGE_LIMIT);
+      // Codes and cooldowns last at most a day; a lock is checked on its own.
+      const before = addSeconds(clock.now(), -DAY_SECONDS);
+      const { flows, sendGates } = await ctx.store.otp.purge({ before, limit });
+      // A counter goes only when its last failure window ended more than a day ago, so no
+      // address budget window (at most a day) holds checks from before and after the purge.
+      const throttles = await ctx.store.throttle.purge({
+        prefix: SIGN_IN_LOCKOUT_PREFIX,
+        before: addSeconds(before, -ctx.config.emailOtp.lockout.windowSeconds),
+        limit,
+      });
+      return { flows, sendGates, throttles };
     },
   };
 }
