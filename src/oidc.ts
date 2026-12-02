@@ -18,7 +18,8 @@ import {
   type JwksCache,
   type OidcFetch,
 } from "./oidc-jwks.js";
-import { decodeJwt, isRecord, verifyJwtSignature, type IdTokenAlgorithm } from "./oidc-jwt.js";
+import { decodeJwt, verifyJwtSignature, type IdTokenAlgorithm } from "./oidc-jwt.js";
+import { isRecord } from "./records.js";
 import {
   isGuid,
   isValidSubject,
@@ -790,7 +791,7 @@ export function createOidc(ctx: Context, internals: SessionInternals, options: O
       // and the session hook.
       let revoked: Revocation;
       try {
-        revoked = await internals.revokeAllDeferringHook(accountId);
+        revoked = await internals.revokeAllDeferringHook(accountId, { credentialChange: true });
       } catch (error) {
         // A retry finds no link and cannot record the removal any more.
         if (removed && removedEvent) await ctx.emit(removedEvent).catch(() => undefined);

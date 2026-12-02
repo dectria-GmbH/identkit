@@ -22,6 +22,7 @@ import type {
   OidcLinkRecord,
 } from "../../src/storage/types.js";
 import { setup } from "../helpers.js";
+import { deviceRow } from "../device-helpers.js";
 import { runStoreContract } from "../store-contract.js";
 import { runStoreFlows } from "../store-flows.js";
 import { oauthRowsAfterAccountDelete } from "../oauth-helpers.js";
@@ -263,6 +264,11 @@ describe.skipIf(!url)("postgresql", () => {
       "0004_oidc_links.sql",
       "0005_api_tokens.sql",
       "0006_oauth.sql",
+      "0007_device_sessions.sql",
+      "0008_agents.sql",
+      "0009_window_counts.sql",
+      "0010_invitations_and_sign_in_links.sql",
+      "0011_validate_otp_purpose.sql",
     ]);
     expect(await migrateIdentkit(db)).toEqual([]);
     store = createPostgresStore(db);
@@ -278,7 +284,72 @@ describe.skipIf(!url)("postgresql", () => {
   runStoreContract("postgresql", () => requireStore());
   runStoreFlows("postgresql", requireStore);
 
-  it("oauth row 28: deleting an account row removes its grants, access tokens and codes", async () => {
+  it("deleting an account row removes its device sessions", async () => {
+    if (!db) throw new Error("database not initialised");
+    const s = requireStore();
+    const devices = s.deviceSessions;
+    if (!devices) throw new Error("store has no deviceSessions");
+    const at = new Date("2030-01-01T00:00:00.000Z");
+    const id = `chain-${randomBytes(6).toString("hex")}`;
+    await s.accounts.insert({
+      id,
+      email: `${id}@example.org`,
+      webauthnUserId: `${id}-wu`,
+      status: "active",
+      createdAt: at,
+      personKeyDigest: null,
+      assuranceLevel: null,
+      identityVerifiedAt: null,
+    });
+    const row = deviceRow(id, `${id}-digest`, at);
+    const options = { maxLive: 10, at, idleSince: null, exclusiveDeviceId: false };
+    expect((await devices.insert(row, options)).status).toBe("inserted");
+    // Two refreshes retire the first digest.
+    const update = (tokenDigest: string, previousTokenDigest: string) => ({
+      tokenDigest,
+      previousTokenDigest,
+      absoluteExpiresAt: new Date(at.getTime() + 3_600_000),
+      lastSeenAt: at,
+      refreshedAt: at,
+    });
+    const read = { matched: "current" as const };
+    expect(
+      await devices.refresh(
+        row.id,
+        { ...read, tokenDigest: `${id}-digest`, previousTokenDigest: null },
+        update(`${id}-digest-2`, `${id}-digest`),
+      ),
+    ).toBe(true);
+    expect(
+      await devices.refresh(
+        row.id,
+        { ...read, tokenDigest: `${id}-digest-2`, previousTokenDigest: `${id}-digest` },
+        update(`${id}-digest-3`, `${id}-digest-2`),
+      ),
+    ).toBe(true);
+    const k = db;
+    const retiredRows = async () =>
+      Number(
+        (
+          await k
+            .selectFrom("identkit_device_retired_digests")
+            .select((eb) => eb.fn.countAll<string>().as("n"))
+            .where("session_id", "=", row.id)
+            .executeTakeFirstOrThrow()
+        ).n,
+      );
+    // The control: the rows exist before the delete.
+    expect((await s.sessions.findById(row.id))?.kind).toBe("device");
+    expect(await retiredRows()).toBe(1);
+    expect((await devices.findByAnyDigest(`${id}-digest`))?.matched).toBe("retired");
+    await db.deleteFrom("identkit_accounts").where("id", "=", id).execute();
+    expect(await s.sessions.findById(row.id)).toBeNull();
+    expect(await devices.findByAnyDigest(`${id}-digest-3`)).toBeNull();
+    expect(await devices.findByAnyDigest(`${id}-digest`)).toBeNull();
+    expect(await retiredRows()).toBe(0);
+  });
+
+  it("oauth: deleting an account row removes its grants, access tokens and codes", async () => {
     if (!db) throw new Error("database not initialised");
     const k = db;
     const result = await oauthRowsAfterAccountDelete(

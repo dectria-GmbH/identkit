@@ -6,6 +6,7 @@ import { assertMethodAllowed } from "./email-otp.js";
 import { PasskeyCleanupError } from "./errors.js";
 import type { PasskeyCore } from "./passkey-core.js";
 import { toAccountView, type AccountView } from "./accounts.js";
+import { emitAgentsRevoked, revokeAllAgents } from "./agents.js";
 import { emitApiTokensRevoked, revokeAllApiTokens } from "./api-tokens.js";
 import { emitOAuthGrantsEnded, endAllOAuthGrants } from "./oauth/grant-end.js";
 import {
@@ -356,19 +357,21 @@ export function createPasskeys(
       // Async, so a store that throws synchronously still gets the retry below.
       const remove = async () =>
         store.credentials.delete(verified.credentialId, account.id, verified.publicKey);
-      // As `accounts.disable`: the status, then the account's API tokens and its OAuth grants.
-      // A token or grant store error counts as a failed disable: an operator who enables the
-      // account again must know that its tokens or grants may still be live. What each attempt
+      // As `accounts.disable`: the status, then the account's API tokens, its OAuth grants and
+      // its agents. A token, grant or agent store error counts as a failed disable: an operator
+      // who enables the account again must know that they may still be live. What each attempt
       // ended is kept across the retry: a retry after a grant store error finds the tokens
       // revoked already, and their events must still be recorded.
-      const ended: { tokenIds: string[]; grants: OAuthGrantRecord[] } = {
+      const ended: { tokenIds: string[]; grants: OAuthGrantRecord[]; agentIds: string[] } = {
         tokenIds: [],
         grants: [],
+        agentIds: [],
       };
       const disable = async () => {
         await store.accounts.setStatus(account.id, "disabled");
         ended.tokenIds.push(...(await revokeAllApiTokens(ctx, account.id, "account_disabled")));
         ended.grants.push(...(await endAllOAuthGrants(ctx, account.id)));
+        ended.agentIds.push(...(await revokeAllAgents(ctx, account.id, "account_disabled")));
       };
       // Removes the passkey and revokes every session of the account. Returns the revocation, or
       // null and the store's error if the revocation failed, for `finishRollback`. If the passkey
@@ -408,6 +411,9 @@ export function createPasskeys(
             () => undefined,
           );
           await emitOAuthGrantsEnded(ctx, account.id, ended.grants, "account_disabled").catch(
+            () => undefined,
+          );
+          await emitAgentsRevoked(ctx, account.id, ended.agentIds, "account_disabled").catch(
             () => undefined,
           );
           // The audit event above is best effort. If the account is still active, the caller
@@ -489,10 +495,10 @@ export function createPasskeys(
       // sessions are revoked and the registration stands.
       let revoked: Revocation;
       try {
-        revoked = await internals.revokeAllDeferringHook(
-          account.id,
-          resolved.sessionId ? { exceptSessionId: resolved.sessionId } : undefined,
-        );
+        revoked = await internals.revokeAllDeferringHook(account.id, {
+          ...(resolved.sessionId ? { exceptSessionId: resolved.sessionId } : {}),
+          credentialChange: true,
+        });
       } catch (error) {
         throw await rollBack(error);
       }
@@ -632,6 +638,7 @@ export function createPasskeys(
         () =>
           internals.revokeAllDeferringHook(loaded.record.accountId, {
             exceptSessionId: loaded.record.id,
+            credentialChange: true,
           }),
         removed ? removedEvent : null,
       );

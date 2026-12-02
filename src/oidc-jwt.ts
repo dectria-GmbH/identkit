@@ -1,4 +1,5 @@
 import { fromBase64Url, utf8, type WebCryptoKey } from "./bytes.js";
+import { isRecord } from "./records.js";
 
 /** Signature algorithms identkit accepts for ID tokens. No `none`, no shared-secret HMAC. */
 export type IdTokenAlgorithm = "RS256" | "ES256";
@@ -34,11 +35,6 @@ export interface DecodedJwt {
   signature: Uint8Array<ArrayBuffer>;
 }
 
-/** True for a plain JSON object (not null, not an array). */
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function jsonObject(bytes: Uint8Array | null): Record<string, unknown> | null {
   if (!bytes) return null;
   try {
@@ -49,9 +45,12 @@ function jsonObject(bytes: Uint8Array | null): Record<string, unknown> | null {
   }
 }
 
-/** Splits and decodes a compact JWS. Returns null for anything that is not one. */
-export function decodeJwt(token: string): DecodedJwt | null {
-  if (typeof token !== "string" || token.length > MAX_TOKEN_LENGTH) return null;
+/**
+ * Splits and decodes a compact JWS. Returns null for anything that is not one, or for a token
+ * longer than `maxLength` characters.
+ */
+export function decodeJwt(token: string, maxLength = MAX_TOKEN_LENGTH): DecodedJwt | null {
+  if (typeof token !== "string" || token.length > maxLength) return null;
   const parts = token.split(".");
   if (parts.length !== 3) return null;
   const [h = "", p = "", s = ""] = parts;

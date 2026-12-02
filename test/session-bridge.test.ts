@@ -99,6 +99,7 @@ describe("session bridge", () => {
         accountId: a.account.id,
         exceptSessionId: b.session.id,
         revokedSessionIds: [a.session.id],
+        revokedDeviceSessionIds: [],
       },
     ]);
 
@@ -113,6 +114,7 @@ describe("session bridge", () => {
       accountId: a.account.id,
       exceptSessionId: null,
       revokedSessionIds: [c.session.id],
+      revokedDeviceSessionIds: [],
     });
 
     // Also with no live session left, so the application can end its own sessions.
@@ -121,6 +123,7 @@ describe("session bridge", () => {
       accountId: a.account.id,
       exceptSessionId: null,
       revokedSessionIds: [],
+      revokedDeviceSessionIds: [],
     });
   });
 

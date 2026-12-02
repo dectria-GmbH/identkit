@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createMemoryStore, InvalidEmailError, MethodNotAllowedError } from "../src/index.js";
 import type { IdentkitStore } from "../src/storage/types.js";
-import { otherCode, setup, testConfig } from "./helpers.js";
+import { otherCode, setup, testConfig, tracingStore } from "./helpers.js";
 
 describe("e-mail code sign-in", () => {
   it("signs in with the mailed code and creates the account on first sign-in", async () => {
@@ -440,27 +440,6 @@ describe("e-mail code sign-in", () => {
     });
   });
 });
-
-/** Records every store method that a call reaches, in order. */
-function tracingStore() {
-  const inner = createMemoryStore();
-  const calls: string[] = [];
-  const wrap = <T extends object>(name: string, part: T): T =>
-    new Proxy(part, {
-      get(target, prop, receiver) {
-        const value: unknown = Reflect.get(target, prop, receiver);
-        if (typeof value !== "function") return value;
-        return (...args: unknown[]) => {
-          calls.push(`${name}.${String(prop)}`);
-          return (value as (...a: unknown[]) => unknown).apply(target, args);
-        };
-      },
-    });
-  const store = Object.fromEntries(
-    Object.entries(inner).map(([name, part]) => [name, wrap(name, part as object)]),
-  ) as unknown as IdentkitStore;
-  return { store, calls };
-}
 
 describe("rule: no account enumeration", () => {
   it("requesting a code gives the same response shape for a known and an unknown address", async () => {

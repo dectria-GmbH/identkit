@@ -16,4 +16,5 @@ allowBuilds:
 # which the tests do not use, so it is removed.
 overrides:
   miniflare>undici: 7.30.2
+  miniflare>ws: 8.23.1
   miniflare>sharp: "-"

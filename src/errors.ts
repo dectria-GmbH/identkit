@@ -23,6 +23,7 @@ function messageOf(error: unknown): string {
 function hookErrorMessage(options?: {
   tokenRevocationError?: unknown;
   grantRevocationError?: unknown;
+  agentRevocationError?: unknown;
 }): string {
   const failed: string[] = [];
   if (options?.tokenRevocationError !== undefined) {
@@ -32,6 +33,9 @@ function hookErrorMessage(options?: {
   }
   if (options?.grantRevocationError !== undefined) {
     failed.push(`the end of the OAuth grants failed (${messageOf(options.grantRevocationError)})`);
+  }
+  if (options?.agentRevocationError !== undefined) {
+    failed.push(`the revocation of the agents failed (${messageOf(options.agentRevocationError)})`);
   }
   if (failed.length === 0) {
     return "onAllSessionsRevoked failed after the revocation; call sessions.revokeAll again";
@@ -66,6 +70,39 @@ export class NotConfiguredError extends IdentkitError {
 export class InvalidArgumentError extends IdentkitError {
   constructor(message: string) {
     super("invalid_argument", message);
+  }
+}
+
+/**
+ * The `onAccepted` hook of invitations threw. The account and the acceptance stand, and the event
+ * `invitation.accepted` is recorded; no session was issued. Re-run your logic from
+ * `invitations.get(invitationId)`; the person then signs in as usual. `cause` holds the error.
+ */
+export class InvitationHookError extends IdentkitError {
+  constructor(
+    readonly accountId: string,
+    readonly invitationId: string,
+    options: { cause: unknown },
+  ) {
+    super(
+      "invitation_hook_failed",
+      "onAccepted failed after the invitation was accepted; re-run it from invitations.get",
+      options,
+    );
+  }
+}
+
+/**
+ * `invitations.create` found the open invitation of the address and ref changed twice: each try
+ * met an open invitation that ended before it could be read. Nothing was created and no mail
+ * went out. Call `create` again.
+ */
+export class InvitationChangedError extends IdentkitError {
+  constructor() {
+    super(
+      "invitation_changed",
+      "the open invitation of the address changed twice during create; call it again",
+    );
   }
 }
 
@@ -127,6 +164,13 @@ export class AllSessionsRevokedHookError extends IdentkitError {
    * status), and `accounts.disable` again ends them. The message names this error too.
    */
   readonly grantRevocationError: unknown;
+  /**
+   * Set only by `accounts.disable`: the store's error on the revocation of the account's
+   * delegated agents, else undefined. Same rule as `tokenRevocationError`: the hook error wins,
+   * `agents.validate` refuses agents of a disabled account, and `accounts.disable` again revokes
+   * them. The message names this error too.
+   */
+  readonly agentRevocationError: unknown;
 
   constructor(
     readonly accountId: string,
@@ -136,6 +180,7 @@ export class AllSessionsRevokedHookError extends IdentkitError {
       auditError?: unknown;
       tokenRevocationError?: unknown;
       grantRevocationError?: unknown;
+      agentRevocationError?: unknown;
     },
   ) {
     super("all_sessions_revoked_hook_failed", hookErrorMessage(options), options);
@@ -143,6 +188,7 @@ export class AllSessionsRevokedHookError extends IdentkitError {
     this.auditError = options?.auditError;
     this.tokenRevocationError = options?.tokenRevocationError;
     this.grantRevocationError = options?.grantRevocationError;
+    this.agentRevocationError = options?.agentRevocationError;
   }
 }
 

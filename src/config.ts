@@ -200,6 +200,12 @@ export const signInPolicySchema = z
     approvalEvidenceLevels: z.array(z.enum(["signature", "code-confirmation"])).min(1),
     /** If false, an e-mail code sign-in for an unknown address fails like a wrong code. */
     createAccountOnFirstSignIn: z.boolean(),
+    /**
+     * Who gets a sign-in code. `any` (the default): every valid address. `known`: only an
+     * active account. The answer, the store calls and the audit event count are the same for
+     * every address.
+     */
+    signInMailRecipients: z.enum(["any", "known"]).optional(),
   })
   .strict();
 

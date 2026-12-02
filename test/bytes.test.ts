@@ -4,6 +4,7 @@ import {
   bytesEqual,
   concatBytes,
   fromBase64Url,
+  isCanonicalBase64Url,
   randomBytes,
   randomInt,
   toBase64Url,
@@ -77,12 +78,23 @@ describe("byte helpers", () => {
       const bytes = new Uint8Array(nodeRandomBytes(length));
       const text = Buffer.from(bytes).toString("base64url");
       expect(toBase64Url(bytes)).toBe(text);
+      expect(isCanonicalBase64Url(text)).toBe(true);
       expect(toHex(bytes)).toBe(Buffer.from(bytes).toString("hex"));
       expect(Buffer.from(fromBase64Url(text) ?? []).equals(Buffer.from(bytes))).toBe(true);
     }
     expect(fromBase64Url("abcde")).toBeNull();
     expect(fromBase64Url("ab+c")).toBeNull();
     expect(fromBase64Url("ab=c")).toBeNull();
+    // fromBase64Url ignores unused trailing bits; isCanonicalBase64Url refuses them.
+    expect(Buffer.from(fromBase64Url("AB") ?? []).equals(Buffer.from([0]))).toBe(true);
+    expect(isCanonicalBase64Url("AA")).toBe(true);
+    expect(isCanonicalBase64Url("AB")).toBe(false);
+    expect(isCanonicalBase64Url("AAA")).toBe(true);
+    expect(isCanonicalBase64Url("AAB")).toBe(false);
+    expect(isCanonicalBase64Url("AAAA")).toBe(true);
+    expect(isCanonicalBase64Url("AA==")).toBe(false);
+    expect(isCanonicalBase64Url("ab+/")).toBe(false);
+    expect(isCanonicalBase64Url("")).toBe(true);
     expect(toHex(concatBytes(new Uint8Array([1]), new Uint8Array([2, 255])))).toBe("0102ff");
   });
 

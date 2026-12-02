@@ -1,3 +1,5 @@
+import type { Generated } from "kysely";
+
 /** Kysely table types for the identkit schema in `migrations/`. */
 export interface IdentkitDatabase {
   identkit_accounts: {
@@ -49,6 +51,23 @@ export interface IdentkitDatabase {
     step_up_at: Date | null;
     revoked_at: Date | null;
     revoke_reason: string | null;
+    /** Migration 0007. Optional on insert: the column default is `interactive`. */
+    kind: Generated<string>;
+    device_id: Generated<string | null>;
+    device_name: Generated<string | null>;
+    device_platform: Generated<string | null>;
+    device_public_key: Generated<string | null>;
+    device_key_algorithm: Generated<string | null>;
+    chain_started_at: Generated<Date | null>;
+    previous_token_digest: Generated<string | null>;
+    token_used_at: Generated<Date | null>;
+    refreshed_at: Generated<Date | null>;
+  };
+  /** Migration 0007: token digests that a device session gave up at a refresh. */
+  identkit_device_retired_digests: {
+    digest: string;
+    session_id: string;
+    retired_at: Date;
   };
   identkit_credentials: {
     id: string;
@@ -133,6 +152,22 @@ export interface IdentkitDatabase {
     revoked_at: Date | null;
     revoke_reason: string | null;
   };
+  identkit_agents: {
+    id: string;
+    account_id: string;
+    name: string;
+    scopes: string[];
+    ref: string | null;
+    token_digest: string;
+    digest_algorithm: string;
+    source: string;
+    created_by_session_id: string | null;
+    created_at: Date;
+    expires_at: Date;
+    last_used_at: Date | null;
+    revoked_at: Date | null;
+    revoke_reason: string | null;
+  };
   identkit_oauth_clients: {
     id: string;
     secret_digest: string | null;
@@ -182,6 +217,26 @@ export interface IdentkitDatabase {
     scopes: string[];
     created_at: Date;
     expires_at: Date;
+  };
+  identkit_invitations: {
+    id: string;
+    email: string;
+    address_digest: string;
+    display_name: string | null;
+    ref: string | null;
+    token_digest: string;
+    created_at: Date;
+    expires_at: Date;
+    last_sent_at: Date;
+    accepted_at: Date | null;
+    accepted_account_id: string | null;
+    ended_at: Date | null;
+    end_reason: string | null;
+  };
+  identkit_window_counts: {
+    key: string;
+    window_start: Date;
+    count: number;
   };
   identkit_oauth_registration_counts: {
     key: string;

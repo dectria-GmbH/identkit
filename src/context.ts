@@ -4,14 +4,18 @@ import type { Clock } from "./clock.js";
 import type { IdentkitConfig, SignInPolicy } from "./config.js";
 import type { SecretHasher } from "./crypto.js";
 import type { IdentityVerificationAdapter } from "./identity-verification.js";
+import type { InvitationView } from "./invitation-records.js";
 import type { SecretSealer } from "./sealer.js";
 import type { IdentkitStore } from "./storage/types.js";
 
 export type OtpMailPurpose = "sign_in" | "step_up";
 
 /**
- * Delivers a one-time code by e-mail. identkit passes only the recipient, the code, the
- * purpose and the lifetime. The message must not carry other personal data.
+ * Delivers mails with a one-time secret. identkit passes only the recipient, the secret, its
+ * lifetime and, for an invitation, the invitation. The message must not carry other personal
+ * data. Build a link in your sender: put the token into the URL fragment
+ * (`https://app.example/invitation#<token>`), so it is not sent to a server, not logged and not
+ * in a `Referer` header.
  */
 export interface MailSender {
   sendCode(message: {
@@ -20,6 +24,27 @@ export interface MailSender {
     purpose: OtpMailPurpose;
     expiresInMinutes: number;
   }): Promise<void>;
+  /** Required with the option `signInLinks`. Mails a single-use sign-in link. */
+  sendSignInLink?(message: { to: string; token: string; expiresInMinutes: number }): Promise<void>;
+  /** Required with the option `invitations`. Mails the invitation's link. */
+  sendInvitation?(message: {
+    to: string;
+    token: string;
+    invitation: InvitationView;
+    expiresAt: Date;
+  }): Promise<void>;
+  /**
+   * Optional. Keeps `task` and starts it one macrotask after the handler returns: collect the tasks
+   * of a request, then pass them to `ctx.waitUntil` behind `scheduler.wait(0)` in a Worker, or to
+   * `setImmediate` in Node. Starting `task` inside `defer` breaks the purpose: the response time
+   * then shows whether a mail went out. identkit uses it only for sign-in codes and links with the
+   * policy `signInMailRecipients: "known"`, and ignores it otherwise; `otp.sent` then means
+   * "accepted for delivery". `task` never throws (a sender error becomes the event
+   * `otp.send_failed`) and sends at most once. Tasks run in no fixed order: a superseded code or
+   * link can arrive after the newer one (only the newest works). A task that never runs (the
+   * process ends first) loses the mail silently; use a durable queue if that matters.
+   */
+  defer?(task: () => Promise<void>): void;
 }
 
 export interface Context {

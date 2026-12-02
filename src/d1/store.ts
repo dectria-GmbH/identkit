@@ -3,11 +3,14 @@ import { knownAuthMethods } from "../storage/auth-methods.js";
 import { applyThrottle, type ThrottleState } from "../storage/throttle-logic.js";
 import type {
   AccountRecord,
+  AgentRecord,
   ApiTokenRecord,
   ChallengeRecord,
   CredentialRecord,
+  DeviceBindingRecord,
   EnrollmentTokenRecord,
   IdentkitStore,
+  InvitationRecord,
   OAuthAccessTokenRecord,
   OAuthClientRecord,
   OAuthCodeRecord,
@@ -142,7 +145,10 @@ const CHALLENGE_PURPOSES = [
   "step_up",
   "approval",
   "approval_code",
+  "device_proof",
 ] as const;
+const SESSION_KINDS = ["interactive", "device"] as const;
+const DEVICE_KEY_ALGORITHMS = ["ES256", "EdDSA"] as const;
 const VERIFICATION_STATUSES = [
   "pending",
   "processing",
@@ -182,6 +188,30 @@ const toApiToken = (r: Row): ApiTokenRecord => ({
 const API_TOKEN_COLUMNS =
   "id, account_id, name, scopes, digest, digest_algorithm, source, created_at, expires_at, " +
   "last_used_at, revoked_at, revoke_reason";
+
+const AGENT_ALGORITHMS = ["hmac-sha256", "sha256"] as const;
+const AGENT_SOURCES = ["created", "import"] as const;
+
+const toAgent = (r: Row): AgentRecord => ({
+  id: text(r["id"]),
+  accountId: text(r["account_id"]),
+  name: text(r["name"]),
+  scopes: stringList(r["scopes"]),
+  ref: textOrNull(r["ref"]),
+  digest: text(r["token_digest"]),
+  digestAlgorithm: oneOf(r["digest_algorithm"], AGENT_ALGORITHMS),
+  source: oneOf(r["source"], AGENT_SOURCES),
+  createdBySessionId: textOrNull(r["created_by_session_id"]),
+  createdAt: date(r["created_at"]),
+  expiresAt: date(r["expires_at"]),
+  lastUsedAt: dateOrNull(r["last_used_at"]),
+  revokedAt: dateOrNull(r["revoked_at"]),
+  revokeReason: textOrNull(r["revoke_reason"]),
+});
+
+const AGENT_COLUMNS =
+  "id, account_id, name, scopes, ref, token_digest, digest_algorithm, source, " +
+  "created_by_session_id, created_at, expires_at, last_used_at, revoked_at, revoke_reason";
 
 const OAUTH_ALGORITHMS = ["hmac-sha256", "sha256"] as const;
 const OAUTH_AUTH_METHODS = ["none", "client_secret_basic", "client_secret_post"] as const;
@@ -318,9 +348,51 @@ const toAccount = (r: Row): AccountRecord => ({
   identityVerifiedAt: dateOrNull(r["identity_verified_at"]),
 });
 
+/** The columns of an account insert, bound as ?1 to ?8 by `accountValues`. */
+const ACCOUNT_INSERT_COLUMNS =
+  "id, email, webauthn_user_id, status, created_at, person_key_digest, assurance_level, " +
+  "identity_verified_at";
+
+/** The values of an account insert; `accounts.insert` and `insertInvitedAccount` share them. */
+const accountValues = (a: AccountRecord): unknown[] => [
+  a.id,
+  a.email,
+  a.webauthnUserId,
+  a.status,
+  ms(a.createdAt),
+  a.personKeyDigest,
+  a.assuranceLevel,
+  msOrNull(a.identityVerifiedAt),
+];
+
+const OTP_PURPOSES = ["sign_in", "step_up", "sign_in_link"] as const;
+const INVITATION_END_REASONS = ["revoked", "account_disabled", "replaced"] as const;
+const INVITATION_COLUMNS =
+  "id, email, address_digest, display_name, ref, token_digest, created_at, expires_at, " +
+  "last_sent_at, accepted_at, accepted_account_id, ended_at, end_reason";
+/** Not accepted, not ended, and `expires_at` after the parameter `at` (for example `?3`). */
+const openInvitation = (at: string) =>
+  `accepted_at IS NULL AND ended_at IS NULL AND expires_at > ${at}`;
+
+const toInvitation = (r: Row): InvitationRecord => ({
+  id: text(r["id"]),
+  email: text(r["email"]),
+  addressDigest: text(r["address_digest"]),
+  displayName: textOrNull(r["display_name"]),
+  ref: textOrNull(r["ref"]),
+  tokenDigest: text(r["token_digest"]),
+  createdAt: date(r["created_at"]),
+  expiresAt: date(r["expires_at"]),
+  lastSentAt: date(r["last_sent_at"]),
+  acceptedAt: dateOrNull(r["accepted_at"]),
+  acceptedAccountId: textOrNull(r["accepted_account_id"]),
+  endedAt: dateOrNull(r["ended_at"]),
+  endReason: oneOfOrNull(r["end_reason"], INVITATION_END_REASONS),
+});
+
 const toFlow = (r: Row): OtpFlowRecord => ({
   id: text(r["id"]),
-  purpose: oneOf(r["purpose"], ["sign_in", "step_up"]),
+  purpose: oneOf(r["purpose"], OTP_PURPOSES),
   email: text(r["email"]),
   addressDigest: text(r["address_digest"]),
   sessionId: textOrNull(r["session_id"]),
@@ -334,6 +406,7 @@ const toFlow = (r: Row): OtpFlowRecord => ({
 });
 
 function toSession(r: Row): SessionRecord {
+  const kind = oneOf(r["kind"], SESSION_KINDS);
   const stepUpMethod = oneOfOrNull(r["step_up_method"], STEP_UP_METHODS);
   const stepUpAt = dateOrNull(r["step_up_at"]);
   return {
@@ -349,6 +422,22 @@ function toSession(r: Row): SessionRecord {
     stepUp: stepUpMethod && stepUpAt ? { method: stepUpMethod, at: stepUpAt } : null,
     revokedAt: dateOrNull(r["revoked_at"]),
     revokeReason: textOrNull(r["revoke_reason"]),
+    kind,
+    device: kind === "device" ? toDeviceBinding(r) : null,
+  };
+}
+
+function toDeviceBinding(r: Row): DeviceBindingRecord {
+  return {
+    id: text(r["device_id"]),
+    name: textOrNull(r["device_name"]),
+    platform: textOrNull(r["device_platform"]),
+    publicKey: textOrNull(r["device_public_key"]),
+    keyAlgorithm: oneOfOrNull(r["device_key_algorithm"], DEVICE_KEY_ALGORITHMS),
+    chainStartedAt: date(r["chain_started_at"]),
+    previousTokenDigest: textOrNull(r["previous_token_digest"]),
+    tokenUsedAt: dateOrNull(r["token_used_at"]),
+    refreshedAt: dateOrNull(r["refreshed_at"]),
   };
 }
 
@@ -437,9 +526,15 @@ const sameThrottleState = (a: ThrottleState, b: ThrottleState): boolean =>
 const isD1Session = (db: D1DatabaseLike): boolean =>
   typeof Reflect.get(db, "getBookmark") === "function";
 
-const SESSION_COLUMNS =
+/** The columns an interactive session insert writes; the others keep their defaults. */
+const SESSION_INSERT_COLUMNS =
   "id, account_id, token_digest, state, auth_methods, created_at, last_seen_at, " +
   "absolute_expires_at, step_up_method, step_up_at, revoked_at, revoke_reason";
+/** Every session column (migration 0005 added the device columns). */
+const SESSION_COLUMNS =
+  `${SESSION_INSERT_COLUMNS}, kind, device_id, device_name, device_platform, ` +
+  "device_public_key, device_key_algorithm, chain_started_at, previous_token_digest, " +
+  "token_used_at, refreshed_at";
 const CREDENTIAL_COLUMNS =
   "id, account_id, public_key, counter, transports, device_type, backed_up, created_at, " +
   "last_used_at, activated_at";
@@ -492,19 +587,11 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
       async insert(a) {
         // Atomic: one INSERT. The unique e-mail makes a second insert of the address a no-op.
         const row = await one(
-          `INSERT INTO identkit_accounts (id, email, webauthn_user_id, status, created_at,
-             person_key_digest, assurance_level, identity_verified_at)
+          `INSERT INTO identkit_accounts (${ACCOUNT_INSERT_COLUMNS})
            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
            ON CONFLICT (email) DO NOTHING
            RETURNING id`,
-          a.id,
-          a.email,
-          a.webauthnUserId,
-          a.status,
-          ms(a.createdAt),
-          a.personKeyDigest,
-          a.assuranceLevel,
-          msOrNull(a.identityVerifiedAt),
+          ...accountValues(a),
         );
         return row ? "inserted" : "email_taken";
       },
@@ -714,7 +801,7 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
     sessions: {
       async insert(s) {
         await run(
-          `INSERT INTO identkit_sessions (${SESSION_COLUMNS})
+          `INSERT INTO identkit_sessions (${SESSION_INSERT_COLUMNS})
            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
           s.id,
           s.accountId,
@@ -781,18 +868,238 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
         );
         return row !== null;
       },
-      async revokeAllForAccount(accountId, at, reason, exceptId) {
+      async revokeAllForAccount(accountId, at, reason, exceptId, filter) {
+        const kinds = filter?.kinds;
+        if (kinds !== undefined && kinds.length === 0) return [];
+        const kindFilter =
+          kinds === undefined ? "" : `AND kind IN (${kinds.map((_, i) => `?${i + 5}`).join(", ")})`;
         // Atomic: one UPDATE over the live sessions of the account.
         const rows = await all(
           `UPDATE identkit_sessions SET revoked_at = ?2, revoke_reason = ?3
-           WHERE account_id = ?1 AND revoked_at IS NULL AND (?4 IS NULL OR id != ?4)
+           WHERE account_id = ?1 AND revoked_at IS NULL AND (?4 IS NULL OR id != ?4) ${kindFilter}
            RETURNING id`,
           accountId,
           ms(at),
           reason,
           exceptId ?? null,
+          ...(kinds ?? []),
         );
         return rows.map((r) => text(r["id"]));
+      },
+    },
+
+    deviceSessions: {
+      async insert(s, limit) {
+        const device = s.device;
+        if (s.kind !== "device" || !device) {
+          throw new Error("deviceSessions.insert needs a device session");
+        }
+        // Live as the contract defines it: not revoked, not past the end, not idle (?4).
+        const live = `kind = 'device' AND revoked_at IS NULL AND absolute_expires_at > ?3
+          AND (?4 IS NULL OR last_seen_at > ?4)`;
+        // ?1 account, ?2 device id, ?3 at, ?4 idle cutoff, ?5 cap, ?6 exclusive (0 or 1),
+        // ?7 source session id or null.
+        const guard = `(SELECT status FROM identkit_accounts WHERE id = ?1) = 'active'
+          AND (SELECT count(*) FROM identkit_sessions
+               WHERE account_id = ?1 AND device_id <> ?2 AND ${live}) < ?5
+          AND (?6 = 0 OR NOT EXISTS (SELECT 1 FROM identkit_sessions
+               WHERE device_id = ?2 AND account_id <> ?1 AND ${live}))
+          AND (?7 IS NULL OR EXISTS (SELECT 1 FROM identkit_sessions
+               WHERE id = ?7 AND revoked_at IS NULL))`;
+        const source = limit.source ?? null;
+        const guardValues = [
+          s.accountId,
+          device.id,
+          ms(limit.at),
+          msOrNull(limit.idleSince),
+          limit.maxLive,
+          limit.exclusiveDeviceId ? 1 : 0,
+          source?.sessionId ?? null,
+        ];
+        let replaced: unknown;
+        let inserted: unknown;
+        try {
+          // Atomic: one batch, which D1 runs as one transaction. Both writes carry the same
+          // guard. The update changes only sessions of this account and device, which the
+          // guard does not count, so the insert reads the same guard state. A unique
+          // violation (the id exists) rolls the whole batch back, the update included. The
+          // source revoke, if any, runs last and only if the new row exists, so a revoke of
+          // the source runs wholly before this batch (the guard fails) or after it.
+          const endSource = !source?.revokeReason
+            ? []
+            : [
+                db
+                  .prepare(
+                    `UPDATE identkit_sessions SET revoked_at = ?2, revoke_reason = ?3
+                       WHERE id = ?1 AND revoked_at IS NULL
+                         AND EXISTS (SELECT 1 FROM identkit_sessions
+                           WHERE id = ?4 AND token_digest = ?5)`,
+                  )
+                  .bind(source.sessionId, ms(limit.at), source.revokeReason, s.id, s.tokenDigest),
+              ];
+          [replaced, inserted] = await db.batch([
+            db
+              .prepare(
+                `UPDATE identkit_sessions SET revoked_at = ?3, revoke_reason = 'replaced'
+                 WHERE account_id = ?1 AND device_id = ?2 AND kind = 'device'
+                   AND revoked_at IS NULL AND ${guard}
+                 RETURNING id`,
+              )
+              .bind(...guardValues),
+            db
+              .prepare(
+                `INSERT INTO identkit_sessions (${SESSION_COLUMNS})
+                 SELECT ?8, ?1, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, 'device', ?2,
+                   ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26
+                 WHERE ${guard}
+                 RETURNING id`,
+              )
+              .bind(
+                ...guardValues,
+                s.id,
+                s.tokenDigest,
+                s.state,
+                JSON.stringify(s.authMethods),
+                ms(s.createdAt),
+                ms(s.lastSeenAt),
+                ms(s.absoluteExpiresAt),
+                s.stepUp?.method ?? null,
+                s.stepUp ? ms(s.stepUp.at) : null,
+                msOrNull(s.revokedAt),
+                s.revokeReason,
+                device.name,
+                device.platform,
+                device.publicKey,
+                device.keyAlgorithm,
+                ms(device.chainStartedAt),
+                device.previousTokenDigest,
+                msOrNull(device.tokenUsedAt),
+                msOrNull(device.refreshedAt),
+              ),
+            ...endSource,
+          ]);
+        } catch (error) {
+          if (isUniqueViolation(error)) {
+            const sameId = await one("SELECT id FROM identkit_sessions WHERE id = ?1", s.id);
+            if (sameId) return { status: "id_taken" };
+          }
+          throw error;
+        }
+        if (batchRows(inserted).length === 1) {
+          return { status: "inserted", replaced: batchRows(replaced).map((r) => text(r["id"])) };
+        }
+        // The read after a miss only names the reason.
+        const account = await one(
+          "SELECT status FROM identkit_accounts WHERE id = ?1",
+          s.accountId,
+        );
+        if (account?.["status"] !== "active") return { status: "account_inactive" };
+        if (source) {
+          const sourceLive = await one(
+            "SELECT id FROM identkit_sessions WHERE id = ?1 AND revoked_at IS NULL",
+            source.sessionId,
+          );
+          if (!sourceLive) return { status: "source_revoked" };
+        }
+        const reason = await one(
+          `SELECT
+             (SELECT count(*) FROM identkit_sessions
+              WHERE account_id = ?1 AND device_id <> ?2 AND ${live}) >= ?5 AS full,
+             (?6 = 1 AND EXISTS (SELECT 1 FROM identkit_sessions
+              WHERE device_id = ?2 AND account_id <> ?1 AND ${live})) AS taken`,
+          ...guardValues.slice(0, 6),
+        );
+        if (reason?.["full"] === 1) return { status: "limit_reached" };
+        if (reason?.["taken"] === 1) return { status: "device_taken" };
+        // The guard passed now: it failed only at the batch, so a concurrent change decided.
+        return { status: "limit_reached" };
+      },
+      async findByAnyDigest(digest) {
+        // Each of the three terms is an indexed lookup: the unique token digest, the previous
+        // digest index, and the primary key of the retired digest table.
+        const rows = await all(
+          `SELECT ${SESSION_COLUMNS} FROM identkit_sessions
+           WHERE token_digest = ?1 OR previous_token_digest = ?1
+             OR id = (SELECT session_id FROM identkit_device_retired_digests WHERE digest = ?1)`,
+          digest,
+        );
+        const current = rows.find((r) => r["token_digest"] === digest);
+        if (current) return { record: toSession(current), matched: "current" };
+        const previous = rows.find((r) => r["previous_token_digest"] === digest);
+        if (previous) return { record: toSession(previous), matched: "previous" };
+        const [retired] = rows;
+        return retired ? { record: toSession(retired), matched: "retired" } : null;
+      },
+      async listLive(accountId, at, limit, idleSince) {
+        const rows = await all(
+          `SELECT ${SESSION_COLUMNS} FROM identkit_sessions
+           WHERE account_id = ?1 AND kind = 'device' AND revoked_at IS NULL
+             AND absolute_expires_at > ?2 AND (?4 IS NULL OR last_seen_at > ?4)
+           ORDER BY created_at, id
+           LIMIT ?3`,
+          accountId,
+          ms(at),
+          limit,
+          msOrNull(idleSince),
+        );
+        return rows.map(toSession);
+      },
+      async markSeen(id, tokenDigest, at, notAfter) {
+        // Atomic: one UPDATE that matches only the live session with this token.
+        const row = await one(
+          `UPDATE identkit_sessions
+           SET token_used_at = COALESCE(token_used_at, ?3),
+             last_seen_at = CASE WHEN last_seen_at <= ?4 THEN ?3 ELSE last_seen_at END
+           WHERE id = ?1 AND token_digest = ?2 AND kind = 'device' AND revoked_at IS NULL
+           RETURNING id`,
+          id,
+          tokenDigest,
+          ms(at),
+          ms(notAfter),
+        );
+        return row !== null;
+      },
+      async refresh(id, read, u) {
+        // Atomic: one batch, which D1 runs as one transaction. The UPDATE matches only the live
+        // session whose digests are still the ones read. The retired digest is written only if
+        // the row now holds the new token digest, that is if this UPDATE won.
+        const lostResponse = read.matched === "previous";
+        const retired = lostResponse ? read.tokenDigest : read.previousTokenDigest;
+        const retire =
+          retired === null
+            ? []
+            : [
+                db
+                  .prepare(
+                    `INSERT INTO identkit_device_retired_digests (digest, session_id, retired_at)
+                     SELECT ?1, id, ?2 FROM identkit_sessions WHERE id = ?3 AND token_digest = ?4`,
+                  )
+                  .bind(retired, ms(u.refreshedAt), id, u.tokenDigest),
+              ];
+        const [updated] = await db.batch([
+          db
+            .prepare(
+              `UPDATE identkit_sessions
+               SET token_digest = ?4, previous_token_digest = ?5, absolute_expires_at = ?6,
+                 last_seen_at = ?7, refreshed_at = ?8, token_used_at = NULL
+               WHERE id = ?1 AND kind = 'device' AND revoked_at IS NULL AND token_digest = ?2
+                 AND previous_token_digest IS ?3
+                 ${lostResponse ? "AND token_used_at IS NULL" : ""}
+               RETURNING id`,
+            )
+            .bind(
+              id,
+              read.tokenDigest,
+              read.previousTokenDigest,
+              u.tokenDigest,
+              u.previousTokenDigest,
+              ms(u.absoluteExpiresAt),
+              ms(u.lastSeenAt),
+              ms(u.refreshedAt),
+            ),
+          ...retire,
+        ]);
+        return batchRows(updated).length === 1;
       },
     },
 
@@ -1282,6 +1589,392 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
           accountId,
         );
         return row !== null;
+      },
+    },
+
+    agents: {
+      async insert(a, limit) {
+        // Atomic: one INSERT ... SELECT. Its WHERE checks the account status, the creating
+        // session (?9, if any) and counts the live agents of the account in the same statement,
+        // so concurrent inserts never exceed the limit and a revoke of the session runs wholly
+        // before or after it. The primary key and the unique digest make a second insert a
+        // no-op. The reads after a miss only name the reason.
+        const sessionLive = `EXISTS (SELECT 1 FROM identkit_sessions
+               WHERE id = ?9 AND account_id = ?2 AND revoked_at IS NULL
+                 AND absolute_expires_at > ?15)`;
+        const row = await one(
+          `INSERT INTO identkit_agents (${AGENT_COLUMNS})
+           SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14
+           WHERE (SELECT status FROM identkit_accounts WHERE id = ?2) = 'active'
+             AND (?9 IS NULL OR ${sessionLive})
+             AND (
+               SELECT count(*) FROM identkit_agents
+               WHERE account_id = ?2 AND revoked_at IS NULL AND expires_at > ?15
+             ) < ?16
+           ON CONFLICT DO NOTHING
+           RETURNING id`,
+          a.id,
+          a.accountId,
+          a.name,
+          JSON.stringify(a.scopes),
+          a.ref,
+          a.digest,
+          a.digestAlgorithm,
+          a.source,
+          a.createdBySessionId,
+          ms(a.createdAt),
+          ms(a.expiresAt),
+          msOrNull(a.lastUsedAt),
+          msOrNull(a.revokedAt),
+          a.revokeReason,
+          ms(limit.at),
+          limit.maxActive,
+        );
+        if (row) return "inserted";
+        const account = await one(
+          "SELECT status FROM identkit_accounts WHERE id = ?1",
+          a.accountId,
+        );
+        if (account?.["status"] !== "active") return "account_inactive";
+        if (await one("SELECT id FROM identkit_agents WHERE id = ?1", a.id)) return "id_taken";
+        const taken = await one("SELECT id FROM identkit_agents WHERE token_digest = ?1", a.digest);
+        if (taken) return "digest_taken";
+        if (a.createdBySessionId !== null) {
+          const source = await one(
+            `SELECT id FROM identkit_sessions
+             WHERE id = ?1 AND account_id = ?2 AND revoked_at IS NULL
+               AND absolute_expires_at > ?3`,
+            a.createdBySessionId,
+            a.accountId,
+            ms(limit.at),
+          );
+          if (!source) return "session_ended";
+        }
+        return "limit_reached";
+      },
+      async findByDigests(digests) {
+        if (digests.length === 0) return [];
+        // One query: the agent and the status of its account.
+        const placeholders = digests.map((_, i) => `?${i + 1}`).join(", ");
+        const columns = AGENT_COLUMNS.split(", ")
+          .map((c) => `g.${c}`)
+          .join(", ");
+        const rows = await all(
+          `SELECT ${columns}, a.status AS account_status
+           FROM identkit_agents g JOIN identkit_accounts a ON a.id = g.account_id
+           WHERE g.token_digest IN (${placeholders})`,
+          ...digests,
+        );
+        return rows.map((r) => ({
+          record: toAgent(r),
+          accountStatus: oneOf(r["account_status"], ACCOUNT_STATUSES),
+        }));
+      },
+      async findById(id) {
+        const row = await one(`SELECT ${AGENT_COLUMNS} FROM identkit_agents WHERE id = ?1`, id);
+        return row ? toAgent(row) : null;
+      },
+      async listByAccount(accountId, { at, includeEnded, limit }) {
+        const rows = await all(
+          `SELECT ${AGENT_COLUMNS} FROM identkit_agents
+           WHERE account_id = ?1 AND (?2 = 1 OR (revoked_at IS NULL AND expires_at > ?3))
+           ORDER BY created_at, id LIMIT ?4`,
+          accountId,
+          includeEnded ? 1 : 0,
+          ms(at),
+          limit,
+        );
+        return rows.map(toAgent);
+      },
+      async markUsed(id, at, notAfter) {
+        // Atomic: one UPDATE that matches only while the last use is old enough.
+        const row = await one(
+          `UPDATE identkit_agents SET last_used_at = ?2
+           WHERE id = ?1 AND revoked_at IS NULL AND (last_used_at IS NULL OR last_used_at <= ?3)
+           RETURNING id`,
+          id,
+          ms(at),
+          ms(notAfter),
+        );
+        return row !== null;
+      },
+      async replaceDigest(id, accountId, oldDigest, next) {
+        // Compare-and-set in one UPDATE: of concurrent calls with one old digest, one matches.
+        const row = await one(
+          `UPDATE identkit_agents SET token_digest = ?4, digest_algorithm = ?5
+           WHERE id = ?1 AND account_id = ?2 AND token_digest = ?3 AND revoked_at IS NULL
+           RETURNING id`,
+          id,
+          accountId,
+          oldDigest,
+          next.digest,
+          next.digestAlgorithm,
+        );
+        return row !== null;
+      },
+      async revoke(id, accountId, at, reason) {
+        // Atomic: one UPDATE that matches only an agent that is not revoked yet.
+        const row = await one(
+          `UPDATE identkit_agents SET revoked_at = ?3, revoke_reason = ?4
+           WHERE id = ?1 AND account_id = ?2 AND revoked_at IS NULL
+           RETURNING id`,
+          id,
+          accountId,
+          ms(at),
+          reason,
+        );
+        return row !== null;
+      },
+      async revokeAllForAccount(accountId, at, reason) {
+        // Atomic: one UPDATE. It runs wholly before or wholly after a concurrent insert.
+        const rows = await all(
+          `UPDATE identkit_agents SET revoked_at = ?2, revoke_reason = ?3
+           WHERE account_id = ?1 AND revoked_at IS NULL
+           RETURNING id`,
+          accountId,
+          ms(at),
+          reason,
+        );
+        return rows.map((r) => text(r["id"]));
+      },
+      async delete(id, accountId) {
+        const row = await one(
+          "DELETE FROM identkit_agents WHERE id = ?1 AND account_id = ?2 RETURNING id",
+          id,
+          accountId,
+        );
+        return row !== null;
+      },
+      async purge({ before, limit }) {
+        // Bounded: one DELETE of at most `limit` ids that match the rule.
+        const rows = await all(
+          `DELETE FROM identkit_agents WHERE id IN (
+             SELECT id FROM identkit_agents
+             WHERE revoked_at <= ?1 OR expires_at <= ?1 LIMIT ?2
+           )
+           RETURNING id`,
+          ms(before),
+          limit,
+        );
+        return rows.length;
+      },
+    },
+
+    invitations: {
+      async insert(i, at) {
+        // Atomic: one batch, which D1 runs as one transaction. The update ends the expired
+        // unended invitation of the same address and ref, which holds the slot of the partial
+        // unique index; the insert then writes nothing only while an open one holds the slot.
+        const [replaced, inserted] = await db.batch([
+          db
+            .prepare(
+              `UPDATE identkit_invitations SET ended_at = ?3, end_reason = 'replaced'
+               WHERE address_digest = ?1 AND coalesce(ref, '') = ?2
+                 AND accepted_at IS NULL AND ended_at IS NULL AND expires_at <= ?3
+               RETURNING id`,
+            )
+            .bind(i.addressDigest, i.ref ?? "", ms(at)),
+          db
+            .prepare(
+              `INSERT INTO identkit_invitations (${INVITATION_COLUMNS})
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+               ON CONFLICT DO NOTHING
+               RETURNING id`,
+            )
+            .bind(
+              i.id,
+              i.email,
+              i.addressDigest,
+              i.displayName,
+              i.ref,
+              i.tokenDigest,
+              ms(i.createdAt),
+              ms(i.expiresAt),
+              ms(i.lastSentAt),
+              msOrNull(i.acceptedAt),
+              i.acceptedAccountId,
+              msOrNull(i.endedAt),
+              i.endReason,
+            ),
+        ]);
+        if (batchRows(inserted).length === 0) return { status: "already_open" };
+        const [row] = batchRows(replaced);
+        return { status: "inserted", replacedId: row ? text(row["id"]) : null };
+      },
+      async findById(id) {
+        const r = await one(
+          `SELECT ${INVITATION_COLUMNS} FROM identkit_invitations WHERE id = ?1`,
+          id,
+        );
+        return r ? toInvitation(r) : null;
+      },
+      async listOpenByAddress(addressDigest, at) {
+        const rows = await all(
+          `SELECT ${INVITATION_COLUMNS} FROM identkit_invitations
+           WHERE address_digest = ?1 AND ${openInvitation("?2")}
+           ORDER BY created_at, id`,
+          addressDigest,
+          ms(at),
+        );
+        return rows.map(toInvitation);
+      },
+      async list({ ref, addressDigest, at, includeEnded, limit }) {
+        const rows = await all(
+          `SELECT ${INVITATION_COLUMNS} FROM identkit_invitations
+           WHERE (?1 IS NULL OR ref = ?1) AND (?2 IS NULL OR address_digest = ?2)
+             AND (?3 = 1 OR (${openInvitation("?4")}))
+           ORDER BY created_at, id
+           LIMIT ?5`,
+          ref,
+          addressDigest,
+          includeEnded ? 1 : 0,
+          ms(at),
+          limit,
+        );
+        return rows.map(toInvitation);
+      },
+      async replaceToken(id, oldDigest, next) {
+        // Atomic: one UPDATE that matches only the unended invitation with the old digest.
+        const row = await one(
+          `UPDATE identkit_invitations
+           SET token_digest = ?3, expires_at = ?4, last_sent_at = ?5
+           WHERE id = ?1 AND token_digest = ?2 AND accepted_at IS NULL AND ended_at IS NULL
+           RETURNING id`,
+          id,
+          oldDigest,
+          next.tokenDigest,
+          ms(next.expiresAt),
+          ms(next.lastSentAt),
+        );
+        return row !== null;
+      },
+      async accept(id, tokenDigest, accountId, at) {
+        // Atomic: one UPDATE whose WHERE also reads the account status, so a disable runs
+        // wholly before it (no match) or after it.
+        const row = await one(
+          `UPDATE identkit_invitations SET accepted_at = ?4, accepted_account_id = ?3
+           WHERE id = ?1 AND token_digest = ?2 AND ${openInvitation("?4")}
+             AND EXISTS (SELECT 1 FROM identkit_accounts WHERE id = ?3 AND status = 'active')
+           RETURNING id`,
+          id,
+          tokenDigest,
+          accountId,
+          ms(at),
+        );
+        return row !== null;
+      },
+      async insertInvitedAccount(a, at, required) {
+        // Atomic: one batch, which D1 runs as one transaction. The account insert and the
+        // accept carry the same invitation guard, and the accept also needs the new account
+        // row, so it changes nothing when the insert wrote nothing (a taken address returns no
+        // row; it does not abort the batch). A concurrent end runs wholly before or after it.
+        const guard = required
+          ? `EXISTS (SELECT 1 FROM identkit_invitations WHERE email = ?2 AND id = ?10
+               AND token_digest = ?11 AND ${openInvitation("?9")})`
+          : `EXISTS (SELECT 1 FROM identkit_invitations WHERE email = ?2
+               AND ${openInvitation("?9")})`;
+        const values = [
+          ...accountValues(a),
+          ms(at),
+          ...(required ? [required.id, required.tokenDigest] : []),
+        ];
+        const [inserted, accepted] = await db.batch([
+          db
+            .prepare(
+              `INSERT INTO identkit_accounts (${ACCOUNT_INSERT_COLUMNS})
+               SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE ${guard}
+               ON CONFLICT (email) DO NOTHING
+               RETURNING id`,
+            )
+            .bind(...values),
+          ...(required
+            ? [
+                db
+                  .prepare(
+                    `UPDATE identkit_invitations SET accepted_at = ?9, accepted_account_id = ?1
+                     WHERE id = ?10 AND ${guard}
+                       AND EXISTS (SELECT 1 FROM identkit_accounts WHERE id = ?1)
+                     RETURNING ${INVITATION_COLUMNS}`,
+                  )
+                  .bind(...values),
+              ]
+            : []),
+        ]);
+        if (batchRows(inserted).length === 1) {
+          if (!required) return { status: "inserted", invitation: null };
+          const [row] = batchRows(accepted);
+          if (!row) throw new Error("invited account inserted without its accept");
+          return { status: "inserted", invitation: toInvitation(row) };
+        }
+        // The read after a miss only names the reason, in the order of the guards.
+        const reason = await one(
+          `SELECT ${guard} AS invited,
+             EXISTS (SELECT 1 FROM identkit_accounts WHERE email = ?2) AS taken`,
+          ...values,
+        );
+        if (reason?.["invited"] === 1 && reason["taken"] === 1) return { status: "email_taken" };
+        return { status: required ? "unavailable" : "not_invited" };
+      },
+      async end(id, at, reason) {
+        const row = await one(
+          `UPDATE identkit_invitations SET ended_at = ?2, end_reason = ?3
+           WHERE id = ?1 AND accepted_at IS NULL AND ended_at IS NULL
+           RETURNING id`,
+          id,
+          ms(at),
+          reason,
+        );
+        return row !== null;
+      },
+      async purge({ before, limit }) {
+        // Bounded: one DELETE of at most `limit` invitations that match the rule.
+        const rows = await all(
+          `DELETE FROM identkit_invitations WHERE id IN (
+             SELECT id FROM identkit_invitations
+             WHERE accepted_at <= ?1 OR ended_at <= ?1 OR expires_at <= ?1
+             LIMIT ?2
+           )
+           RETURNING id`,
+          ms(before),
+          limit,
+        );
+        return rows.length;
+      },
+    },
+    windowCounts: {
+      async reserve(keys) {
+        // One upsert per key, in order, and no further key after a refusal. Each upsert is one
+        // atomic statement whose WHERE sees the count of the call before, so no count passes
+        // its max. A newer window replaces the stored one; an older one counts in the stored
+        // window. Not one batch: a batch would count the later keys also after a refusal.
+        for (const { key, windowStart, max } of keys) {
+          const row = await one(
+            `INSERT INTO identkit_window_counts (key, window_start, count)
+             VALUES (?1, ?2, 1)
+             ON CONFLICT (key) DO UPDATE SET
+               window_start = MAX(window_start, excluded.window_start),
+               count = CASE WHEN excluded.window_start > window_start THEN 1 ELSE count + 1 END
+             WHERE excluded.window_start > window_start OR count < ?3
+             RETURNING count`,
+            key,
+            ms(windowStart),
+            max,
+          );
+          if (row === null) return { limitReached: key };
+        }
+        return "reserved";
+      },
+      async purge({ before, limit }) {
+        // Bounded: one DELETE of at most `limit` keys that match the rule.
+        const rows = await all(
+          `DELETE FROM identkit_window_counts WHERE key IN (
+             SELECT key FROM identkit_window_counts WHERE window_start < ?1 LIMIT ?2
+           )
+           RETURNING key`,
+          ms(before),
+          limit,
+        );
+        return rows.length;
       },
     },
 

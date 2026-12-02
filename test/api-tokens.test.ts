@@ -848,7 +848,7 @@ describe("api tokens: one token stored twice", () => {
     });
     expect(await t.ik.apiTokens.list(accountId)).toHaveLength(1);
     await t.ik.apiTokens.revoke({ accountId, tokenId: first.apiToken.id });
-    // Probe P1 of the review: the keyed copy brought a revoked token back.
+    // A keyed copy must not bring a revoked token back.
     expect(await t.ik.apiTokens.import({ ...base, token })).toEqual({ status: "revoked" });
     expect(await t.ik.apiTokens.verify(token)).toEqual({ status: "refused", reason: "revoked" });
     // Also after the operator turned legacy digests off: the revoked row still counts.
@@ -867,7 +867,7 @@ describe("api tokens: one token stored twice", () => {
       sha256Digest: t.legacy(token),
     });
     expect(first.status).toBe("imported");
-    // Probe P1b of the review: the keyed copy on b made the token authenticate as a or b.
+    // A keyed copy on b would let the token authenticate as a or b.
     expect(await t.ik.apiTokens.import({ ...importInput(t, b), token })).toEqual({
       status: "digest_taken",
     });
