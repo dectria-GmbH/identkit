@@ -14,7 +14,12 @@ concurrency:
 
 jobs:
   check:
-    name: types, lint, format, tests, build
+    # Node 24 is the engines floor, Node 26 the newest LTS.
+    name: types, lint, format, tests, build (node ${{ matrix.node }})
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [24, 26]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -40,7 +45,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
@@ -67,7 +72,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version: 26
       - name: warn on long lines and review ids
         continue-on-error: true
         env:
@@ -85,7 +90,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version: 26
       - run: pnpm audit --audit-level low
 
   secrets:

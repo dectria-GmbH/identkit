@@ -57,7 +57,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version: 26
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - name: Pack the tarball
@@ -85,7 +85,7 @@ jobs:
     steps:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version: 26
       # Trusted publishing needs npm CLI 11.5.1 or later (npm docs, "Trusted publishing").
       - name: Check the npm version
         run: |
