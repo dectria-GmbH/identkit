@@ -674,14 +674,16 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
           nextAllowedAt: addSeconds(date(row["last_sent_at"]), cooldownSeconds),
         };
       },
-      async supersedeOpen(addressDigest, purpose, at) {
+      async supersedeOpen({ addressDigest, purpose, clientDigest }, at) {
+        // `IS` compares null like a value: a null client matches only flows without one.
         await run(
           `UPDATE identkit_otp_flows SET superseded_at = ?3
-           WHERE address_digest = ?1 AND purpose = ?2
+           WHERE address_digest = ?1 AND purpose = ?2 AND client_digest IS ?4
              AND consumed_at IS NULL AND superseded_at IS NULL`,
           addressDigest,
           purpose,
           ms(at),
+          clientDigest,
         );
       },
       async insert(f) {

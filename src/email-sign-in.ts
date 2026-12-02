@@ -62,8 +62,8 @@ export interface EmailSignIn {
   verifyCode(input: { flowId: string; code: string }): Promise<EmailSignInResult>;
   /**
    * Sends a single-use sign-in link: the same recipient rule, cooldown and client limit as a
-   * code (one sign-in mail per address and cooldown, code or link). Returns no token and no
-   * flow id. Throws `NotConfiguredError` without the option `signInLinks`.
+   * code (one sign-in mail per address, client and cooldown, code or link). Returns no token
+   * and no flow id. Throws `NotConfiguredError` without the option `signInLinks`.
    */
   requestLink(input: { email: string; clientKey: string }): Promise<RequestSignInLinkResult>;
   /**

@@ -4,7 +4,7 @@ import { digestsEqual, randomId, randomToken } from "./crypto.js";
 import { normalizeEmail } from "./email.js";
 import { MethodNotAllowedError, NotConfiguredError } from "./errors.js";
 import { codeNormalizer, randomCode } from "./otp-code.js";
-import { lockoutKey } from "./otp-keys.js";
+import { lockoutKey, sendGateKey } from "./otp-keys.js";
 import { createAddressBudget } from "./address-budget.js";
 import type { OtpFlowRecord, OtpPurpose } from "./storage/types.js";
 
@@ -197,11 +197,15 @@ export function createOtpEngine(ctx: Context): OtpEngine {
     return { email, addressDigest: await hasher.digest("address", email) };
   }
 
-  /** The send cooldown, the recipient policy, then one open flow per address and purpose. */
+  /**
+   * The send cooldown, the recipient policy, then one open flow per address, purpose and client.
+   * Cooldown and supersede are per client: another client's request never holds back or ends
+   * the owner's code.
+   */
   async function issueFlow(spec: FlowSpec, now: Date): Promise<IssuedFlow> {
-    const { purpose, addressDigest } = spec;
+    const { purpose, addressDigest, clientDigest } = spec;
     const slot = await store.otp.claimSendSlot(
-      `${spec.gate}:${addressDigest}`,
+      sendGateKey(spec.gate, addressDigest, clientDigest),
       now,
       rules.resendCooldownSeconds,
     );
@@ -213,7 +217,7 @@ export function createOtpEngine(ctx: Context): OtpEngine {
     const decision = spec.deliver
       ? await spec.deliver({ email: spec.email, addressDigest })
       : "send";
-    await store.otp.supersedeOpen(addressDigest, purpose, now);
+    await store.otp.supersedeOpen({ addressDigest, purpose, clientDigest }, now);
     const secret = spec.newSecret(decision === "send");
     const base: FlowBase = { id: randomId(), purpose, addressDigest, sessionId: spec.sessionId };
     const flow: OtpFlowRecord = {

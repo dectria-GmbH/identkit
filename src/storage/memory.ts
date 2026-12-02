@@ -217,11 +217,12 @@ export function createMemoryStore(): IdentkitStore {
         sendGates.set(gateKey, at);
         return Promise.resolve({ claimed: true, nextAllowedAt: addSeconds(at, cooldownSeconds) });
       },
-      supersedeOpen(addressDigest, purpose, at) {
+      supersedeOpen({ addressDigest, purpose, clientDigest }, at) {
         for (const flow of flows.values()) {
           if (
             flow.addressDigest === addressDigest &&
             flow.purpose === purpose &&
+            flow.clientDigest === clientDigest &&
             flow.consumedAt === null &&
             flow.supersededAt === null
           ) {

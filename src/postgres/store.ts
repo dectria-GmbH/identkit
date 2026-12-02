@@ -597,12 +597,14 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
           .executeTakeFirstOrThrow();
         return { claimed: false, nextAllowedAt: addSeconds(row.last_sent_at, cooldownSeconds) };
       },
-      async supersedeOpen(addressDigest, purpose, at) {
+      async supersedeOpen({ addressDigest, purpose, clientDigest }, at) {
+        // The open-flow index finds the few open flows of the address; the client filters them.
         await db
           .updateTable("identkit_otp_flows")
           .set({ superseded_at: at })
           .where("address_digest", "=", addressDigest)
           .where("purpose", "=", purpose)
+          .where("client_digest", clientDigest === null ? "is" : "=", clientDigest)
           .where("consumed_at", "is", null)
           .where("superseded_at", "is", null)
           .execute();

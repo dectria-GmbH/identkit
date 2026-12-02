@@ -32,3 +32,17 @@ export function attemptBudgetKey(purpose: "sign_in" | "step_up", addressDigest: 
 export function budgetExhaustedKey(purpose: "sign_in" | "step_up", addressDigest: string): string {
   return `otp-attempts-exhausted:${purpose}:${addressDigest}`;
 }
+
+/**
+ * The send cooldown gate (`otp.claimSendSlot`). Sign-in codes and links share it per address
+ * and client; step-up has one per address.
+ */
+export function sendGateKey(
+  gate: "sign_in" | "step_up",
+  addressDigest: string,
+  clientDigest: string | null,
+): string {
+  return clientDigest === null
+    ? `${gate}:${addressDigest}`
+    : `${gate}:${addressDigest}:${clientDigest}`;
+}

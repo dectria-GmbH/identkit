@@ -330,7 +330,22 @@ describe("e-mail code sign-in", () => {
     expect(t.mail.sent).toHaveLength(2);
   });
 
-  it("a new code supersedes the previous code of the same address", async () => {
+  it("rule: resend cooldown - another client gets a code inside the cooldown of the first", async () => {
+    const t = setup();
+    await t.codeFor("person@example.org");
+    const other = await t.ik.emailSignIn.requestCode({
+      email: "person@example.org",
+      clientKey: "203.0.113.66",
+    });
+    expect(other.status).toBe("sent");
+    expect(t.mail.sent).toHaveLength(2);
+    // The first client's cooldown still runs.
+    expect(
+      await t.ik.emailSignIn.requestCode({ email: "person@example.org", clientKey: CLIENT }),
+    ).toEqual({ status: "cooldown", retryAfterSeconds: testConfig.emailOtp.resendCooldownSeconds });
+  });
+
+  it("a new code supersedes the previous code of the same address and client", async () => {
     const t = setup();
     const first = await t.codeFor("person@example.org");
     t.clock.advanceSeconds(testConfig.emailOtp.resendCooldownSeconds);
@@ -339,6 +354,39 @@ describe("e-mail code sign-in", () => {
       status: "failed",
       reason: "invalid",
     });
+  });
+
+  it("another client's request leaves the open code verifiable", async () => {
+    const t = setup();
+    const owner = await t.codeFor("person@example.org");
+    const attacker = await t.codeFor("person@example.org", "203.0.113.66");
+    expect(attacker.flowId).not.toBe(owner.flowId);
+    expect((await t.ik.emailSignIn.verifyCode(owner)).status).toBe("signed_in");
+  });
+
+  it("parallel requests: one client gets one code, two clients get one open code each", async () => {
+    const t = setup();
+    const email = "person@example.org";
+    const same = await Promise.all(
+      [CLIENT, CLIENT, CLIENT].map((clientKey) =>
+        t.ik.emailSignIn.requestCode({ email, clientKey }),
+      ),
+    );
+    expect(same.filter((r) => r.status === "sent")).toHaveLength(1);
+    expect(t.mail.sent).toHaveLength(1);
+
+    const u = setup();
+    const two = await Promise.all(
+      [CLIENT, "203.0.113.66"].map((clientKey) =>
+        u.ik.emailSignIn.requestCode({ email, clientKey }),
+      ),
+    );
+    expect(two.map((r) => r.status)).toEqual(["sent", "sent"]);
+    for (const result of two) {
+      if (result.status !== "sent") continue;
+      const stored = await u.store.otp.findById(result.flowId);
+      expect(stored?.supersededAt).toBeNull();
+    }
   });
 
   it("rule: single use - a code works only once", async () => {

@@ -621,8 +621,14 @@ export interface IdentkitStore {
       at: Date,
       cooldownSeconds: number,
     ): Promise<{ claimed: boolean; nextAllowedAt: Date }>;
-    /** Marks all open flows of the address and purpose as superseded. */
-    supersedeOpen(addressDigest: string, purpose: OtpPurpose, at: Date): Promise<void>;
+    /**
+     * Marks the open flows of the address, purpose and client as superseded. A null
+     * `clientDigest` matches only flows without one (step-up, and flows written before 0.6.0).
+     */
+    supersedeOpen(
+      scope: { addressDigest: string; purpose: OtpPurpose; clientDigest: string | null },
+      at: Date,
+    ): Promise<void>;
     insert(flow: OtpFlowRecord): Promise<void>;
     findById(id: string): Promise<OtpFlowRecord | null>;
     /**

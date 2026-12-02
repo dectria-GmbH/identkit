@@ -369,11 +369,35 @@ export function runStoreContract(
       expect(await store.otp.consume(f.id, f.expiresAt)).toBe(false);
       const g = flow();
       await store.otp.insert(g);
-      await store.otp.supersedeOpen(g.addressDigest, "step_up", T0);
+      const scope = { addressDigest: g.addressDigest, clientDigest: g.clientDigest };
+      await store.otp.supersedeOpen({ ...scope, purpose: "step_up" }, T0);
       expect((await store.otp.reserveAttempt(g.id, T0)).status).toBe("reserved");
-      await store.otp.supersedeOpen(g.addressDigest, "sign_in", T0);
+      await store.otp.supersedeOpen({ ...scope, purpose: "sign_in" }, T0);
       expect(await store.otp.reserveAttempt(g.id, T0)).toEqual({ status: "unavailable" });
       expect(await store.otp.reserveAttempt("missing", T0)).toEqual({ status: "unavailable" });
+    });
+
+    it("otp: supersedeOpen ends only the open flows of its address, purpose and client", async () => {
+      const store = await factory();
+      const addressDigest = uid("addr");
+      const mine = uid("client");
+      const target = flow({ addressDigest, clientDigest: mine });
+      const kept = [
+        flow({ addressDigest, clientDigest: uid("client") }),
+        flow({ addressDigest, clientDigest: null }),
+        flow({ addressDigest, clientDigest: mine, purpose: "sign_in_link" }),
+        flow({ clientDigest: mine }),
+      ];
+      for (const f of [target, ...kept]) await store.otp.insert(f);
+      await store.otp.supersedeOpen({ addressDigest, purpose: "sign_in", clientDigest: mine }, T0);
+      expect((await store.otp.findById(target.id))?.supersededAt).toEqual(T0);
+      for (const f of kept) {
+        expect((await store.otp.findById(f.id))?.supersededAt, f.id).toBeNull();
+      }
+      // A null client matches only the flows without one.
+      await store.otp.supersedeOpen({ addressDigest, purpose: "sign_in", clientDigest: null }, T0);
+      expect((await store.otp.findById(kept[1]?.id ?? ""))?.supersededAt).toEqual(T0);
+      expect((await store.otp.findById(kept[0]?.id ?? ""))?.supersededAt).toBeNull();
     });
 
     it("otp: a flow is consumed once, also under concurrency", async () => {
