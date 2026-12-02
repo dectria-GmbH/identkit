@@ -7,10 +7,14 @@ import { codeNormalizer, randomCode } from "./otp-code.js";
 import { lockoutKey } from "./otp-keys.js";
 import type { OtpFlowRecord, OtpPurpose } from "./storage/types.js";
 
+/**
+ * `locked`: code sign-in is paused for this address and client (or, for step-up, this address).
+ * It carries no end time: a caller without a session must not learn when a lock ends.
+ */
 export type RequestCodeResult =
   | { status: "sent"; flowId: string; expiresAt: Date; resendAfter: Date }
   | { status: "cooldown"; retryAfterSeconds: number }
-  | { status: "locked"; retryAfterSeconds: number };
+  | { status: "locked" };
 
 export type CodeFailure = { status: "failed"; reason: "invalid" | "expired" | "locked" };
 
@@ -246,7 +250,7 @@ export function createOtpEngine(ctx: Context): OtpEngine {
     );
     if (lockedUntil) {
       await ctx.emit({ type: "otp.send_refused", addressDigest, purpose, reason: "locked" });
-      return { status: "locked", retryAfterSeconds: secondsUntil(now, lockedUntil) };
+      return { status: "locked" };
     }
 
     const issued = await issueFlow(

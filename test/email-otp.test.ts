@@ -1,5 +1,12 @@
-import { describe, expect, it } from "vitest";
-import { createMemoryStore, InvalidEmailError, MethodNotAllowedError } from "../src/index.js";
+import { describe, expect, expectTypeOf, it } from "vitest";
+import {
+  createMemoryStore,
+  InvalidEmailError,
+  MethodNotAllowedError,
+  type RequestCodeResult,
+  type RequestSignInCodeResult,
+} from "../src/index.js";
+import { lockoutKey } from "../src/otp-keys.js";
 import type { IdentkitStore } from "../src/storage/types.js";
 import { otherCode, setup, testConfig, tracingStore, CLIENT } from "./helpers.js";
 
@@ -110,9 +117,10 @@ describe("e-mail code sign-in", () => {
       },
     ]);
     expect(t.audit.ofType("address.locked")).toEqual([]);
-    // While locked, no new code goes out to this address for this client.
+    // While locked, no new code goes out to this address for this client, and the answer has
+    // no end time.
     const blocked = await t.ik.emailSignIn.requestCode({ email, clientKey: CLIENT });
-    expect(blocked.status).toBe("locked");
+    expect(blocked).toEqual({ status: "locked" });
     // After the lock time, sign-in works again.
     t.clock.advanceSeconds(testConfig.emailOtp.lockout.lockSeconds);
     expect((await t.signIn(email)).status).toBe("signed_in");
@@ -163,6 +171,11 @@ describe("e-mail code sign-in", () => {
       t.audit.ofType("otp.verify_failed").filter((e) => e.reason === "wrong_code").length;
     const end = t.clock.now().getTime() + 86_400_000;
     let comparedAtFirstLock: number | null = null;
+    const lock = lockoutKey(
+      "sign_in",
+      await t.hasher.digest("address", email),
+      await t.hasher.digest("otp-client-key", CLIENT),
+    );
     // 24 hours of exactly `maxFailures` wrong codes per window, and a wait whenever locked.
     while (t.clock.now().getTime() < end) {
       const windowStart = t.clock.now().getTime();
@@ -170,7 +183,10 @@ describe("e-mail code sign-in", () => {
       while (inWindow < maxFailures) {
         const requested = await t.ik.emailSignIn.requestCode({ email, clientKey: CLIENT });
         if (requested.status === "locked") {
-          t.clock.advanceSeconds(requested.retryAfterSeconds);
+          // The answer has no end time; the attacker learns it by trying, the test from the store.
+          const until = await t.store.throttle.peek(lock, t.clock.now());
+          if (!until) throw new Error("locked without a running lock");
+          t.clock.set(until);
           break;
         }
         if (requested.status !== "sent") throw new Error(requested.status);
@@ -481,6 +497,17 @@ describe("e-mail code sign-in", () => {
       status: "failed",
       reason: "invalid",
     });
+  });
+});
+
+describe("rule: no lock end time", () => {
+  it("the locked answer of a code request has no retryAfterSeconds", () => {
+    expectTypeOf<Extract<RequestCodeResult, { status: "locked" }>>().toEqualTypeOf<{
+      status: "locked";
+    }>();
+    expectTypeOf<Extract<RequestSignInCodeResult, { status: "locked" }>>().toEqualTypeOf<{
+      status: "locked";
+    }>();
   });
 });
 
