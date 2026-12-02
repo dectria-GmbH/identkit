@@ -1,5 +1,6 @@
 import { fromBase64Url, isCanonicalBase64Url, utf8, type WebCryptoKey } from "./bytes.js";
 import { InvalidArgumentError } from "./errors.js";
+import { isRecord } from "./records.js";
 
 /**
  * Signature algorithms of the tokens identkit issues: Ed25519 (`EdDSA`, RFC 8037) and ECDSA
@@ -93,9 +94,6 @@ const KEY_TYPE: Record<JwtAlgorithm, { kty: "OKP" | "EC"; crv: "Ed25519" | "P-25
   ES256: { kty: "EC", crv: "P-256" },
 };
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 const isAlgorithm = (value: unknown): value is JwtAlgorithm =>
   value === "EdDSA" || value === "ES256";
 
@@ -121,7 +119,7 @@ const isCoordinate = (value: unknown): value is string =>
  */
 export function publicJwkOf(kid: string, alg: JwtAlgorithm, jwk: unknown): PublicJwk {
   const { kty, crv } = KEY_TYPE[alg];
-  if (!isObject(jwk) || jwk["kty"] !== kty || jwk["crv"] !== crv || !isCoordinate(jwk["x"])) {
+  if (!isRecord(jwk) || jwk["kty"] !== kty || jwk["crv"] !== crv || !isCoordinate(jwk["x"])) {
     throw new InvalidArgumentError(`jwt signer: key "${kid}" is not a ${crv} key for ${alg}`);
   }
   if (alg === "ES256") {
@@ -211,7 +209,7 @@ async function importSigningKey(
     }
   }
   const publicJwk = publicJwkOf(kid, alg, source);
-  const d = isObject(source) ? source["d"] : undefined;
+  const d = isRecord(source) ? source["d"] : undefined;
   if (!isBase64Url(d)) throw wrongKey();
   try {
     const privateKey = await crypto.subtle.importKey(
@@ -260,7 +258,7 @@ async function selfTest(kid: string, key: SigningKey): Promise<void> {
  * private part makes that call throw `InvalidArgumentError`.
  */
 export function createWebCryptoJwtSigner(options: WebCryptoJwtSignerOptions): JwtSigner {
-  if (!isObject(options) || !isObject(options.keys)) {
+  if (!isRecord(options) || !isRecord(options.keys)) {
     throw new InvalidArgumentError("jwt signer: options need keys and activeKeyId");
   }
   const sources = new Map<string, { alg: JwtAlgorithm; privateKey: string | JwtSigningJwk }>();
@@ -268,13 +266,13 @@ export function createWebCryptoJwtSigner(options: WebCryptoJwtSignerOptions): Jw
     if (!KEY_ID.test(kid)) {
       throw new InvalidArgumentError("jwt signer: key ids must match [A-Za-z0-9_-]{1,64}");
     }
-    if (!isObject(entry) || !isAlgorithm(entry["alg"])) {
+    if (!isRecord(entry) || !isAlgorithm(entry["alg"])) {
       throw new InvalidArgumentError(`jwt signer: key "${kid}" needs alg "EdDSA" or "ES256"`);
     }
     const privateKey = entry["privateKey"];
     if (typeof privateKey === "string") {
       sources.set(kid, { alg: entry["alg"], privateKey });
-    } else if (isObject(privateKey)) {
+    } else if (isRecord(privateKey)) {
       // A copy of the members identkit reads, so a later change to the input has no effect.
       const copy: JwtSigningJwk = {};
       for (const member of ["kty", "crv", "x", "y", "d"] as const) {
@@ -294,7 +292,7 @@ export function createWebCryptoJwtSigner(options: WebCryptoJwtSignerOptions): Jw
 
   const publishedOnly: PublicJwk[] = [];
   if (options.publishedOnly !== undefined) {
-    if (!isObject(options.publishedOnly)) {
+    if (!isRecord(options.publishedOnly)) {
       throw new InvalidArgumentError("jwt signer: publishedOnly must be an object");
     }
     for (const [kid, entry] of Object.entries(options.publishedOnly)) {
@@ -304,11 +302,11 @@ export function createWebCryptoJwtSigner(options: WebCryptoJwtSignerOptions): Jw
       if (sources.has(kid)) {
         throw new InvalidArgumentError(`jwt signer: key id "${kid}" is in keys and publishedOnly`);
       }
-      if (!isObject(entry) || !isAlgorithm(entry["alg"])) {
+      if (!isRecord(entry) || !isAlgorithm(entry["alg"])) {
         throw new InvalidArgumentError(`jwt signer: key "${kid}" needs alg "EdDSA" or "ES256"`);
       }
       const publicKey = entry["publicKey"];
-      if (isObject(publicKey) && publicKey["d"] !== undefined) {
+      if (isRecord(publicKey) && publicKey["d"] !== undefined) {
         throw new InvalidArgumentError(
           `jwt signer: publishedOnly key "${kid}" holds a private key; pass the public part`,
         );

@@ -4,6 +4,7 @@ import type {
   AgentRecord,
   ApiTokenRecord,
   IdentkitStore,
+  InvitationRecord,
   OAuthAccessTokenRecord,
   OAuthClientRecord,
   OAuthCodeRecord,
@@ -263,6 +264,35 @@ function oauthCode(
 
 const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : 1);
 
+function windowCountsOf(store: IdentkitStore) {
+  if (!store.windowCounts) throw new Error("store has no windowCounts");
+  return store.windowCounts;
+}
+
+function invitationsOf(store: IdentkitStore) {
+  if (!store.invitations) throw new Error("store has no invitations");
+  return store.invitations;
+}
+
+function invitation(overrides: Partial<InvitationRecord> = {}): InvitationRecord {
+  return {
+    id: uid("inv"),
+    email: `${uid("invited")}@example.org`,
+    addressDigest: uid("addr"),
+    displayName: null,
+    ref: null,
+    tokenDigest: uid("itok"),
+    createdAt: T0,
+    expiresAt: addSeconds(T0, 7 * 86_400),
+    lastSentAt: T0,
+    acceptedAt: null,
+    acceptedAccountId: null,
+    endedAt: null,
+    endReason: null,
+    ...overrides,
+  };
+}
+
 /** Behaviour every `IdentkitStore` implementation must show. */
 export function runStoreContract(
   name: string,
@@ -349,6 +379,20 @@ export function runStoreContract(
       );
       expect(results.filter(Boolean)).toHaveLength(1);
       expect(await store.otp.reserveAttempt(f.id, T0)).toEqual({ status: "unavailable" });
+    });
+
+    it("otp: a sign-in link row reads back and redeems once, also under concurrency", async () => {
+      const store = await factory();
+      const f = flow({ purpose: "sign_in_link", maxAttempts: 1, codeDigest: uid("digest") });
+      await store.otp.insert(f);
+      expect(await store.otp.findById(f.id)).toEqual(f);
+      const reserved = await Promise.all([
+        store.otp.reserveAttempt(f.id, T0),
+        store.otp.reserveAttempt(f.id, T0),
+      ]);
+      expect(reserved.filter((r) => r.status === "reserved")).toHaveLength(1);
+      expect(await store.otp.consume(f.id, T0)).toBe(true);
+      expect(await store.otp.consume(f.id, T0)).toBe(false);
     });
 
     it("throttle: locks after the limit, unlocks after the lock time, resets", async () => {
@@ -1890,6 +1934,450 @@ export function runStoreContract(
       expect(await oauth.upgradeClientSecret(legacy.id, legacy.secretDigest ?? "", uid("x"))).toBe(
         false,
       );
+    });
+
+    it("window counts: each key stops at its max and a refusal keeps earlier counts", async () => {
+      const counts = windowCountsOf(await factory());
+      const windowStart = T0;
+      const narrow = { key: uid("narrow"), windowStart, max: 2 };
+      const wide = { key: uid("wide"), windowStart, max: 3 };
+      expect(await counts.reserve([narrow, wide])).toBe("reserved");
+      expect(await counts.reserve([narrow, wide])).toBe("reserved");
+      // The narrow key refuses first, so the wide key is not counted.
+      expect(await counts.reserve([narrow, wide])).toEqual({ limitReached: narrow.key });
+      const other = { key: uid("narrow"), windowStart, max: 2 };
+      expect(await counts.reserve([other, wide])).toBe("reserved");
+      // The wide key refuses; the earlier key keeps its count.
+      expect(await counts.reserve([other, wide])).toEqual({ limitReached: wide.key });
+      expect(await counts.reserve([other, wide])).toEqual({ limitReached: other.key });
+    });
+
+    it("window counts: concurrent reserves never pass max", async () => {
+      const counts = windowCountsOf(await factory());
+      const burst = { key: uid("burst"), windowStart: T0, max: 5 };
+      const results = await Promise.all(Array.from({ length: 20 }, () => counts.reserve([burst])));
+      expect(results.filter((r) => r === "reserved")).toHaveLength(5);
+      expect(results.filter((r) => r !== "reserved")).toHaveLength(15);
+    });
+
+    it("window counts: a new window starts again at one", async () => {
+      const counts = windowCountsOf(await factory());
+      const key = uid("client");
+      expect(await counts.reserve([{ key, windowStart: T0, max: 1 }])).toBe("reserved");
+      expect(await counts.reserve([{ key, windowStart: T0, max: 1 }])).toEqual({
+        limitReached: key,
+      });
+      const next = addSeconds(T0, 900);
+      expect(await counts.reserve([{ key, windowStart: next, max: 2 }])).toBe("reserved");
+      expect(await counts.reserve([{ key, windowStart: next, max: 2 }])).toBe("reserved");
+      expect(await counts.reserve([{ key, windowStart: next, max: 2 }])).toEqual({
+        limitReached: key,
+      });
+    });
+
+    it("window counts: an older windowStart counts in the stored window", async () => {
+      const counts = windowCountsOf(await factory());
+      const key = uid("client");
+      const current = addSeconds(T0, 900);
+      expect(await counts.reserve([{ key, windowStart: current, max: 2 }])).toBe("reserved");
+      // An instance with a slow clock still computes the previous window.
+      expect(await counts.reserve([{ key, windowStart: T0, max: 2 }])).toBe("reserved");
+      expect(await counts.reserve([{ key, windowStart: T0, max: 2 }])).toEqual({
+        limitReached: key,
+      });
+      expect(await counts.reserve([{ key, windowStart: current, max: 2 }])).toEqual({
+        limitReached: key,
+      });
+    });
+
+    it("window counts: purge deletes old windows up to its limit, not a running one", async () => {
+      const counts = windowCountsOf(await factory());
+      const old = [uid("old"), uid("old"), uid("old")];
+      for (const key of old) {
+        expect(await counts.reserve([{ key, windowStart: T0, max: 1 }])).toBe("reserved");
+      }
+      const running = uid("running");
+      const runningStart = addSeconds(T0, 7200);
+      expect(await counts.reserve([{ key: running, windowStart: runningStart, max: 1 }])).toBe(
+        "reserved",
+      );
+      const before = addSeconds(T0, 3600);
+      expect(await counts.purge({ before, limit: 2 })).toBe(2);
+      expect(await counts.purge({ before, limit: 1000 })).toBeGreaterThanOrEqual(1);
+      expect(await counts.purge({ before, limit: 1000 })).toBe(0);
+      // A deleted window starts again; the running window keeps its count.
+      for (const key of old) {
+        expect(await counts.reserve([{ key, windowStart: T0, max: 1 }])).toBe("reserved");
+      }
+      expect(await counts.reserve([{ key: running, windowStart: runningStart, max: 1 }])).toEqual({
+        limitReached: running,
+      });
+    });
+
+    describe("invitations", () => {
+      it("one open invitation per address and ref, and a round trip", async () => {
+        const invitations = invitationsOf(await factory());
+        const first = invitation({ ref: "team-1", displayName: "Ada" });
+        expect(await invitations.insert(first, T0)).toEqual({
+          status: "inserted",
+          replacedId: null,
+        });
+        expect(await invitations.findById(first.id)).toEqual(first);
+        const same = invitation({
+          email: first.email,
+          addressDigest: first.addressDigest,
+          ref: "team-1",
+        });
+        expect(await invitations.insert(same, T0)).toEqual({ status: "already_open" });
+        expect(await invitations.findById(same.id)).toBeNull();
+        const otherRef = { ...same, id: uid("inv"), ref: "team-2" };
+        expect(await invitations.insert(otherRef, T0)).toMatchObject({ status: "inserted" });
+        const noRef = { ...same, id: uid("inv"), ref: null };
+        expect(await invitations.insert(noRef, T0)).toMatchObject({ status: "inserted" });
+        expect(await invitations.insert({ ...noRef, id: uid("inv") }, T0)).toEqual({
+          status: "already_open",
+        });
+        expect(await invitations.findById(uid("inv"))).toBeNull();
+      });
+
+      it("an insert replaces an expired unended invitation of the same slot", async () => {
+        const invitations = invitationsOf(await factory());
+        const expired = invitation({ expiresAt: addSeconds(T0, 60) });
+        expect(await invitations.insert(expired, T0)).toMatchObject({ status: "inserted" });
+        const later = addSeconds(T0, 120);
+        const next = invitation({
+          email: expired.email,
+          addressDigest: expired.addressDigest,
+          createdAt: later,
+          expiresAt: addSeconds(later, 600),
+          lastSentAt: later,
+        });
+        expect(await invitations.insert(next, later)).toEqual({
+          status: "inserted",
+          replacedId: expired.id,
+        });
+        expect(await invitations.findById(expired.id)).toMatchObject({
+          endedAt: later,
+          endReason: "replaced",
+        });
+        expect(await invitations.findById(next.id)).toMatchObject({ endedAt: null });
+      });
+
+      it("concurrent inserts for one slot store exactly one", async () => {
+        const invitations = invitationsOf(await factory());
+        const base = invitation();
+        const results = await Promise.all(
+          Array.from({ length: 5 }, () =>
+            invitations.insert({ ...base, id: uid("inv"), tokenDigest: uid("itok") }, T0),
+          ),
+        );
+        expect(results.filter((r) => r.status === "inserted")).toHaveLength(1);
+        expect(await invitations.listOpenByAddress(base.addressDigest, T0)).toHaveLength(1);
+      });
+
+      it("listOpenByAddress returns only open ones of the address, oldest first", async () => {
+        const store = await factory();
+        const invitations = invitationsOf(store);
+        const base = invitation();
+        const at = (seconds: number) => addSeconds(T0, seconds);
+        const older = { ...base, ref: "b", createdAt: at(-20) };
+        const newer = { ...base, id: uid("inv"), ref: "a", createdAt: at(-10) };
+        const ended = { ...base, id: uid("inv"), ref: "c" };
+        const expired = { ...base, id: uid("inv"), ref: "d", expiresAt: at(1) };
+        const accepted = { ...base, id: uid("inv"), ref: "e" };
+        for (const one of [newer, older, ended, expired, accepted]) {
+          expect(await invitations.insert(one, T0)).toMatchObject({ status: "inserted" });
+        }
+        expect(await invitations.insert(invitation(), T0)).toMatchObject({ status: "inserted" });
+        expect(await invitations.end(ended.id, T0, "revoked")).toBe(true);
+        const a = account();
+        await store.accounts.insert(a);
+        expect(await invitations.accept(accepted.id, accepted.tokenDigest, a.id, T0)).toBe(true);
+        const open = await invitations.listOpenByAddress(base.addressDigest, at(1));
+        expect(open.map((i) => i.id)).toEqual([older.id, newer.id]);
+      });
+
+      it("list filters by ref and address, keeps ended ones only on request", async () => {
+        const store = await factory();
+        const invitations = invitationsOf(store);
+        const ref = uid("ref");
+        const first = invitation({ ref, createdAt: addSeconds(T0, -30) });
+        const second = invitation({ ref, createdAt: addSeconds(T0, -20) });
+        const third = invitation({ ref, createdAt: addSeconds(T0, -10) });
+        const elsewhere = invitation({ ref: uid("ref") });
+        for (const one of [third, first, second, elsewhere]) {
+          expect(await invitations.insert(one, T0)).toMatchObject({ status: "inserted" });
+        }
+        expect(await invitations.end(second.id, T0, "revoked")).toBe(true);
+        const list = (options: Partial<Parameters<typeof invitations.list>[0]>) =>
+          invitations
+            .list({ ref, addressDigest: null, at: T0, includeEnded: false, limit: 10, ...options })
+            .then((rows) => rows.map((i) => i.id));
+        expect(await list({})).toEqual([first.id, third.id]);
+        expect(await list({ includeEnded: true })).toEqual([first.id, second.id, third.id]);
+        expect(await list({ includeEnded: true, limit: 2 })).toEqual([first.id, second.id]);
+        expect(await list({ addressDigest: third.addressDigest })).toEqual([third.id]);
+        expect(await list({ ref: null, addressDigest: elsewhere.addressDigest })).toEqual([
+          elsewhere.id,
+        ]);
+        expect(await list({ at: third.expiresAt })).toEqual([]);
+      });
+
+      it("replaceToken is a compare-and-set, also for an expired invitation", async () => {
+        const store = await factory();
+        const invitations = invitationsOf(store);
+        const expired = invitation({ expiresAt: addSeconds(T0, 1) });
+        expect(await invitations.insert(expired, T0)).toMatchObject({ status: "inserted" });
+        const later = addSeconds(T0, 60);
+        const next = {
+          tokenDigest: uid("itok"),
+          expiresAt: addSeconds(later, 600),
+          lastSentAt: later,
+        };
+        const results = await Promise.all(
+          Array.from({ length: 5 }, (_, i) =>
+            invitations.replaceToken(expired.id, expired.tokenDigest, {
+              ...next,
+              tokenDigest: `${next.tokenDigest}-${i}`,
+            }),
+          ),
+        );
+        expect(results.filter(Boolean)).toHaveLength(1);
+        const stored = await invitations.findById(expired.id);
+        expect(stored?.tokenDigest.startsWith(next.tokenDigest)).toBe(true);
+        expect(stored).toMatchObject({ expiresAt: next.expiresAt, lastSentAt: later });
+        expect(await invitations.replaceToken(expired.id, expired.tokenDigest, next)).toBe(false);
+        const ended = invitation();
+        expect(await invitations.insert(ended, T0)).toMatchObject({ status: "inserted" });
+        expect(await invitations.end(ended.id, T0, "revoked")).toBe(true);
+        expect(await invitations.replaceToken(ended.id, ended.tokenDigest, next)).toBe(false);
+      });
+
+      it("accept needs the open invitation, its digest and an active account", async () => {
+        const store = await factory();
+        const invitations = invitationsOf(store);
+        const a = account();
+        await store.accounts.insert(a);
+        const open = invitation({ expiresAt: addSeconds(T0, 60) });
+        expect(await invitations.insert(open, T0)).toMatchObject({ status: "inserted" });
+        expect(await invitations.accept(open.id, uid("itok"), a.id, T0)).toBe(false);
+        expect(await invitations.accept(open.id, open.tokenDigest, a.id, addSeconds(T0, 60))).toBe(
+          false,
+        );
+        expect(await invitations.accept(open.id, open.tokenDigest, uid("acc"), T0)).toBe(false);
+        expect(await invitations.findById(open.id)).toMatchObject({ acceptedAt: null });
+        expect(await invitations.accept(open.id, open.tokenDigest, a.id, T0)).toBe(true);
+        expect(await invitations.findById(open.id)).toMatchObject({
+          acceptedAt: T0,
+          acceptedAccountId: a.id,
+        });
+        expect(await invitations.accept(open.id, open.tokenDigest, a.id, T0)).toBe(false);
+        expect(await invitations.end(open.id, T0, "revoked")).toBe(false);
+      });
+
+      it("accept refuses a disabled account and leaves the invitation open", async () => {
+        const store = await factory();
+        const invitations = invitationsOf(store);
+        const a = account();
+        await store.accounts.insert(a);
+        await store.accounts.setStatus(a.id, "disabled");
+        const open = invitation();
+        expect(await invitations.insert(open, T0)).toMatchObject({ status: "inserted" });
+        expect(await invitations.accept(open.id, open.tokenDigest, a.id, T0)).toBe(false);
+        expect(await invitations.findById(open.id)).toMatchObject({
+          acceptedAt: null,
+          endedAt: null,
+        });
+      });
+
+      it("of concurrent accepts of one invitation exactly one wins", async () => {
+        const store = await factory();
+        const invitations = invitationsOf(store);
+        const accounts = [account(), account(), account(), account()];
+        for (const a of accounts) await store.accounts.insert(a);
+        const open = invitation();
+        expect(await invitations.insert(open, T0)).toMatchObject({ status: "inserted" });
+        const results = await Promise.all(
+          accounts.map((a) => invitations.accept(open.id, open.tokenDigest, a.id, T0)),
+        );
+        expect(results.filter(Boolean)).toHaveLength(1);
+        const winner = accounts[results.indexOf(true)];
+        expect((await invitations.findById(open.id))?.acceptedAccountId).toBe(winner?.id);
+      });
+
+      it("an accepted or ended invitation is not ended again", async () => {
+        const invitations = invitationsOf(await factory());
+        const open = invitation();
+        expect(await invitations.insert(open, T0)).toMatchObject({ status: "inserted" });
+        const results = await Promise.all([
+          invitations.end(open.id, T0, "revoked"),
+          invitations.end(open.id, T0, "account_disabled"),
+        ]);
+        expect(results.filter(Boolean)).toHaveLength(1);
+        const stored = await invitations.findById(open.id);
+        expect(stored?.endedAt).toEqual(T0);
+        expect(stored?.endReason).toBe(results[0] ? "revoked" : "account_disabled");
+        expect(await invitations.end(uid("inv"), T0, "revoked")).toBe(false);
+      });
+
+      it("insertInvitedAccount with a required invitation accepts only that one", async () => {
+        const store = await factory();
+        const invitations = invitationsOf(store);
+        const required = invitation({ ref: "one" });
+        const sibling = invitation({
+          email: required.email,
+          addressDigest: required.addressDigest,
+          ref: "two",
+        });
+        expect(await invitations.insert(required, T0)).toMatchObject({ status: "inserted" });
+        expect(await invitations.insert(sibling, T0)).toMatchObject({ status: "inserted" });
+        const a = account(required.email);
+        const result = await invitations.insertInvitedAccount(a, T0, {
+          id: required.id,
+          tokenDigest: required.tokenDigest,
+        });
+        expect(result).toEqual({
+          status: "inserted",
+          invitation: { ...required, acceptedAt: T0, acceptedAccountId: a.id },
+        });
+        expect(await store.accounts.findByEmail(a.email)).toMatchObject({ id: a.id });
+        expect(await invitations.findById(sibling.id)).toMatchObject({ acceptedAt: null });
+      });
+
+      it("insertInvitedAccount with a required invitation writes nothing on a miss", async () => {
+        const store = await factory();
+        const invitations = invitationsOf(store);
+        const required = invitation({ expiresAt: addSeconds(T0, 60) });
+        expect(await invitations.insert(required, T0)).toMatchObject({ status: "inserted" });
+        const ref = { id: required.id, tokenDigest: required.tokenDigest };
+        const miss = async (a: ReturnType<typeof account>, at: Date, r: typeof ref) => {
+          expect(await invitations.insertInvitedAccount(a, at, r)).toEqual({
+            status: "unavailable",
+          });
+          expect(await store.accounts.findById(a.id)).toBeNull();
+        };
+        await miss(account(required.email), T0, { ...ref, tokenDigest: uid("itok") });
+        await miss(account(), T0, ref);
+        await miss(account(required.email), addSeconds(T0, 60), ref);
+        await miss(account(required.email), T0, { ...ref, id: uid("inv") });
+        const holder = account(required.email);
+        await store.accounts.insert(holder);
+        const taken = account(required.email);
+        expect(await invitations.insertInvitedAccount(taken, T0, ref)).toEqual({
+          status: "email_taken",
+        });
+        expect(await store.accounts.findById(taken.id)).toBeNull();
+        expect(await invitations.findById(required.id)).toMatchObject({ acceptedAt: null });
+      });
+
+      it("insertInvitedAccount without a required invitation needs an open one", async () => {
+        const store = await factory();
+        const invitations = invitationsOf(store);
+        const stray = account();
+        expect(await invitations.insertInvitedAccount(stray, T0, null)).toEqual({
+          status: "not_invited",
+        });
+        expect(await store.accounts.findById(stray.id)).toBeNull();
+        const open = invitation();
+        expect(await invitations.insert(open, T0)).toMatchObject({ status: "inserted" });
+        const late = account(open.email);
+        expect(await invitations.insertInvitedAccount(late, open.expiresAt, null)).toEqual({
+          status: "not_invited",
+        });
+        const first = account(open.email);
+        expect(await invitations.insertInvitedAccount(first, T0, null)).toEqual({
+          status: "inserted",
+          invitation: null,
+        });
+        expect(await invitations.findById(open.id)).toMatchObject({ acceptedAt: null });
+        const second = account(open.email);
+        expect(await invitations.insertInvitedAccount(second, T0, null)).toEqual({
+          status: "email_taken",
+        });
+      });
+
+      it("concurrent insertInvitedAccount calls for one address create one account", async () => {
+        const store = await factory();
+        const invitations = invitationsOf(store);
+        const open = invitation();
+        expect(await invitations.insert(open, T0)).toMatchObject({ status: "inserted" });
+        const results = await Promise.all(
+          Array.from({ length: 5 }, (_, i) =>
+            invitations.insertInvitedAccount(
+              account(open.email),
+              T0,
+              i % 2 === 0 ? { id: open.id, tokenDigest: open.tokenDigest } : null,
+            ),
+          ),
+        );
+        expect(results.filter((r) => r.status === "inserted")).toHaveLength(1);
+        const created = await store.accounts.findByEmail(open.email);
+        const stored = await invitations.findById(open.id);
+        expect(
+          stored?.acceptedAccountId === null || stored?.acceptedAccountId === created?.id,
+        ).toBe(true);
+      });
+
+      it(
+        "insertInvitedAccount without a required invitation and a concurrent end never " +
+          "creates the account after a committed end",
+        async () => {
+          const store = await factory();
+          const invitations = invitationsOf(store);
+          const ended = invitation();
+          expect(await invitations.insert(ended, T0)).toMatchObject({ status: "inserted" });
+          expect(await invitations.end(ended.id, T0, "revoked")).toBe(true);
+          const afterEnd = account(ended.email);
+          expect(await invitations.insertInvitedAccount(afterEnd, T0, null)).toEqual({
+            status: "not_invited",
+          });
+          expect(await store.accounts.findById(afterEnd.id)).toBeNull();
+          for (let round = 0; round < 8; round += 1) {
+            const open = invitation();
+            expect(await invitations.insert(open, T0)).toMatchObject({ status: "inserted" });
+            const candidate = account(open.email);
+            const [wasEnded, result] = await Promise.all([
+              invitations.end(open.id, T0, "revoked"),
+              invitations.insertInvitedAccount(candidate, T0, null),
+            ]);
+            expect(wasEnded).toBe(true);
+            const created = await store.accounts.findById(candidate.id);
+            expect(created !== null).toBe(result.status === "inserted");
+            if (result.status !== "inserted") {
+              expect(result).toEqual({ status: "not_invited" });
+              const later = account(open.email);
+              expect(await invitations.insertInvitedAccount(later, T0, null)).toEqual({
+                status: "not_invited",
+              });
+            }
+          }
+        },
+      );
+
+      it("purge deletes accepted, ended and expired ones up to its limit", async () => {
+        const store = await factory();
+        const invitations = invitationsOf(store);
+        const a = account();
+        await store.accounts.insert(a);
+        const accepted = invitation();
+        const ended = invitation();
+        const expired = invitation({ expiresAt: addSeconds(T0, 60) });
+        const open = invitation({ expiresAt: addSeconds(T0, 86_400) });
+        for (const one of [accepted, ended, expired, open]) {
+          expect(await invitations.insert(one, T0)).toMatchObject({ status: "inserted" });
+        }
+        expect(await invitations.accept(accepted.id, accepted.tokenDigest, a.id, T0)).toBe(true);
+        expect(await invitations.end(ended.id, T0, "revoked")).toBe(true);
+        const before = addSeconds(T0, 3600);
+        expect(await invitations.purge({ before, limit: 1 })).toBe(1);
+        while ((await invitations.purge({ before, limit: 1000 })) > 0) {
+          // Other tests of a shared database leave rows that the purge also deletes.
+        }
+        for (const gone of [accepted, ended, expired]) {
+          expect(await invitations.findById(gone.id)).toBeNull();
+        }
+        expect(await invitations.findById(open.id)).toMatchObject({ id: open.id });
+      });
     });
 
     it("oauth registration counts: each key stops at its max, in order, also under concurrency", async () => {

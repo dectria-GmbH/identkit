@@ -106,7 +106,7 @@ describe("jwt from agents", () => {
     );
   });
 
-  it("an agent jwt never outlives the agent; a revoked agent or disabled account mints nothing", async () => {
+  it("agent jwts end with the agent; a revoked agent or disabled account gets none", async () => {
     const { t, user, token, agent } = await agentJwt(1);
     t.clock.advanceSeconds(86_400 - 60);
     const issued = await t.ik.jwt.issue({
@@ -144,7 +144,7 @@ describe("jwt from agents", () => {
     expect(user.account.id).toBeTruthy();
   });
 
-  it("verify with checkSource reads the agent: revoked or of another account is source_ended", async () => {
+  it("checkSource refuses a revoked agent and an agent of another account", async () => {
     const { t, user, token, agent } = await agentJwt();
     const issued = await t.ik.jwt.issue({ audience: "sync", source: { kind: "agent", token } });
     if (issued.status !== "issued") throw new Error(issued.reason);
@@ -183,7 +183,7 @@ describe("jwt from agents", () => {
     expect((await t.ik.jwt.verify(issued.token, { audience: "sync" })).status).toBe("valid");
   });
 
-  it("checkSource refuses an agent jwt once the operator no longer allows any of the agent's scopes", async () => {
+  it("checkSource refuses an agent jwt once no scope of the agent is allowed", async () => {
     const { t, token } = await agentJwt();
     const issued = await t.ik.jwt.issue({ audience: "sync", source: { kind: "agent", token } });
     if (issued.status !== "issued") throw new Error(issued.reason);
@@ -211,7 +211,7 @@ describe("jwt from agents", () => {
     ).toBe("valid");
   });
 
-  it("checkSource refuses an agent jwt of a legacy digest once legacy digests are turned off", async () => {
+  it("checkSource refuses a legacy-digest agent jwt once legacy digests are off", async () => {
     const legacy = jwtSetup({ agents: { acceptLegacyDigests: true } });
     const user = await legacy.signIn("jwt-agent-legacy@example.org");
     const token = `agt_${randomBytes(32).toString("base64url")}`;
@@ -242,7 +242,7 @@ describe("jwt from agents", () => {
     ).toEqual({ status: "refused", reason: "source_ended" });
   });
 
-  it("after rotateToken, checkSource refuses tokens of the old agent token, not of the new one", async () => {
+  it("after rotateToken, checkSource refuses only the jwts of the old agent token", async () => {
     const { t, user, token, agent } = await agentJwt();
     const before = await t.ik.jwt.issue({ audience: "sync", source: { kind: "agent", token } });
     if (before.status !== "issued") throw new Error(before.reason);
@@ -269,7 +269,7 @@ describe("jwt from agents", () => {
     expect((await t.ik.jwt.verify(before.token, { audience: "sync" })).status).toBe("valid");
   });
 
-  it("a token from sign that names a live agent of the same principal refuses under checkSource", async () => {
+  it("checkSource refuses a jwt from sign that names a live agent of its principal", async () => {
     const { t, user, token, agent } = await agentJwt();
     const signed = await t.ik.jwt.sign({
       audience: "service",

@@ -5,7 +5,7 @@ import type { StepUpMethod } from "./config.js";
 import type { Context } from "./context.js";
 import { randomId, randomToken } from "./crypto.js";
 import { InvalidArgumentError, NotConfiguredError, OperationRolledBackError } from "./errors.js";
-import { isRecord } from "./oidc-jwt.js";
+import { isRecord } from "./records.js";
 import type { Sessions, SessionView } from "./sessions.js";
 import type {
   AgentDigestAlgorithm,
@@ -15,6 +15,7 @@ import type {
 } from "./storage/types.js";
 import {
   allowedScopesSchema,
+  boundedLimit,
   checkTokenName,
   checkTokenScopes,
   emitBestEffort,
@@ -444,14 +445,6 @@ function requireVisibleId(value: unknown, what: string): string {
 function requireBy(value: unknown): "principal" | "administrator" {
   if (value !== "principal" && value !== "administrator") {
     throw new InvalidArgumentError('by must be "principal" or "administrator"');
-  }
-  return value;
-}
-
-function boundedLimit(value: unknown, fallback: number, max: number): number {
-  if (value === undefined) return fallback;
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > max) {
-    throw new InvalidArgumentError(`limit must be an integer from 1 to ${max}`);
   }
   return value;
 }

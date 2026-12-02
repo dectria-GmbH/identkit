@@ -74,6 +74,39 @@ export class InvalidArgumentError extends IdentkitError {
 }
 
 /**
+ * The `onAccepted` hook of invitations threw. The account and the acceptance stand, and the event
+ * `invitation.accepted` is recorded; no session was issued. Re-run your logic from
+ * `invitations.get(invitationId)`; the person then signs in as usual. `cause` holds the error.
+ */
+export class InvitationHookError extends IdentkitError {
+  constructor(
+    readonly accountId: string,
+    readonly invitationId: string,
+    options: { cause: unknown },
+  ) {
+    super(
+      "invitation_hook_failed",
+      "onAccepted failed after the invitation was accepted; re-run it from invitations.get",
+      options,
+    );
+  }
+}
+
+/**
+ * `invitations.create` found the open invitation of the address and ref changed twice: each try
+ * met an open invitation that ended before it could be read. Nothing was created and no mail
+ * went out. Call `create` again.
+ */
+export class InvitationChangedError extends IdentkitError {
+  constructor() {
+    super(
+      "invitation_changed",
+      "the open invitation of the address changed twice during create; call it again",
+    );
+  }
+}
+
+/**
  * A passkey registration lost its grant after the passkey was activated, and identkit could
  * neither delete the passkey nor disable the account. The passkey may still sign in. Remove it
  * with `passkeys.revoke(accountId, credentialId)`. `cause` holds the store error.

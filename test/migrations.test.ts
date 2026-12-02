@@ -130,4 +130,50 @@ describe("migrations", () => {
     ]);
     expect(text).not.toMatch(/\b(DROP|RENAME|ALTER)\b/i);
   });
+
+  it("splits the window count migration into its statements, a new table only", () => {
+    const text = readFileSync(join(MIGRATIONS_DIR, "0009_window_counts.sql"), "utf8");
+    const statements = splitStatements(text);
+    expect(statements.map((s) => s.split(/\s+/).slice(0, 3).join(" "))).toEqual([
+      "CREATE TABLE identkit_window_counts",
+      "CREATE INDEX identkit_window_counts_window_idx",
+    ]);
+    expect(text).not.toMatch(/\b(DROP|RENAME|ALTER)\b/i);
+  });
+
+  it("splits the invitation migration, with the purpose check added NOT VALID", () => {
+    const text = readFileSync(
+      join(MIGRATIONS_DIR, "0010_invitations_and_sign_in_links.sql"),
+      "utf8",
+    );
+    const statements = splitStatements(text);
+    expect(statements.map((s) => s.split(/\s+/).slice(0, 3).join(" "))).toEqual([
+      "CREATE TABLE identkit_invitations",
+      "CREATE UNIQUE INDEX",
+      "CREATE INDEX identkit_invitations_email_idx",
+      "CREATE INDEX identkit_invitations_ref_idx",
+      "CREATE INDEX identkit_invitations_accepted_idx",
+      "CREATE INDEX identkit_invitations_ended_idx",
+      "CREATE INDEX identkit_invitations_expires_idx",
+      "ALTER TABLE identkit_otp_flows",
+      "ALTER TABLE identkit_otp_flows",
+    ]);
+    expect(statements[1]).toMatch(
+      /ON identkit_invitations \(address_digest, coalesce\(ref, ''\)\)/,
+    );
+    expect(statements[1]).toMatch(/WHERE accepted_at IS NULL AND ended_at IS NULL$/);
+    expect(text.match(/\bDROP\b/g)).toHaveLength(1);
+    expect(statements[7]).toBe(
+      "ALTER TABLE identkit_otp_flows DROP CONSTRAINT identkit_otp_flows_purpose_check",
+    );
+    expect(statements[8]).toMatch(/'step_up', 'sign_in_link'\)\) NOT VALID$/);
+    expect(text).not.toMatch(/\b(RENAME|VALIDATE)\b/i);
+  });
+
+  it("validates the purpose check in a migration of its own", () => {
+    const text = readFileSync(join(MIGRATIONS_DIR, "0011_validate_otp_purpose.sql"), "utf8");
+    expect(splitStatements(text)).toEqual([
+      "ALTER TABLE identkit_otp_flows VALIDATE CONSTRAINT identkit_otp_flows_purpose_check",
+    ]);
+  });
 });

@@ -218,6 +218,26 @@ export interface IdentkitDatabase {
     created_at: Date;
     expires_at: Date;
   };
+  identkit_invitations: {
+    id: string;
+    email: string;
+    address_digest: string;
+    display_name: string | null;
+    ref: string | null;
+    token_digest: string;
+    created_at: Date;
+    expires_at: Date;
+    last_sent_at: Date;
+    accepted_at: Date | null;
+    accepted_account_id: string | null;
+    ended_at: Date | null;
+    end_reason: string | null;
+  };
+  identkit_window_counts: {
+    key: string;
+    window_start: Date;
+    count: number;
+  };
   identkit_oauth_registration_counts: {
     key: string;
     window_start: Date;

@@ -4,7 +4,7 @@ import { bytesEqual, sha256, toBase64Url, toHex, utf8 } from "../bytes.js";
 import { addSeconds } from "../clock.js";
 import { digestsEqual, randomId, randomToken } from "../crypto.js";
 import { InvalidArgumentError, OperationRolledBackError } from "../errors.js";
-import { isRecord } from "../oidc-jwt.js";
+import { isRecord } from "../records.js";
 import type {
   OAuthAccessTokenRecord,
   OAuthClientRecord,

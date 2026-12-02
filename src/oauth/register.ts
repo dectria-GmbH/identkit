@@ -1,7 +1,7 @@
 import { addSeconds, secondsUntil } from "../clock.js";
 import { randomId, randomToken } from "../crypto.js";
 import { InvalidArgumentError, NotConfiguredError, OAuthClientRolledBackError } from "../errors.js";
-import { isRecord } from "../oidc-jwt.js";
+import { isRecord } from "../records.js";
 import type { OAuthClientAuthMethod, OAuthClientRecord } from "../storage/types.js";
 import {
   endpointResult,
