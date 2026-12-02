@@ -90,7 +90,9 @@ export function parseSendLimitOptions(options: unknown): SendLimitSettings {
   const parsed = sendLimitOptionsSchema.safeParse(options ?? {});
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
-    const detail = issue ? `${issue.path.join(".")} ${issue.message}`.trim() : "invalid options";
+    const detail = issue
+      ? `${issue.path.map(String).join(".")} ${issue.message}`.trim()
+      : "invalid options";
     throw new InvalidArgumentError(`sendLimits: ${detail}`);
   }
   return parsed.data;

@@ -16,23 +16,21 @@ const seconds = (min: number, max: number) => z.number().int().min(min).max(max)
 
 const DAY = 86_400;
 
-const originSchema = z
-  .string()
-  .url()
-  .refine(
-    (value) => {
-      const url = new URL(value);
-      const isLocalhost = url.hostname === "localhost";
-      return (
-        (url.protocol === "https:" || (isLocalhost && url.protocol === "http:")) &&
-        url.pathname === "/" &&
-        url.search === "" &&
-        url.hash === "" &&
-        value === url.origin
-      );
-    },
-    { message: "origin must be an https origin (http only for localhost) without path" },
-  );
+const originSchema = z.string().refine(
+  (value) => {
+    if (!URL.canParse(value)) return false;
+    const url = new URL(value);
+    const isLocalhost = url.hostname === "localhost";
+    return (
+      (url.protocol === "https:" || (isLocalhost && url.protocol === "http:")) &&
+      url.pathname === "/" &&
+      url.search === "" &&
+      url.hash === "" &&
+      value === url.origin
+    );
+  },
+  { message: "origin must be an https origin (http only for localhost) without path" },
+);
 
 /**
  * Failure counting with escalating locks, shared by e-mail codes and TOTP. Two limits apply:

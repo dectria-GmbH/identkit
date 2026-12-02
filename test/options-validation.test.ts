@@ -87,6 +87,7 @@ describe("defaults of nested option objects", () => {
     });
     expect(settings.clientRetention).toEqual({ unusedDays: 30, idleDays: 180 });
     expect(settings.endpoints.token).toBe("/oauth/token");
+    expect(settings.prefixes.clientId).toBe("ikc_");
   });
 
   it("keeps null as an explicit off value and fills only an absent limit", () => {

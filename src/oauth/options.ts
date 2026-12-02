@@ -299,15 +299,16 @@ export const oauthOptionsSchema = z
     if (prefixesOverlap(prefixes)) {
       issue("prefixes must differ, and none may start another");
     }
-    let origin: string | null = null;
-    try {
-      origin = new URL(value.issuer).origin;
-    } catch {
-      // The issuer has its own issue.
-    }
+    // An unparseable issuer or endpoint has its own issue.
+    const origin = URL.canParse(value.issuer) ? new URL(value.issuer).origin : null;
     if (origin !== null) {
       for (const [name, url] of Object.entries(value.endpoints)) {
-        if (url !== null && !PATH.test(url) && new URL(url).origin !== origin) {
+        if (
+          url !== null &&
+          !PATH.test(url) &&
+          URL.canParse(url) &&
+          new URL(url).origin !== origin
+        ) {
           issue(`endpoints.${name} must be on the issuer's origin`);
         }
       }
@@ -395,7 +396,7 @@ export function parseOAuthOptions(options: unknown): OAuthSettings {
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     throw new InvalidArgumentError(
-      `oauth: ${issue ? `${issue.path.join(".")} ${issue.message}`.trim() : "invalid options"}`,
+      `oauth: ${issue ? `${issue.path.map(String).join(".")} ${issue.message}`.trim() : "invalid options"}`,
     );
   }
   const data = parsed.data;

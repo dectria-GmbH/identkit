@@ -151,6 +151,25 @@ describe("jwt: configuration", () => {
     }
   });
 
+  it.each([
+    ["has space", "jwt: audiences.has space audience must be 1 to 256 visible ASCII characters"],
+    ["", "jwt: audiences. audience must be 1 to 256 visible ASCII characters"],
+  ])("names the audience %j in the refusal", (name, message) => {
+    expect(() => jwtSetup({ ...baseJwt(), audiences: { [name]: {} } })).toThrow(message);
+  });
+
+  it("refuses an audience named __proto__ that JSON.parse creates", () => {
+    const audiences = JSON.parse('{"__proto__":{},"sync":{}}') as JwtOptions["audiences"];
+    expect(() => jwtSetup({ ...baseJwt(), audiences })).toThrow(
+      "jwt: audiences.__proto__ audience must not be __proto__",
+    );
+  });
+
+  it("refuses an audience keyed by a symbol with InvalidArgumentError", () => {
+    const audiences = { sync: {}, [Symbol("sync")]: {} };
+    expect(() => jwtSetup({ ...baseJwt(), audiences })).toThrow(InvalidArgumentError);
+  });
+
   it("serves the JWKS with only public members and cache headers", async () => {
     const t = jwtSetup({ ...baseJwt(), jwksMaxAgeSeconds: 120 });
     const { body, headers } = await t.ik.jwt.jwks();

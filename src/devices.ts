@@ -312,7 +312,7 @@ export function parseDeviceOptions(options: unknown): DeviceSettings {
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     throw new InvalidArgumentError(
-      `devices: ${issue ? `${issue.path.join(".")} ${issue.message}`.trim() : "invalid options"}`,
+      `devices: ${issue ? `${issue.path.map(String).join(".")} ${issue.message}`.trim() : "invalid options"}`,
     );
   }
   return parsed.data;

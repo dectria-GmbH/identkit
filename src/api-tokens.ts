@@ -225,7 +225,7 @@ function parseOptions(options: unknown): ApiTokenSettings {
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     throw new InvalidArgumentError(
-      `apiTokens: ${issue ? `${issue.path.join(".")} ${issue.message}` : "invalid options"}`,
+      `apiTokens: ${issue ? `${issue.path.map(String).join(".")} ${issue.message}` : "invalid options"}`,
     );
   }
   return parsed.data;
