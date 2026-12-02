@@ -409,6 +409,48 @@ export const LATER_DIGESTS: [string, string, string][] = [
     "lone \ud800 surrogate",
     "f36234a1886589a1f5777b8c53a46799763a9f8b10ed081e7cf46d22c88270a5",
   ],
+  ["invitation-token", "", "89a494a6d1bdf056b9e41d7218d58d9fa48850280d46d8e836a967035e28a35b"],
+  [
+    "invitation-token",
+    "123456",
+    "b425966b81e524e7bdb9ba7356aef0d80e354787df7228677f1a07950c16c18c",
+  ],
+  [
+    "invitation-token",
+    "person@example.org",
+    "55bfbafbc2e88035638fcef99fd11a0d354b1e53a33b17e4efa35514c0f7fa65",
+  ],
+  [
+    "invitation-token",
+    "Grüße 🔑 \u0000 end",
+    "6087953b0ff084b9e9817ddbf81f37ab67d79afb4c53ecd1696af014aa83a41b",
+  ],
+  [
+    "invitation-token",
+    "lone \ud800 surrogate",
+    "016257a31f02b97a375fa57b82375067ef2ed17d0e02114b6422254965a24abd",
+  ],
+  ["sign-in-link-token", "", "f64e0b7286c87f7db89b61560652d839e7749b9f9fa3090f21fe7c2a483cd559"],
+  [
+    "sign-in-link-token",
+    "123456",
+    "1bfebda2c0cd6d27dd2dd72ca46150132dd77ab597a341917b145bf807d49127",
+  ],
+  [
+    "sign-in-link-token",
+    "person@example.org",
+    "a129dcd757c06b113fc6646a00415cb019ca937d46d957e19b09ec8beb4db002",
+  ],
+  [
+    "sign-in-link-token",
+    "Grüße 🔑 \u0000 end",
+    "98c79adb17efacce8d69a342cf53db569c2040a359bbe01299d13581b3838a89",
+  ],
+  [
+    "sign-in-link-token",
+    "lone \ud800 surrogate",
+    "43ca73835d4de1a041bbb71765863dae128972361ca80746b7ce86c13641705e",
+  ],
 ];
 
 /** [plaintext hex, context, sealed] for createAesGcmSealer({ k1, old }). */

@@ -267,6 +267,8 @@ describe.skipIf(!url)("postgresql", () => {
       "0007_device_sessions.sql",
       "0008_agents.sql",
       "0009_window_counts.sql",
+      "0010_invitations_and_sign_in_links.sql",
+      "0011_validate_otp_purpose.sql",
     ]);
     expect(await migrateIdentkit(db)).toEqual([]);
     store = createPostgresStore(db);
@@ -347,7 +349,7 @@ describe.skipIf(!url)("postgresql", () => {
     expect(await retiredRows()).toBe(0);
   });
 
-  it("oauth row 28: deleting an account row removes its grants, access tokens and codes", async () => {
+  it("oauth: deleting an account row removes its grants, access tokens and codes", async () => {
     if (!db) throw new Error("database not initialised");
     const k = db;
     const result = await oauthRowsAfterAccountDelete(

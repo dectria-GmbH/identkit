@@ -9,6 +9,7 @@ import type {
   CredentialRecord,
   EnrollmentTokenRecord,
   IdentkitStore,
+  InvitationRecord,
   OAuthAccessTokenRecord,
   OAuthClientRecord,
   OAuthCodeRecord,
@@ -40,6 +41,17 @@ function isFlowOpen(flow: OtpFlowRecord, at: Date): boolean {
     at.getTime() < flow.expiresAt.getTime()
   );
 }
+
+/** Not accepted and not ended; it may have expired. */
+const isUnended = (invitation: InvitationRecord) =>
+  invitation.acceptedAt === null && invitation.endedAt === null;
+
+const isInvitationOpen = (invitation: InvitationRecord, at: Date) =>
+  isUnended(invitation) && at.getTime() < invitation.expiresAt.getTime();
+
+/** Oldest first, then by id: the order of `invitations.list`. */
+const byCreation = (a: InvitationRecord, b: InvitationRecord) =>
+  a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 /**
  * In-memory store for tests, demos and single-process prototypes. JavaScript runs each
@@ -74,6 +86,7 @@ export function createMemoryStore(): IdentkitStore {
   const importTombstones = new Map<string, Date>();
   /** Send limit counters by key. */
   const windowCounts = new Map<string, { windowStart: Date; count: number }>();
+  const invitations = new Map<string, InvitationRecord>();
 
   /**
    * Deletes the grant and its access tokens, as the foreign key cascade does. An imported grant
@@ -855,6 +868,122 @@ export function createMemoryStore(): IdentkitStore {
             agent.expiresAt.getTime() <= before.getTime();
           if (ended) {
             agents.delete(agent.id);
+            deleted += 1;
+          }
+        }
+        return Promise.resolve(deleted);
+      },
+    },
+    invitations: {
+      insert(invitation, at) {
+        const sameSlot = [...invitations.values()].filter(
+          (other) =>
+            isUnended(other) &&
+            other.addressDigest === invitation.addressDigest &&
+            other.ref === invitation.ref,
+        );
+        if (sameSlot.some((other) => isInvitationOpen(other, at))) {
+          return Promise.resolve({ status: "already_open" });
+        }
+        const [expired] = sameSlot;
+        if (expired) {
+          expired.endedAt = at;
+          expired.endReason = "replaced";
+        }
+        invitations.set(invitation.id, copy(invitation));
+        return Promise.resolve({ status: "inserted", replacedId: expired?.id ?? null });
+      },
+      findById(id) {
+        const found = invitations.get(id);
+        return Promise.resolve(found ? copy(found) : null);
+      },
+      listOpenByAddress(addressDigest, at) {
+        const open = [...invitations.values()].filter(
+          (invitation) =>
+            invitation.addressDigest === addressDigest && isInvitationOpen(invitation, at),
+        );
+        return Promise.resolve(open.toSorted(byCreation).map(copy));
+      },
+      list({ ref, addressDigest, at, includeEnded, limit }) {
+        const found = [...invitations.values()].filter(
+          (invitation) =>
+            (ref === null || invitation.ref === ref) &&
+            (addressDigest === null || invitation.addressDigest === addressDigest) &&
+            (includeEnded || isInvitationOpen(invitation, at)),
+        );
+        return Promise.resolve(found.toSorted(byCreation).slice(0, limit).map(copy));
+      },
+      replaceToken(id, oldDigest, next) {
+        const found = invitations.get(id);
+        if (!found || !isUnended(found) || found.tokenDigest !== oldDigest) {
+          return Promise.resolve(false);
+        }
+        found.tokenDigest = next.tokenDigest;
+        found.expiresAt = new Date(next.expiresAt);
+        found.lastSentAt = new Date(next.lastSentAt);
+        return Promise.resolve(true);
+      },
+      accept(id, tokenDigest, accountId, at) {
+        const found = invitations.get(id);
+        const account = accounts.get(accountId);
+        if (
+          !found ||
+          !isInvitationOpen(found, at) ||
+          found.tokenDigest !== tokenDigest ||
+          account?.status !== "active"
+        ) {
+          return Promise.resolve(false);
+        }
+        found.acceptedAt = at;
+        found.acceptedAccountId = accountId;
+        return Promise.resolve(true);
+      },
+      insertInvitedAccount(account, at, required) {
+        let invitation: InvitationRecord | null = null;
+        if (required) {
+          const found = invitations.get(required.id);
+          if (
+            !found ||
+            !isInvitationOpen(found, at) ||
+            found.tokenDigest !== required.tokenDigest ||
+            found.email !== account.email
+          ) {
+            return Promise.resolve({ status: "unavailable" });
+          }
+          invitation = found;
+        } else if (
+          ![...invitations.values()].some(
+            (other) => other.email === account.email && isInvitationOpen(other, at),
+          )
+        ) {
+          return Promise.resolve({ status: "not_invited" });
+        }
+        for (const existing of accounts.values()) {
+          if (existing.email === account.email) return Promise.resolve({ status: "email_taken" });
+        }
+        accounts.set(account.id, copy(account));
+        if (!invitation) return Promise.resolve({ status: "inserted", invitation: null });
+        invitation.acceptedAt = at;
+        invitation.acceptedAccountId = account.id;
+        return Promise.resolve({ status: "inserted", invitation: copy(invitation) });
+      },
+      end(id, at, reason) {
+        const found = invitations.get(id);
+        if (!found || !isUnended(found)) return Promise.resolve(false);
+        found.endedAt = at;
+        found.endReason = reason;
+        return Promise.resolve(true);
+      },
+      purge({ before, limit }) {
+        let deleted = 0;
+        const cutoff = before.getTime();
+        for (const [id, invitation] of invitations) {
+          if (deleted >= limit) break;
+          const done = [invitation.acceptedAt, invitation.endedAt, invitation.expiresAt].some(
+            (time) => time !== null && time.getTime() <= cutoff,
+          );
+          if (done) {
+            invitations.delete(id);
             deleted += 1;
           }
         }

@@ -73,9 +73,9 @@ export function registration(overrides: Record<string, unknown> = {}): string {
 }
 
 /**
- * Security row 28: deleting an account row in the database removes its grants, their access
- * tokens and its codes by foreign key. `deleteAccount` runs the raw SQL delete; `count` counts
- * the rows of a table whose column equals the value. Returns the counts after the delete.
+ * Deleting an account row in the database removes its grants, their access tokens and its codes
+ * by foreign key. `deleteAccount` runs the raw SQL delete; `count` counts the rows of a table
+ * whose column equals the value. Returns the counts after the delete.
  */
 export async function oauthRowsAfterAccountDelete(
   store: IdentkitStore,

@@ -10,6 +10,7 @@ import type {
   DeviceBindingRecord,
   EnrollmentTokenRecord,
   IdentkitStore,
+  InvitationRecord,
   OAuthAccessTokenRecord,
   OAuthClientRecord,
   OAuthCodeRecord,
@@ -347,9 +348,51 @@ const toAccount = (r: Row): AccountRecord => ({
   identityVerifiedAt: dateOrNull(r["identity_verified_at"]),
 });
 
+/** The columns of an account insert, bound as ?1 to ?8 by `accountValues`. */
+const ACCOUNT_INSERT_COLUMNS =
+  "id, email, webauthn_user_id, status, created_at, person_key_digest, assurance_level, " +
+  "identity_verified_at";
+
+/** The values of an account insert; `accounts.insert` and `insertInvitedAccount` share them. */
+const accountValues = (a: AccountRecord): unknown[] => [
+  a.id,
+  a.email,
+  a.webauthnUserId,
+  a.status,
+  ms(a.createdAt),
+  a.personKeyDigest,
+  a.assuranceLevel,
+  msOrNull(a.identityVerifiedAt),
+];
+
+const OTP_PURPOSES = ["sign_in", "step_up", "sign_in_link"] as const;
+const INVITATION_END_REASONS = ["revoked", "account_disabled", "replaced"] as const;
+const INVITATION_COLUMNS =
+  "id, email, address_digest, display_name, ref, token_digest, created_at, expires_at, " +
+  "last_sent_at, accepted_at, accepted_account_id, ended_at, end_reason";
+/** Not accepted, not ended, and `expires_at` after the parameter `at` (for example `?3`). */
+const openInvitation = (at: string) =>
+  `accepted_at IS NULL AND ended_at IS NULL AND expires_at > ${at}`;
+
+const toInvitation = (r: Row): InvitationRecord => ({
+  id: text(r["id"]),
+  email: text(r["email"]),
+  addressDigest: text(r["address_digest"]),
+  displayName: textOrNull(r["display_name"]),
+  ref: textOrNull(r["ref"]),
+  tokenDigest: text(r["token_digest"]),
+  createdAt: date(r["created_at"]),
+  expiresAt: date(r["expires_at"]),
+  lastSentAt: date(r["last_sent_at"]),
+  acceptedAt: dateOrNull(r["accepted_at"]),
+  acceptedAccountId: textOrNull(r["accepted_account_id"]),
+  endedAt: dateOrNull(r["ended_at"]),
+  endReason: oneOfOrNull(r["end_reason"], INVITATION_END_REASONS),
+});
+
 const toFlow = (r: Row): OtpFlowRecord => ({
   id: text(r["id"]),
-  purpose: oneOf(r["purpose"], ["sign_in", "step_up"]),
+  purpose: oneOf(r["purpose"], OTP_PURPOSES),
   email: text(r["email"]),
   addressDigest: text(r["address_digest"]),
   sessionId: textOrNull(r["session_id"]),
@@ -544,19 +587,11 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
       async insert(a) {
         // Atomic: one INSERT. The unique e-mail makes a second insert of the address a no-op.
         const row = await one(
-          `INSERT INTO identkit_accounts (id, email, webauthn_user_id, status, created_at,
-             person_key_digest, assurance_level, identity_verified_at)
+          `INSERT INTO identkit_accounts (${ACCOUNT_INSERT_COLUMNS})
            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
            ON CONFLICT (email) DO NOTHING
            RETURNING id`,
-          a.id,
-          a.email,
-          a.webauthnUserId,
-          a.status,
-          ms(a.createdAt),
-          a.personKeyDigest,
-          a.assuranceLevel,
-          msOrNull(a.identityVerifiedAt),
+          ...accountValues(a),
         );
         return row ? "inserted" : "email_taken";
       },
@@ -1725,6 +1760,187 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
       },
     },
 
+    invitations: {
+      async insert(i, at) {
+        // Atomic: one batch, which D1 runs as one transaction. The update ends the expired
+        // unended invitation of the same address and ref, which holds the slot of the partial
+        // unique index; the insert then writes nothing only while an open one holds the slot.
+        const [replaced, inserted] = await db.batch([
+          db
+            .prepare(
+              `UPDATE identkit_invitations SET ended_at = ?3, end_reason = 'replaced'
+               WHERE address_digest = ?1 AND coalesce(ref, '') = ?2
+                 AND accepted_at IS NULL AND ended_at IS NULL AND expires_at <= ?3
+               RETURNING id`,
+            )
+            .bind(i.addressDigest, i.ref ?? "", ms(at)),
+          db
+            .prepare(
+              `INSERT INTO identkit_invitations (${INVITATION_COLUMNS})
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+               ON CONFLICT DO NOTHING
+               RETURNING id`,
+            )
+            .bind(
+              i.id,
+              i.email,
+              i.addressDigest,
+              i.displayName,
+              i.ref,
+              i.tokenDigest,
+              ms(i.createdAt),
+              ms(i.expiresAt),
+              ms(i.lastSentAt),
+              msOrNull(i.acceptedAt),
+              i.acceptedAccountId,
+              msOrNull(i.endedAt),
+              i.endReason,
+            ),
+        ]);
+        if (batchRows(inserted).length === 0) return { status: "already_open" };
+        const [row] = batchRows(replaced);
+        return { status: "inserted", replacedId: row ? text(row["id"]) : null };
+      },
+      async findById(id) {
+        const r = await one(
+          `SELECT ${INVITATION_COLUMNS} FROM identkit_invitations WHERE id = ?1`,
+          id,
+        );
+        return r ? toInvitation(r) : null;
+      },
+      async listOpenByAddress(addressDigest, at) {
+        const rows = await all(
+          `SELECT ${INVITATION_COLUMNS} FROM identkit_invitations
+           WHERE address_digest = ?1 AND ${openInvitation("?2")}
+           ORDER BY created_at, id`,
+          addressDigest,
+          ms(at),
+        );
+        return rows.map(toInvitation);
+      },
+      async list({ ref, addressDigest, at, includeEnded, limit }) {
+        const rows = await all(
+          `SELECT ${INVITATION_COLUMNS} FROM identkit_invitations
+           WHERE (?1 IS NULL OR ref = ?1) AND (?2 IS NULL OR address_digest = ?2)
+             AND (?3 = 1 OR (${openInvitation("?4")}))
+           ORDER BY created_at, id
+           LIMIT ?5`,
+          ref,
+          addressDigest,
+          includeEnded ? 1 : 0,
+          ms(at),
+          limit,
+        );
+        return rows.map(toInvitation);
+      },
+      async replaceToken(id, oldDigest, next) {
+        // Atomic: one UPDATE that matches only the unended invitation with the old digest.
+        const row = await one(
+          `UPDATE identkit_invitations
+           SET token_digest = ?3, expires_at = ?4, last_sent_at = ?5
+           WHERE id = ?1 AND token_digest = ?2 AND accepted_at IS NULL AND ended_at IS NULL
+           RETURNING id`,
+          id,
+          oldDigest,
+          next.tokenDigest,
+          ms(next.expiresAt),
+          ms(next.lastSentAt),
+        );
+        return row !== null;
+      },
+      async accept(id, tokenDigest, accountId, at) {
+        // Atomic: one UPDATE whose WHERE also reads the account status, so a disable runs
+        // wholly before it (no match) or after it.
+        const row = await one(
+          `UPDATE identkit_invitations SET accepted_at = ?4, accepted_account_id = ?3
+           WHERE id = ?1 AND token_digest = ?2 AND ${openInvitation("?4")}
+             AND EXISTS (SELECT 1 FROM identkit_accounts WHERE id = ?3 AND status = 'active')
+           RETURNING id`,
+          id,
+          tokenDigest,
+          accountId,
+          ms(at),
+        );
+        return row !== null;
+      },
+      async insertInvitedAccount(a, at, required) {
+        // Atomic: one batch, which D1 runs as one transaction. The account insert and the
+        // accept carry the same invitation guard, and the accept also needs the new account
+        // row, so it changes nothing when the insert wrote nothing (a taken address returns no
+        // row; it does not abort the batch). A concurrent end runs wholly before or after it.
+        const guard = required
+          ? `EXISTS (SELECT 1 FROM identkit_invitations WHERE email = ?2 AND id = ?10
+               AND token_digest = ?11 AND ${openInvitation("?9")})`
+          : `EXISTS (SELECT 1 FROM identkit_invitations WHERE email = ?2
+               AND ${openInvitation("?9")})`;
+        const values = [
+          ...accountValues(a),
+          ms(at),
+          ...(required ? [required.id, required.tokenDigest] : []),
+        ];
+        const [inserted, accepted] = await db.batch([
+          db
+            .prepare(
+              `INSERT INTO identkit_accounts (${ACCOUNT_INSERT_COLUMNS})
+               SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE ${guard}
+               ON CONFLICT (email) DO NOTHING
+               RETURNING id`,
+            )
+            .bind(...values),
+          ...(required
+            ? [
+                db
+                  .prepare(
+                    `UPDATE identkit_invitations SET accepted_at = ?9, accepted_account_id = ?1
+                     WHERE id = ?10 AND ${guard}
+                       AND EXISTS (SELECT 1 FROM identkit_accounts WHERE id = ?1)
+                     RETURNING ${INVITATION_COLUMNS}`,
+                  )
+                  .bind(...values),
+              ]
+            : []),
+        ]);
+        if (batchRows(inserted).length === 1) {
+          if (!required) return { status: "inserted", invitation: null };
+          const [row] = batchRows(accepted);
+          if (!row) throw new Error("invited account inserted without its accept");
+          return { status: "inserted", invitation: toInvitation(row) };
+        }
+        // The read after a miss only names the reason, in the order of the guards.
+        const reason = await one(
+          `SELECT ${guard} AS invited,
+             EXISTS (SELECT 1 FROM identkit_accounts WHERE email = ?2) AS taken`,
+          ...values,
+        );
+        if (reason?.["invited"] === 1 && reason["taken"] === 1) return { status: "email_taken" };
+        return { status: required ? "unavailable" : "not_invited" };
+      },
+      async end(id, at, reason) {
+        const row = await one(
+          `UPDATE identkit_invitations SET ended_at = ?2, end_reason = ?3
+           WHERE id = ?1 AND accepted_at IS NULL AND ended_at IS NULL
+           RETURNING id`,
+          id,
+          ms(at),
+          reason,
+        );
+        return row !== null;
+      },
+      async purge({ before, limit }) {
+        // Bounded: one DELETE of at most `limit` invitations that match the rule.
+        const rows = await all(
+          `DELETE FROM identkit_invitations WHERE id IN (
+             SELECT id FROM identkit_invitations
+             WHERE accepted_at <= ?1 OR ended_at <= ?1 OR expires_at <= ?1
+             LIMIT ?2
+           )
+           RETURNING id`,
+          ms(before),
+          limit,
+        );
+        return rows.length;
+      },
+    },
     windowCounts: {
       async reserve(keys) {
         // One upsert per key, in order, and no further key after a refusal. Each upsert is one

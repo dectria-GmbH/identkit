@@ -14,6 +14,8 @@
  * key, its name or its platform.
  *
  * Agent events never carry a token, its digest, the agent's name or its `ref`.
+ *
+ * Invitation events never carry a token, its digest, the address, the display name or the `ref`.
  */
 export type AuditEventType =
   | "otp.sent"
@@ -88,7 +90,13 @@ export type AuditEventType =
   | "agent.imported"
   | "agent.token_rotated"
   | "agent.revoked"
-  | "agent.used";
+  | "agent.used"
+  | "invitation.created"
+  | "invitation.sent"
+  | "invitation.send_refused"
+  | "invitation.accepted"
+  | "invitation.accept_failed"
+  | "invitation.ended";
 
 export interface AuditEvent {
   type: AuditEventType;
@@ -140,6 +148,8 @@ export interface AuditEvent {
    * Never the device name, the platform, a token, a challenge, a signature or a key.
    */
   deviceId?: string;
+  /** Invitation events: the invitation's id, never its token or its digest. */
+  invitationId?: string;
 }
 
 /**

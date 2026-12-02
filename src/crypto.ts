@@ -34,7 +34,9 @@ export type HashPurpose =
   | "device-proof-challenge"
   | "agent-token"
   | "agent-jwt-binding"
-  | "send-client-key";
+  | "send-client-key"
+  | "invitation-token"
+  | "sign-in-link-token";
 
 /**
  * Computes keyed one-way hashes of secrets and identifiers. identkit stores only these
