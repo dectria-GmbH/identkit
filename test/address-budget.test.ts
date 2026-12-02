@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { windowStartAt } from "../src/clock.js";
 import { attemptBudgetKey, lockoutKey } from "../src/otp-keys.js";
+import { readFileSync } from "node:fs";
 import { maxClientChecks } from "../src/attempt-bound.js";
 import { budgetConfig, CLIENT, otherCode, setup, tracingStore } from "./helpers.js";
 
@@ -252,6 +253,25 @@ const percent = (p: number) =>
 /** The chance that at least one of `guesses` uniform guesses hits a code from `space` codes. */
 const hitChance = (guesses: number, space: number) => -Math.expm1(guesses * Math.log1p(-1 / space));
 
+const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+
+/** The body rows of the README table whose header line starts with `header`. */
+function readmeTable(header: string): string[][] {
+  const lines = readme.split("\n");
+  const start = lines.findIndex((line) => line.startsWith(header));
+  const rows = [];
+  for (const line of lines.slice(start + 2)) {
+    if (!line.startsWith("|")) break;
+    rows.push(
+      line
+        .split("|")
+        .slice(1, -1)
+        .map((cell) => cell.trim()),
+    );
+  }
+  return rows;
+}
+
 describe("guess odds: the README table", () => {
   it("many clients get `max` checks per address and window, every window", async () => {
     const t = budgetSetup();
@@ -273,7 +293,7 @@ describe("guess odds: the README table", () => {
     expect(t.audit.ofType("address.attempts_exhausted")).toHaveLength(3);
   });
 
-  it("yearly guesses and hit chances with the README example budget", () => {
+  it("the README table and day count match the README example values", () => {
     // README values: 20 checks per address and day, whatever the owner does.
     expect({ max, windowSeconds }).toEqual({ max: 20, windowSeconds: 86_400 });
     const guesses = max * 365;
@@ -287,12 +307,11 @@ describe("guess odds: the README table", () => {
       const one = hitChance(guesses, space);
       return [format, percent(one), percent(-Math.expm1(50 * Math.log1p(-one)))];
     });
-    expect(guesses).toBe(7300);
-    expect(table).toEqual([
-      ["6 digits", "0.73 %", "31 %"],
-      ["8 digits", "0.0073 %", "0.36 %"],
-      ["10 digits", "0.000073 %", "0.0036 %"],
-      ["base32, 8 characters", "0.00000066 %", "0.000033 %"],
-    ]);
+    expect(readme.match(/an address gets at most\s+([\d,]+)\s+guesses a year/)?.[1]).toBe(
+      guesses.toLocaleString("en-US"),
+    );
+    expect(readmeTable("| Code format")).toEqual(table);
+    const day = readme.match(/one client gets at most\s+(\d+)\s+wrong codes in a day/)?.[1];
+    expect(Number(day)).toBe(maxClientChecks(budgetConfig.emailOtp.lockout, windowSeconds));
   });
 });

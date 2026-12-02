@@ -96,9 +96,9 @@ const session = await identkit.sessions.validate(tokenFromCookie);
 
 `createIdentkit(options)` returns these services:
 
-- `emailSignIn`: `requestCode({ email, clientKey? })`, `verifyCode({ flowId, code })`,
-  `requestLink({ email, clientKey? })`, `inspectLink(token)`, `redeemLink({ token })`. See
-  "Sign-in links".
+- `emailSignIn`: `requestCode({ email, clientKey })`, `verifyCode({ flowId, code })`,
+  `requestLink({ email, clientKey })`, `inspectLink(token)`, `redeemLink({ token })`,
+  `purge({ limit? })`. See "How the rules work" and "Sign-in links".
 - `invitations`: `create({ email, displayName?, ref?, limitKey? })`, `inspect(token)`,
   `accept({ token })`, `acceptForSession({ sessionToken, token })`,
   `resend(invitationId, { limitKey? })`, `revoke(invitationId)`, `get(invitationId)`,
@@ -277,48 +277,51 @@ step-up: `sessions.requireStepUp(token, { methods: ["passkey"] })`.
 
 Every time and limit value is required configuration. identkit has no hidden defaults; the
 option `sendLimits` is the only option that is on when you do not pass it (see "Send limits"
-below). The example values below are what the tests use. Values marked "assumption" are not
+below). The example values below are what the tests use (the e-mail code rules: `budgetConfig`
+in `test/helpers.ts`). Values marked "assumption" are not
 confirmed by a standard or an owner decision; choose your own from your risk analysis.
 
-| Setting                                          | Example | Bounds enforced                          | Source                                                                                                                                                                    |
-| ------------------------------------------------ | ------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `emailOtp.codeTtlSeconds`                        | 600     | 60 to 600                                | Upper bound: OWASP ASVS 5.0.0 6.5.5 (out-of-band codes at most 10 minutes). Value: assumption at the bound.                                                               |
-| `emailOtp.maxAttemptsPerCode`                    | 5       | 1 to 10                                  | Assumption                                                                                                                                                                |
-| `emailOtp.resendCooldownSeconds`                 | 30      | 1 to 3600                                | Assumption                                                                                                                                                                |
-| `emailOtp.addressLockout.maxFailures`            | 10      | 1 to 100                                 | Failures per window. Assumption.                                                                                                                                          |
-| `emailOtp.addressLockout.maxConsecutiveFailures` | 100     | 1 to 100, at least `maxFailures`         | Failures since the last success, across windows. Upper bound taken from NIST SP 800-63B-4 (at most 100 consecutive failed attempts per authenticator). Value: assumption. |
-| `emailOtp.addressLockout.windowSeconds`          | 900     | 60 to 86400                              | Assumption                                                                                                                                                                |
-| `emailOtp.addressLockout.lockSeconds`            | 900     | 60 to 86400                              | Assumption                                                                                                                                                                |
-| `emailOtp.addressLockout.maxLockSeconds`         | 86400   | 60 to 30 days, at least `lockSeconds`    | Assumption                                                                                                                                                                |
-| `sessions.idleTimeoutSeconds`                    | 900     | 60 to 86400                              | Assumption (ASVS 7.3.1 asks for a documented inactivity timeout, no value)                                                                                                |
-| `sessions.absoluteTimeoutSeconds`                | 43200   | 60 to 30 days, at least the idle timeout | Assumption (ASVS 7.3.2 asks for a documented maximum lifetime, no value)                                                                                                  |
-| `sessions.pendingTimeoutSeconds`                 | 300     | 30 to 3600                               | Assumption                                                                                                                                                                |
-| `stepUp.validitySeconds`                         | 300     | 30 to 3600                               | Assumption                                                                                                                                                                |
-| `webauthn.challengeTtlSeconds`                   | 300     | 30 to 600                                | Assumption                                                                                                                                                                |
-| `identityVerification.timeoutSeconds`            | 1800    | 60 to 7 days                             | Assumption                                                                                                                                                                |
-| `enrollment.tokenTtlSeconds`                     | 86400   | 60 to 7 days                             | Assumption                                                                                                                                                                |
-| `totp.issuer`                                    | text    | 1 to 64 characters, no colon             | Design choice: the name the authenticator app shows                                                                                                                       |
-| `totp.algorithm`                                 | `SHA1`  | `SHA1`, `SHA256`, `SHA512`               | RFC 6238 allows all three. `SHA1` is the interoperable value (assumption, see "TOTP")                                                                                     |
-| `totp.digits`                                    | 6       | 6 or 8                                   | RFC 4226 allows 6 to 8 digits. 6 is the interoperable value (assumption, see "TOTP")                                                                                      |
-| `totp.driftSteps`                                | 1       | 0 to 1                                   | Upper bound: RFC 6238 section 5.2 recommends at most one time step. Value: assumption at the bound.                                                                       |
-| `totp.enrolmentTtlSeconds`                       | 600     | 60 to 900                                | Assumption                                                                                                                                                                |
-| `totp.approvalTtlSeconds`                        | 300     | 30 to 600                                | Assumption                                                                                                                                                                |
-| `totp.lockout.maxFailures`                       | 10      | 1 to 100                                 | Failures per window. Assumption.                                                                                                                                          |
-| `totp.lockout.maxConsecutiveFailures`            | 100     | 1 to 100, at least `maxFailures`         | Failures since the last success, across windows. Upper bound taken from NIST SP 800-63B-4 (at most 100 consecutive failed attempts per authenticator). Value: assumption. |
-| `totp.lockout.windowSeconds`                     | 900     | 60 to 86400                              | Assumption                                                                                                                                                                |
-| `totp.lockout.lockSeconds`                       | 900     | 60 to 86400                              | Assumption                                                                                                                                                                |
-| `totp.lockout.maxLockSeconds`                    | 86400   | 60 to 30 days, at least `lockSeconds`    | Assumption                                                                                                                                                                |
-| `oidc.transactionTtlSeconds`                     | 600     | 60 to 1800                               | Time between `begin` and `finish`. Assumption.                                                                                                                            |
-| `oidc.clockSkewSeconds`                          | 60      | 0 to 300                                 | Tolerance for `exp`, `nbf` and `iat`. Assumption.                                                                                                                         |
-| `oidc.jwksCacheSeconds`                          | 3600    | 60 to 86400                              | How long provider keys are used before a new fetch. Assumption.                                                                                                           |
-| `oidc.jwksRefetchIntervalSeconds`                | 60      | 10 to 3600                               | Least time between two key fetches for an unknown key id. Assumption.                                                                                                     |
-| `oidc.httpTimeoutSeconds`                        | 10      | 1 to 60                                  | Timeout of each request to the provider. Assumption.                                                                                                                      |
+| Setting                                   | Example                             | Bounds enforced                                                               | Source                                                                                                                                                                    |
+| ----------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `emailOtp.codeTtlSeconds`                 | 600                                 | 60 to 600                                                                     | Upper bound: OWASP ASVS 5.0.0 6.5.5 (out-of-band codes at most 10 minutes). Value: assumption at the bound.                                                               |
+| `emailOtp.maxAttemptsPerCode`             | 5                                   | 1 to 10                                                                       | Assumption                                                                                                                                                                |
+| `emailOtp.resendCooldownSeconds`          | 30                                  | 1 to 3600                                                                     | Assumption                                                                                                                                                                |
+| `emailOtp.code`                           | `{ alphabet: "digits", length: 8 }` | `digits`: length 6 to 10. `base32` (Crockford, no I, L, O, U): length 6 to 12 | Design choice. 8 digits keep the numeric keypad; see "Guess odds" for each length                                                                                         |
+| `emailOtp.lockout.maxFailures`            | 5                                   | 1 to 100                                                                      | Failures per window, per address and client (sign-in) or per address (step-up). Assumption.                                                                               |
+| `emailOtp.lockout.maxConsecutiveFailures` | 10                                  | 1 to 100, at least `maxFailures`                                              | Failures since the last success, across windows. Upper bound taken from NIST SP 800-63B-4 (at most 100 consecutive failed attempts per authenticator). Value: assumption. |
+| `emailOtp.lockout.windowSeconds`          | 900                                 | 60 to 86400                                                                   | Assumption                                                                                                                                                                |
+| `emailOtp.lockout.lockSeconds`            | 900                                 | 60 to 86400                                                                   | Assumption                                                                                                                                                                |
+| `emailOtp.lockout.maxLockSeconds`         | 86400                               | 60 to 30 days, at least `lockSeconds`                                         | Assumption                                                                                                                                                                |
+| `emailOtp.addressAttempts.max`            | 20                                  | 1 to 1000, above the most checks `lockout` lets one client make in the window | Code checks per address and purpose and window, from every client. Assumption, see "Guess odds"                                                                           |
+| `emailOtp.addressAttempts.windowSeconds`  | 86400                               | 3600 to 86400                                                                 | Assumption                                                                                                                                                                |
+| `sessions.idleTimeoutSeconds`             | 900                                 | 60 to 86400                                                                   | Assumption (ASVS 7.3.1 asks for a documented inactivity timeout, no value)                                                                                                |
+| `sessions.absoluteTimeoutSeconds`         | 43200                               | 60 to 30 days, at least the idle timeout                                      | Assumption (ASVS 7.3.2 asks for a documented maximum lifetime, no value)                                                                                                  |
+| `sessions.pendingTimeoutSeconds`          | 300                                 | 30 to 3600                                                                    | Assumption                                                                                                                                                                |
+| `stepUp.validitySeconds`                  | 300                                 | 30 to 3600                                                                    | Assumption                                                                                                                                                                |
+| `webauthn.challengeTtlSeconds`            | 300                                 | 30 to 600                                                                     | Assumption                                                                                                                                                                |
+| `identityVerification.timeoutSeconds`     | 1800                                | 60 to 7 days                                                                  | Assumption                                                                                                                                                                |
+| `enrollment.tokenTtlSeconds`              | 86400                               | 60 to 7 days                                                                  | Assumption                                                                                                                                                                |
+| `totp.issuer`                             | text                                | 1 to 64 characters, no colon                                                  | Design choice: the name the authenticator app shows                                                                                                                       |
+| `totp.algorithm`                          | `SHA1`                              | `SHA1`, `SHA256`, `SHA512`                                                    | RFC 6238 allows all three. `SHA1` is the interoperable value (assumption, see "TOTP")                                                                                     |
+| `totp.digits`                             | 6                                   | 6 or 8                                                                        | RFC 4226 allows 6 to 8 digits. 6 is the interoperable value (assumption, see "TOTP")                                                                                      |
+| `totp.driftSteps`                         | 1                                   | 0 to 1                                                                        | Upper bound: RFC 6238 section 5.2 recommends at most one time step. Value: assumption at the bound.                                                                       |
+| `totp.enrolmentTtlSeconds`                | 600                                 | 60 to 900                                                                     | Assumption                                                                                                                                                                |
+| `totp.approvalTtlSeconds`                 | 300                                 | 30 to 600                                                                     | Assumption                                                                                                                                                                |
+| `totp.lockout.maxFailures`                | 10                                  | 1 to 100                                                                      | Failures per window. Assumption.                                                                                                                                          |
+| `totp.lockout.maxConsecutiveFailures`     | 100                                 | 1 to 100, at least `maxFailures`                                              | Failures since the last success, across windows. Upper bound taken from NIST SP 800-63B-4 (at most 100 consecutive failed attempts per authenticator). Value: assumption. |
+| `totp.lockout.windowSeconds`              | 900                                 | 60 to 86400                                                                   | Assumption                                                                                                                                                                |
+| `totp.lockout.lockSeconds`                | 900                                 | 60 to 86400                                                                   | Assumption                                                                                                                                                                |
+| `totp.lockout.maxLockSeconds`             | 86400                               | 60 to 30 days, at least `lockSeconds`                                         | Assumption                                                                                                                                                                |
+| `oidc.transactionTtlSeconds`              | 600                                 | 60 to 1800                                                                    | Time between `begin` and `finish`. Assumption.                                                                                                                            |
+| `oidc.clockSkewSeconds`                   | 60                                  | 0 to 300                                                                      | Tolerance for `exp`, `nbf` and `iat`. Assumption.                                                                                                                         |
+| `oidc.jwksCacheSeconds`                   | 3600                                | 60 to 86400                                                                   | How long provider keys are used before a new fetch. Assumption.                                                                                                           |
+| `oidc.jwksRefetchIntervalSeconds`         | 60                                  | 10 to 3600                                                                    | Least time between two key fetches for an unknown key id. Assumption.                                                                                                     |
+| `oidc.httpTimeoutSeconds`                 | 10                                  | 1 to 60                                                                       | Timeout of each request to the provider. Assumption.                                                                                                                      |
 
 Fixed values:
 
 | Value                              | Setting                                                                 | Source                                                |
 | ---------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------- |
-| Code length                        | 6 decimal digits                                                        | Design choice                                         |
 | Token and challenge entropy        | 256 bits from `node:crypto`                                             | ASVS 5.0.0 7.2.3 asks for at least 128 bits           |
 | Hash key length                    | at least 32 bytes                                                       | Design choice (HMAC-SHA-256 key)                      |
 | TOTP time step                     | 30 seconds                                                              | RFC 6238 section 5.2 recommends 30 seconds            |
@@ -355,12 +358,29 @@ above it has a default, so a deployment cannot forget it.
   every request if your proxy's IP reaches identkit instead of the client's. Pass the client IP
   from a header that your own proxy sets, and the IPv6 /64, not the full address. Fixed windows
   allow up to twice `max` across a window edge.
+- `sendLimits.perAddress`: default `{ max: 10, windowSeconds: 3600 }` and
+  `sendLimits.perAddressClient`: default `{ max: 3, windowSeconds: 3600 }` (both assumptions;
+  same bounds as `perClient`; `null` turns a limit off). They count the sign-in codes and links
+  mailed to one address: in total, and from one client. `perAddressClient` keeps one client from
+  filling `perAddress`: while `perAddress` is on, `perAddressClient` must be on too, and its
+  `max` times the `perAddressClient` windows that one `perAddress` window overlaps must stay
+  below `perAddress.max` (`createIdentkit` throws `InvalidArgumentError` otherwise). A request
+  over a cap answers `{ status: "mail_limited" }`, without an end time. It writes no flow and
+  sends no mail; it starts the client's cooldown, and a refusal by `perAddress` still counts
+  against the client's own `perAddressClient`. The caps count before the recipient decision, so
+  a known and an unknown address count alike. A request inside the cooldown counts nothing.
+- A many-network attacker can fill `perAddress` with about 10 requests an hour and so pause
+  mails to the address, links included, until the window ends. Raise `perAddress` if that
+  matters more to you than mail flooding.
+- Do not add your own limiter inside `mail.sendCode` or `sendSignInLink` that drops mails
+  silently. identkit has already superseded the client's earlier code and answers `sent`, so the
+  person waits for a mail that never comes. The caps above refuse before anything is written.
 - identkit offers no deployment-wide limit on sign-in mails. A limit that refuses requests locks
   out every user once someone fills it; a limit that drops mails silently tells an attacker who
   counts the mails to their own account which addresses can receive one. Your mail provider's
   sending quota is the cost ceiling: alert on it.
-- Step-up codes are not counted: they need a live session of the account, and the per-address
-  cooldown and lockout apply.
+- Step-up codes are not counted by any of these limits: they need a live session of the account,
+  and the per-address cooldown and lockout apply.
 - Call `sendLimits.purge({ limit? })` on a schedule. It deletes counters whose window started
   more than one day ago (a window is at most one day, so it never resets a running one), at most
   `limit` rows (default 1000, at most 10000), and returns how many.
@@ -376,54 +396,103 @@ E-mail codes:
 - A code is stored as an HMAC over the flow id, purpose, address, session and code. It works
   once, for the flow that requested it, until it expires. Attempts are counted before the
   comparison, so concurrent guesses cannot exceed the limit. After the limit the flow locks.
-- Failed attempts are also counted per address and purpose across flows, for known and unknown
-  addresses alike, with two limits:
-  - Per window: after `maxFailures` failures in one window, the address locks for `lockSeconds`.
-    A new window starts this count again.
-  - Consecutive: after `maxConsecutiveFailures` failures since the last success, the address
-    locks, whatever the windows. A new window does not start this count again. While the count
-    is at the limit, the end of each lock lets exactly one attempt through. The attempt after
-    it locks the address again, whatever its code; a correct code in that one attempt resets
-    the counts. Between the two attempts the address does not show as locked, so a code request
-    still gets a code.
-- Each further lock without a success in between lasts twice as long, up to `maxLockSeconds`. A
-  success resets both counts and the lock length. An attacker who stays just under the window
-  limit is locked at the consecutive limit. Example with the values above: 100 wrong codes in
-  the first 2.5 hours, then 6 more in the rest of the day, then about one per day. That rate
-  holds only while nobody enters a correct code. Each success by the owner resets the counts and
-  gives the attacker `maxConsecutiveFailures` new attempts: an owner who signs in every day
-  allows about 100 wrong codes per day.
-- identkit does not disable an address for good at the consecutive limit: every lock ends on
-  time. NIST SP 800-63B-4 asks that an authenticator allows at most 100 consecutive failed
-  attempts. identkit holds that bound until the first consecutive lock; after it, one more
-  attempt is allowed per lock, at most one per `maxLockSeconds` once the lock length reached it.
-  The timed release lets the owner back in once the attacker stops. It does not stop a
-  persistent attacker: two attempts at the end of each lock keep the address locked for as long
-  as the attacker goes on.
+- Codes have the format `emailOtp.code`: digits of length 6 to 10, or Crockford base32 of length
+  6 to 12. A typed base32 code may use lower case, spaces and `-`; `O`, `I` and `L` count as `0`,
+  `1` and `1`. A change of the format makes open codes of the old format fail as `invalid`, for
+  at most `codeTtlSeconds`.
+- Every sign-in code records the client that requested it: the keyed hash of `clientKey`, never
+  the key. Wrong codes count at two levels, for known and unknown addresses alike:
+  - Per client (`emailOtp.lockout`): a sign-in code counts against its address and the client
+    that requested it, also when another caller sends the guess. A step-up code counts against
+    its address: the session is the client.
+  - Per address (`emailOtp.addressAttempts`): every code check of an address and purpose, from
+    every client, counts in a fixed window. At `max`, every check answers `locked` and
+    `requestCode` answers `locked` and sends nothing, until the window ends. A success does not
+    reset this count; only an operator unlock does. It has no escalation.
+- A check runs in this order: the client lock, the expiry, a read of the address count, the
+  attempt on the flow, the client count, the address count, the comparison. A locked client
+  spends nothing of the address count. A check that the read refuses spends neither an attempt
+  of the flow nor a failure of the client. The read does not reserve: a check that passes it
+  while another check takes the last of the count is refused at the address count, after it has
+  spent its attempt and its failure. Of checks that pass the read at the same time, the address
+  count still lets at most `max` compare.
+- The client count has two limits:
+  - Per window: after `maxFailures` failures in one window, the key locks for `lockSeconds`. A
+    new window starts this count again.
+  - Consecutive: after `maxConsecutiveFailures` failures since the last success, the key locks,
+    whatever the windows. A new window does not start this count again. While the count is at
+    the limit, the end of each lock lets exactly one attempt through. The attempt after it locks
+    the key again, whatever its code; a correct code in that one attempt resets the counts.
+    Between the two attempts the key does not show as locked, so a code request still gets a
+    code.
+- Each further lock of a key without a success in between lasts twice as long, up to
+  `maxLockSeconds`. A success resets both counts and the lock length of its own key only.
+  Example with the values above: one client gets at most 16 wrong codes in a day (5 and 5 in two
+  windows without a lock, then one at the end of each lock of 900, 1,800, 3,600, 7,200, 14,400
+  and 28,800 s). identkit computes this count from `lockout` and the address window, and refuses
+  an `addressAttempts.max` at or below it, so one client never fills the address count. A short
+  `maxLockSeconds` raises the count: with 3,600 s it is 35 a day. A client that keeps guessing
+  gets about one per day after the first day, as its locks grow.
+- `emailSignIn.purge` deletes an idle sign-in client count, with its consecutive count and its
+  lock length, once its last failure window started and its lock ended more than a day plus
+  `lockout.windowSeconds` ago. A client that stops and waits for that starts again with full
+  counts. With the values above: 16 wrong codes until its last lock ends at 57,600 s, then the
+  purge after 144,900 s (about 1.7 days), then 16 again. That is about 9.5 a day over time, not
+  one per day, and its consecutive failures start from zero after each purge. The bound per
+  address window still holds: the purge never deletes a count while the address window of its
+  last checks can still be running, so one client gets at most 16 in any address window. The
+  address count still bounds all clients together at `max` per window, and the guess odds below
+  rest on it.
+- identkit does not disable an address for good: every lock ends on time and every window ends.
+  NIST SP 800-63B-4 asks that an authenticator allows at most 100 consecutive failed attempts.
+  identkit holds that bound per address and client until the first consecutive lock; after it,
+  one more attempt per lock, until a purge of the idle count starts it again. Over a longer time
+  the bound is the address count: at most `max` per window from all clients, and a success does
+  not reset it.
 - The way out is the operator call `accounts.unlock(accountId)`, or `accounts.unlockAddress(email)`
-  for an address without an account. It clears the lock, the lock length and both counts of the
-  address (sign-in and step-up) and, for `unlock`, of the account's TOTP. It writes the audit
-  event `lockout.released` before it clears anything, so a lock is never lifted without the
-  event; if the call throws, some locks may be lifted and others not, so call it again. Restrict
-  it to an operator role: whoever can call it can guess without limit. A passkey sign-in and a
-  sign-in link are not affected by the e-mail or TOTP locks (see "Sign-in links").
-- A person who can request codes for an address can trigger a lock: it trades a denial of
-  service for brute-force protection. Escalation makes the brute-force bound stronger and a
-  lasting lockout cheaper: once the consecutive limit is reached, two attempts at the end of
-  each lock keep the address locked. Set `maxLockSeconds` equal to `lockSeconds` to turn
-  escalation off; the consecutive limit still applies.
-- identkit limits guesses per address, and sign-in mails per client when you pass a `clientKey`
-  (see "Send limits"). Add rate limits per client and in total for the verify routes in your
-  HTTP layer: an attacker who guesses against many addresses at once is not limited by the
-  per-address count.
-- A new code for the same address and purpose supersedes the previous one. The resend cooldown
-  applies per address and purpose. Both apply to every address, so they reveal no account, but a
-  `cooldown` answer shows that someone requested a code for the address in the last seconds. The
-  owner always gets the newest code by mail.
-- A success resets the failure count of the address. Someone who probes the count with wrong
-  codes can therefore tell that a correct code was entered for the address in between. The probe
-  is noisy: the owner receives every code it requests.
+  for an address without an account. It clears the locks, lock lengths and counts of every client
+  key of the address, the step-up key, and the address count of both purposes, and, for `unlock`,
+  the account's TOTP. It writes the audit event `lockout.released` before it clears anything, so a
+  lock is never lifted without the event; if the call throws, some locks may be lifted and others
+  not, so call it again. Restrict it to an operator role: whoever can call it can guess without
+  limit. A passkey sign-in, a sign-in link and an invitation are not affected by the e-mail or
+  TOTP locks or the address count (see "Sign-in links").
+- One client's wrong codes lock only that client: other clients still get and check codes. An
+  attacker with many networks (rotating IPs, many IPv6 /64s) can fill the address count and so
+  pause code sign-in for the address until the window ends. With the values above that costs
+  about four fresh client keys per window. Sign-in links, invitations, passkeys and
+  `accounts.unlockAddress` stay open. The audit event `address.attempts_exhausted` marks it,
+  once per address, purpose and window: alert on it.
+- Set `maxLockSeconds` equal to `lockSeconds` to turn escalation off; the consecutive limit still
+  applies.
+- Add rate limits per client and in total for the verify routes in your HTTP layer. identkit
+  binds a guess to the client that requested the code, not to the caller of `verifyCode`.
+- A new code for the same address, purpose and client supersedes that client's earlier code.
+  Another client's request never ends it. The resend cooldown applies per address, purpose and
+  client too, so a `cooldown` answer tells the caller only about its own last request.
+- So several codes can be open for one address, one per client. If someone else requests a code
+  for an address, its owner gets a second mail; that code fails in the owner's flow as a wrong
+  code. identkit does not mark which mail belongs to which request. Tell people in the mail text
+  to ignore a code they did not ask for.
+- A success resets only the counts of its own client key and leaves the address count, so wrong
+  codes from another client cannot show whether the owner signed in.
+- Sign-in mails are also capped per address (see "Send limits").
 - The mail sender receives only the recipient, the code, the purpose and the lifetime.
+
+Guess odds: assume an attacker who knows the addresses and has unlimited networks. With
+`addressAttempts` 20 per day, an address gets at most 7,300 guesses a year, whatever the owner
+does. The chance that at least one guess hits in a year (a test computes these values):
+
+| Code format          | One address  | Any of 50 addresses |
+| -------------------- | ------------ | ------------------- |
+| 6 digits             | 0.73 %       | 31 %                |
+| 8 digits             | 0.0073 %     | 0.36 %              |
+| 10 digits            | 0.000073 %   | 0.0036 %            |
+| base32, 8 characters | 0.00000066 % | 0.000033 %          |
+
+With 6 digits, no address count that a person can live with keeps the chance small, so use 8
+digits or more. The values assume uniform guesses and no other limit; limits on your verify
+routes lower them.
 
 Sessions:
 
@@ -589,7 +658,7 @@ TOTP:
   after a newer one. RFC 6238 section 5.2 asks that an OTP is not accepted a second time.
 - Failed codes count per account, across second factor, step-up and approval, because they all
   test the same secret. They are counted before the comparison, so parallel guesses cannot
-  exceed the limit. The lock and its escalation work like the e-mail address lock; a success
+  exceed the limit. The lock and its escalation work like the e-mail client lock; a success
   resets the count. Confirmation attempts count separately per account. Anyone who holds the
   first factor (a pending session) or a session can trigger the lock: a denial of service traded
   for brute-force protection. As for e-mail codes, every success (a second factor, a step-up or a
@@ -694,7 +763,7 @@ One account per person:
 
 ## Sign-in links
 
-A sign-in link is a single-use alternative to the 6-digit code. Turn it on with the option
+A sign-in link is a single-use alternative to the code. Turn it on with the option
 `signInLinks` and give the mail sender `sendSignInLink`:
 
 ```ts
@@ -714,8 +783,9 @@ method, and `InvalidArgumentError` for invalid options. Without the option, `req
 
 Route pattern:
 
-1. `requestLink({ email, clientKey? })` answers `sent`, `cooldown` or `rate_limited`, like
-   `requestCode`. It returns no token and no flow id: only the mailbox gets the link.
+1. `requestLink({ email, clientKey })` answers `sent`, `cooldown`, `rate_limited` or
+   `mail_limited`, like `requestCode`. It returns no token and no flow id: only the mailbox gets
+   the link.
 2. Your sender builds the link with the token in the URL fragment
    (`https://app.example/sign-in/link#<token>`), so the token is not sent to a server, not logged
    and not in a `Referer` header.
@@ -750,14 +820,14 @@ person then requests a new link.
 
 Rules that differ from codes:
 
-- The address lock applies to codes only. A 6-digit code can be guessed, a 256-bit link cannot,
-  and a lock on links would let anyone who types wrong codes for an address also block its
-  links. `accounts.unlock` has nothing to reset for links.
-- The resend cooldown is shared: one sign-in mail per address and cooldown, code or link. A new
-  link ends the earlier open link of the address, and a new code the earlier code. A link does
-  not end a code and a code does not end a link, so after a cooldown both can be open; each
-  works once.
-- `sendLimits.perClient` counts codes and links together.
+- The client lock and the address count apply to codes only. A code can be guessed, a 256-bit
+  link cannot, and a lock on links would let anyone who types wrong codes for an address also
+  block its links. `accounts.unlock` has nothing to reset for links.
+- The resend cooldown is shared: one sign-in mail per address, client and cooldown, code or link.
+  A new link ends the earlier open link of the address and client, and a new code the earlier
+  code. A link does not end a code and a code does not end a link, so after a cooldown both can
+  be open; each works once.
+- `sendLimits.perClient`, `perAddress` and `perAddressClient` count codes and links together.
 - The recipient policy `signInMailRecipients` applies to links as to codes.
 - A wrong secret writes nothing, so someone who knows a link id (the `flowId` of its audit
   events) cannot end the link. Limit the `redeemLink` route in your HTTP layer like every verify
@@ -2368,8 +2438,18 @@ Agent events carry `agentId`, never the token, its digest, the agent's name or i
 for `jwt.issued`, names the agent.
 
 E-mail code events carry `flowId` where a flow exists, `addressDigest` and `purpose`, never the
-code or the address: `otp.sent`, `otp.send_refused` (reason `locked`, `cooldown`, `client_limit`
-or `not_eligible`) and `otp.send_failed`. With `signInMailRecipients: "known"`, a sender error
+code or the address: `otp.sent`, `otp.send_refused` (reason `locked`, `address_budget`,
+`mail_limit`, `cooldown`, `client_limit` or `not_eligible`) and `otp.send_failed`. Sign-in code
+and link events (`otp.sent`, `otp.send_refused`, `otp.verify_failed`, `otp.verified`,
+`otp.locked`) also carry `clientDigest`, the keyed hash of the `clientKey`, never the key; a flow
+written before 0.6.0 reports `none`. Step-up events have no client. `otp.verify_failed` reasons
+for codes: `unknown_flow`, `flow_mismatch`, `expired`, `not_open`, `attempts_exhausted`,
+`wrong_code`, `client_locked` (sign-in), `address_locked` (step-up), `address_budget`,
+`no_account` and `account_disabled`. The caller sees `invalid`, `expired` or `locked` only. A
+client key that locks records `otp.client_locked` (with `clientDigest`); a step-up address that
+locks records `address.locked`. The first refusal of the address count in a window records
+`address.attempts_exhausted` (with `addressDigest` and `purpose`); it marks a many-network
+attack. With `signInMailRecipients: "known"`, a sender error
 records `otp.send_failed` instead of `otp.sent`; with `mail.defer`, `otp.sent` means "accepted for
 delivery", and a sender error in the deferred task adds `otp.send_failed` later for the same
 flow. That event runs after the response: a sink error there is dropped. The reasons
@@ -2412,7 +2492,8 @@ identkit returns tokens; your HTTP layer stores them. Recommendations:
 migrations in `migrations/` first, with `migrateIdentkit(db)` or with your own migration tool.
 Use a database role for migrations that differs from the runtime role.
 
-identkit does not delete expired rows. Remove expired codes, challenges and sessions, pending
+identkit does not delete expired rows, except through its purge calls (see "Operator duties").
+Remove expired challenges and sessions, pending
 credentials older than the challenge lifetime, and pending TOTP factors (`activated_at` null)
 older than `totp.enrolmentTtlSeconds`, with a scheduled job if you need to.
 
@@ -2518,10 +2599,8 @@ runs on the new schema. Upgrade note: apply it before you deploy this release. T
 limit is on by default, so without the table every `requestCode` with a `clientKey` throws the
 database error until the migration runs.
 
-A custom store needs the member `windowCounts` (`reserve`, `purge`) for the send limits. It is
-optional in the type; because `sendLimits.perClient` is on by default, `createIdentkit` throws
-`NotConfiguredError("store.windowCounts")` for a store without it, also if you never pass a
-`clientKey`, unless you set `sendLimits.perClient: null`. `reserve` takes keys in order and
+A custom store needs the member `windowCounts` (since 0.6.0 with `get` and `reset`, see below).
+`reserve` takes keys in order and
 stops at the first key at its `max`: earlier keys keep their count. A key whose stored window is
 older starts again at 1. Each key is one atomic step.
 
@@ -2556,6 +2635,31 @@ A custom store needs the member `apiTokens` (`insert`, `findByDigests`, `listByA
 `markUsed`, `revoke`, `revokeAllForAccount`, `delete`) to use personal API tokens. It is
 optional in the type, like `oidcLinks`. `insert` must apply the active-token limit atomically,
 and `findByDigests` must return the account status from the same read.
+
+Migration `0012_otp_client.sql` (D1: `0009_otp_client.sql`) adds the nullable column
+`client_digest` to `identkit_otp_flows`, and indexes for the purge on `last_sent_at` of
+`identkit_otp_send_gates` and, in PostgreSQL, on `window_start` of `identkit_throttles`. It
+changes no existing column, so the previous release runs on the new schema, and rows it writes
+read as a flow without a client (bucket `none`). Upgrade note: migrate first, then deploy; the
+locks it takes are in note 9 of "Upgrade to 0.6.0". During a rolling deploy an old instance still
+supersedes across clients and uses the old cooldown and lockout keys; rely on the new rules once
+every instance runs this release. The sign-in lockout keys of earlier releases
+(`otp:sign_in:<address>`) are no longer read: a lock that runs at the upgrade ends early, and
+`emailSignIn.purge` deletes those rows.
+
+The e-mail code rules of 0.6.0 change the store contract:
+
+- `OtpFlowRecord.clientDigest` (`string | null`): `otp.insert` stores it and `otp.findById`
+  returns it.
+- `otp.supersedeOpen({ addressDigest, purpose, clientDigest }, at)` supersedes only the open
+  flows of that client; a null `clientDigest` matches only flows without one.
+- `windowCounts` is required, with `get(key)` (reads only) and `reset(key)` besides `reserve` and
+  `purge`. `createIdentkit` throws `NotConfiguredError("store.windowCounts")` for a store without
+  it, also with every send limit off: the address count always uses it.
+- `throttle.resetPrefix(prefix)` resets every key that starts with the prefix, compared
+  character by character (no collation, no pattern characters).
+- `throttle.purge({ prefix, before, limit })` and `otp.purge({ before, limit })`: see the
+  comments of the type `IdentkitStore`. A throttle purge never deletes a running lock.
 
 A custom store needs the member `oidcLinks` (`insert(link, { exclusive })`, `findByKey`,
 `listByAccount`, `delete`) to use OIDC sign-in. It is optional in the type, so a custom store
@@ -2681,11 +2785,15 @@ identkit leaves these to the consumer:
   daily; it deletes expired grants, codes and access tokens, old registration counts and unused
   or idle clients, and records the ends. Call `agents.purge()` on a schedule too, if you use
   agents; it deletes agents that ended `retentionDays` ago. Call `sendLimits.purge()` on a
-  schedule; it deletes old send counters. Call `invitations.purge()` on a schedule, if you use
-  invitations; it deletes invitations accepted, ended or expired `retentionDays` ago. Each
-  `passkeys.startSignIn` and each `emailSignIn.requestCode` or `requestLink` writes rows without
-  authentication (a challenge; a flow, a send gate and a mail, in both recipient modes), so
-  without a scheduled job these tables grow with every call.
+  schedule; it deletes old send counters and address counts. Call `emailSignIn.purge()` on a
+  schedule; it deletes code and link flows that expired more than a day ago, cooldown gates last
+  used more than a day ago, and sign-in lockout keys by the rule below with `N` of one day plus
+  `emailOtp.lockout.windowSeconds` (the address count bounds their guesses). Call
+  `invitations.purge()` on a schedule, if you use invitations; it deletes invitations accepted,
+  ended or expired `retentionDays` ago. Each `passkeys.startSignIn` and each
+  `emailSignIn.requestCode` or `requestLink` writes rows without authentication (a challenge; a
+  flow, a send gate per address and client, and a mail, in both recipient modes), so without a
+  scheduled job these tables grow with every call.
 - Purge `identkit_throttles` only by this rule, or not at all. A deleted row resets the failure
   counts and the lock length of its address or account, and gives an attacker a fresh set of
   guesses. The rule deletes rows that are idle: their last window started and their last lock
@@ -2693,7 +2801,8 @@ identkit leaves these to the consumer:
   failure count or a lock count above zero, by design: a success deletes the row, so every
   stored row has one. After a purge the key starts from zero: `maxConsecutiveFailures`
   attempts, then one per lock end while the lock length grows back to `maxLockSeconds`. With
-  the example values that is 106 attempts in the first day (100, then 6 lock ends; a test
+  `maxConsecutiveFailures` 100, a window of 10 per 900 s and locks from 900 s to 86,400 s (the
+  TOTP example values) that is 106 attempts in the first day (100, then 6 lock ends; a test
   checks this count), then about one per day. An attacker who keeps guessing keeps the row
   fresh and is never purged; one who waits `N` days between bursts gains at most about 106
   attempts per key per `N` days. Choose `N` of at least one day, so no running window is
@@ -2726,14 +2835,16 @@ identkit leaves these to the consumer:
   deadlock (SQLSTATE 40001 or 40P01) as a lost race: no write, no event, and `verify` still
   returns `valid`.
 
-- Pass a `clientKey` to every `emailSignIn.requestCode` and `requestLink` (the client IP or its
-  IPv6 /64, see "Send limits"). identkit then limits sign-in mails per client; there is no total
-  limit, so alert on your mail provider's quota. Limit the other unauthenticated calls in your
-  HTTP layer, per client and in total: `startSignIn`, every verify route, every route that calls
-  `apiTokens.verify` or `agents.validate`, and the OAuth token, revocation and authorization
-  routes. identkit limits guesses per address and per account, sign-in mails per client, and
-  for OAuth only registrations. Pass `addressKey` to `oauth.register` (for example the
-  IPv4 address or the IPv6 /64) so the per-address limit applies.
+- Pass the client IP or its IPv6 /64 as `clientKey` to `emailSignIn.requestCode` and
+  `requestLink` (see "Send limits"). identkit then limits sign-in mails per client and per
+  address and scopes the code lockout to the client; there is no total limit, so alert on your
+  mail provider's quota. Alert on the audit event `address.attempts_exhausted`. Limit the other
+  unauthenticated calls in your HTTP layer, per client and in total: `startSignIn`, every verify
+  route, every route that calls `apiTokens.verify` or `agents.validate`, and the OAuth token,
+  revocation and authorization routes. identkit limits guesses per address and per account,
+  sign-in mails per client and per address, and for OAuth only registrations. Pass `addressKey`
+  to `oauth.register` (for example the IPv4 address or the IPv6 /64) so the per-address limit
+  applies.
 - With `signInMailRecipients: "known"`, give the mail sender a `defer(task)`. identkit records
   the audit event first, then calls `defer` once for every address and returns. Your `defer`
   must keep the task and start it one macrotask after the handler returns: collect the tasks of
@@ -2794,6 +2905,56 @@ identkit leaves these to the consumer:
   Decide whether a sign-out everywhere ends agents, and call `agents.revokeAll` there if it
   should. Apply the migration (PostgreSQL 0008, D1 0006) before you deploy.
 
+## Upgrade to 0.6.0
+
+0.6.0 hardens e-mail code sign-in against an attacker who locks an address or guesses from many
+networks. It breaks configuration, results, the store contract and the audit types:
+
+1. Configuration: `emailOtp.code` is required (example `{ alphabet: "digits", length: 8 }`).
+   Mail templates and code inputs with six boxes must take the configured length.
+2. Configuration: `emailOtp.addressLockout` is renamed `emailOtp.lockout`. For sign-in it now
+   counts per address and client, for step-up per address as before.
+3. Configuration: `emailOtp.addressAttempts` is required, and its `max` must lie above the most
+   checks that `emailOtp.lockout` lets one client make in the window (see "How the rules work").
+   The example `{ max: 20, windowSeconds: 86400 }` is an assumption; see "Guess odds".
+4. `clientKey` is required on `emailSignIn.requestCode` and `requestLink` (1 to 256 characters,
+   else `InvalidArgumentError`). A host without a client identity passes a constant and so puts
+   every caller in one bucket.
+5. The resend cooldown and the supersede of an earlier code apply per address, purpose and
+   client. Several codes can be open for one address.
+6. `sendLimits.perAddress` and `sendLimits.perAddressClient` are on by default.
+   `perAddressClient` is required while `perAddress` is on, and must stay below it (see "Send
+   limits").
+7. Results: `locked` has no `retryAfterSeconds` (`requestCode`, `stepUp.requestEmailCode`).
+   `RequestSignInCodeResult` and the result of `requestLink` add `{ status: "mail_limited" }`.
+   An exhaustive `switch` over `status` stops compiling.
+8. Store contract: `OtpFlowRecord.clientDigest`, the `supersedeOpen` scope, `windowCounts`
+   required with `get` and `reset`, `throttle.resetPrefix`, `throttle.purge` and `otp.purge` (see
+   "Storage"). A custom store must implement them.
+9. Migrations: PostgreSQL `0012_otp_client.sql`, D1 `0009_otp_client.sql`. Migrate first, then
+   deploy. The PostgreSQL file runs in one transaction, and each lock holds until its commit:
+   - It first builds an index on `identkit_otp_send_gates` and one on `identkit_throttles`. Each
+     build takes a SHARE lock: reads go on, but writes to both tables wait until the commit. That
+     stops code and link requests (send gates) and every failure count: sign-in, step-up and TOTP
+     (throttles). The wait grows with the rows of both tables, since each build sorts all rows of
+     its table, and neither table had a purge before this release. Count their rows first and
+     migrate at a quiet time.
+   - Then it adds the column to `identkit_otp_flows`. That takes an ACCESS EXCLUSIVE lock, which
+     blocks reads too, from the `ALTER` to the commit right after it. It changes only the catalog,
+     so it does not grow with the rows. To get the lock, it waits for running transactions on the
+     flows, and new requests queue behind it. A `lock_timeout` on the session that runs the
+     migration (for example 5 s) turns a long wait into a failed, rolled-back migration that you
+     run again; a second instance that migrates at the same time then fails too.
+   - D1 builds the send-gate index. D1 runs the queries of a database one at a time, so every
+     query waits for the build.
+10. Audit: a sign-in client lock records `otp.client_locked`, not `address.locked`; new event
+    `address.attempts_exhausted`; new reasons; the field `clientDigest` on sign-in events. The
+    types `AuditEventType` and `HashPurpose` (`otp-client-key`) grow: an exhaustive `switch`
+    stops compiling.
+11. Sign-in lockout keys of earlier releases are no longer read, so a lock that runs at the
+    upgrade ends early.
+12. New: `emailSignIn.purge`. Call it on a schedule.
+
 ## Development
 
 ```sh
@@ -2851,6 +3012,11 @@ After a change in `migrations-d1/`, run `pnpm generate:d1-migrations`. A test fa
   full; a limit that drops mails silently tells an attacker who counts the mails to their own
   account which addresses can receive one. Your mail provider's quota is the cost ceiling.
 - A send limit for step-up codes.
+- A reference that tells the owner which mail belongs to which code request, when several codes
+  are open for one address (see "How the rules work").
+- An option that mails a sign-in link instead of a code when the address count is full. The host
+  can call `requestLink` itself when `requestCode` answers `locked`.
+- An operator call that mails a sign-in link past the per-address mail cap.
 - A sign-in link that signs in the device that requested it (the waiting device). It invites
   cross-device phishing: an attacker starts the request with the victim's address and the
   victim's click signs in the attacker's device.
