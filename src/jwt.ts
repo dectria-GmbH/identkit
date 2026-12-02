@@ -77,6 +77,31 @@ const audienceRuleSchema = z
   });
 
 /**
+ * Checks the audience names on the raw input: a record schema drops a `__proto__` key and hides
+ * the message of a key check.
+ */
+const audienceNamesSchema = z
+  .custom<Record<string, z.input<typeof audienceRuleSchema>>>(() => true)
+  .superRefine((value, context) => {
+    if (!isRecord(value)) return;
+    for (const name of Object.keys(value)) {
+      if (!VISIBLE.test(name)) {
+        context.addIssue({
+          code: "custom",
+          path: [name],
+          message: "audience must be 1 to 256 visible ASCII characters",
+        });
+      } else if (name === "__proto__") {
+        context.addIssue({
+          code: "custom",
+          path: [name],
+          message: "audience must not be __proto__",
+        });
+      }
+    }
+  });
+
+/**
  * Options of `createIdentkit({ jwt })`. `issuer`, `signer` and `audiences` are required; every
  * other value has a default. See the README section "JWT issuance".
  */
@@ -97,14 +122,8 @@ export const jwtOptionsSchema = z
      * The audiences identkit signs for, by `aud` value (1 to 256 visible ASCII characters), 1 to
      * 16 of them. A call for another audience throws `InvalidArgumentError`.
      */
-    audiences: z
-      .record(
-        z
-          .string()
-          .regex(VISIBLE, "audience must be 1 to 256 visible ASCII characters")
-          .refine((name) => name !== "__proto__", { message: "audience must not be __proto__" }),
-        audienceRuleSchema,
-      )
+    audiences: audienceNamesSchema
+      .pipe(z.record(z.string(), audienceRuleSchema))
       .refine((rules) => Object.keys(rules).length >= 1 && Object.keys(rules).length <= 16, {
         message: "audiences must have 1 to 16 entries",
       }),
@@ -296,7 +315,7 @@ function parseOptions(options: unknown): JwtSettings {
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     throw new InvalidArgumentError(
-      `jwt: ${issue ? `${issue.path.join(".")} ${issue.message}`.trim() : "invalid options"}`,
+      `jwt: ${issue ? `${issue.path.map(String).join(".")} ${issue.message}`.trim() : "invalid options"}`,
     );
   }
   return parsed.data;

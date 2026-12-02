@@ -105,6 +105,11 @@ describe("oauth options", () => {
       { endpoints: { token: "https://other.example/t" } },
       /endpoints.token must be on/,
     ],
+    [
+      "an endpoint that is no path and no URL",
+      { endpoints: { token: "not a url" } },
+      /endpoints.token endpoint must be a path or an absolute URL/,
+    ],
     ["an unknown option", { unknown: true } as never, /Unrecognized key/],
     ["a non-function admit", { admit: true }, /admit must be a function/],
     ["a non-function onStoreError", { onStoreError: "log" }, /onStoreError must be/],

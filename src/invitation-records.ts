@@ -57,7 +57,9 @@ export function parseInvitationOptions(options: unknown): InvitationSettings {
   const parsed = invitationOptionsSchema.safeParse(options);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
-    const detail = issue ? `${issue.path.join(".")} ${issue.message}`.trim() : "invalid options";
+    const detail = issue
+      ? `${issue.path.map(String).join(".")} ${issue.message}`.trim()
+      : "invalid options";
     throw new InvalidArgumentError(`invitations: ${detail}`);
   }
   return parsed.data;

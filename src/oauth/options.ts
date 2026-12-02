@@ -52,7 +52,7 @@ function urlProblem(value: string): string | null {
 
 const absoluteUrl = z.string().superRefine((value, context) => {
   const problem = urlProblem(value);
-  if (problem) context.addIssue({ code: z.ZodIssueCode.custom, message: problem });
+  if (problem) context.addIssue({ code: "custom", message: problem });
 });
 
 const scope = z
@@ -101,7 +101,7 @@ export const oauthOptionsSchema = z
         revoke: endpoint.default("/oauth/revoke"),
       })
       .strict()
-      .default({}),
+      .prefault({}),
     /** Granted on every grant. Opaque strings for identkit. */
     defaultScopes: z
       .array(scope)
@@ -166,7 +166,7 @@ export const oauthOptionsSchema = z
           .default([...AUTH_METHODS]),
       })
       .strict()
-      .default({}),
+      .prefault({}),
     redirectUris: z
       .object({
         /** Accept `http://[::1]` redirect URIs. Default false. */
@@ -175,7 +175,7 @@ export const oauthOptionsSchema = z
         allowPrivateUseSchemes: z.boolean().default(false),
       })
       .strict()
-      .default({}),
+      .prefault({}),
     clientRetention: z
       .object({
         /**
@@ -190,7 +190,7 @@ export const oauthOptionsSchema = z
         idleDays: z.number().int().min(1).max(3650).default(180),
       })
       .strict()
-      .default({}),
+      .prefault({}),
     /** Starts of the issued strings. A distinct prefix lets secret scanners find leaks. */
     prefixes: z
       .object({
@@ -201,7 +201,7 @@ export const oauthOptionsSchema = z
         refreshToken: prefix("ikrt_"),
       })
       .strict()
-      .default({}),
+      .prefault({}),
     /**
      * A policy that can refuse a grant: called at `authorize.begin`, at `approve`, at the code
      * exchange and at a refresh. Must return a boolean; anything else fails the call.
@@ -285,7 +285,7 @@ export const oauthOptionsSchema = z
   })
   .strict()
   .superRefine((value, context) => {
-    const issue = (message: string) => context.addIssue({ code: z.ZodIssueCode.custom, message });
+    const issue = (message: string) => context.addIssue({ code: "custom", message });
     if (value.optInScopes.some((s) => value.defaultScopes.includes(s))) {
       issue("optInScopes must not repeat a default scope");
     }
@@ -299,15 +299,16 @@ export const oauthOptionsSchema = z
     if (prefixesOverlap(prefixes)) {
       issue("prefixes must differ, and none may start another");
     }
-    let origin: string | null = null;
-    try {
-      origin = new URL(value.issuer).origin;
-    } catch {
-      // The issuer has its own issue.
-    }
+    // An unparseable issuer or endpoint has its own issue.
+    const origin = URL.canParse(value.issuer) ? new URL(value.issuer).origin : null;
     if (origin !== null) {
       for (const [name, url] of Object.entries(value.endpoints)) {
-        if (url !== null && !PATH.test(url) && new URL(url).origin !== origin) {
+        if (
+          url !== null &&
+          !PATH.test(url) &&
+          URL.canParse(url) &&
+          new URL(url).origin !== origin
+        ) {
           issue(`endpoints.${name} must be on the issuer's origin`);
         }
       }
@@ -395,7 +396,7 @@ export function parseOAuthOptions(options: unknown): OAuthSettings {
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     throw new InvalidArgumentError(
-      `oauth: ${issue ? `${issue.path.join(".")} ${issue.message}`.trim() : "invalid options"}`,
+      `oauth: ${issue ? `${issue.path.map(String).join(".")} ${issue.message}`.trim() : "invalid options"}`,
     );
   }
   const data = parsed.data;

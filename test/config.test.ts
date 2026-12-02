@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { createHmacHasher, parseConfig, signInPolicySchema } from "../src/index.js";
+import {
+  createHmacHasher,
+  identkitConfigSchema,
+  parseConfig,
+  signInPolicySchema,
+} from "../src/index.js";
 import { testConfig } from "./helpers.js";
 
 describe("configuration", () => {
@@ -73,6 +78,24 @@ describe("configuration", () => {
       expect(() => parseConfig(config), origins[0]).toThrow();
     }
     expect(() => parseConfig({ ...testConfig, extra: 1 })).toThrow();
+  });
+
+  it.each([
+    " https://portal.example",
+    "https://portal.example ",
+    "\thttps://portal.example",
+    "https://portal.example\n",
+    "not a url",
+    "",
+  ])("refuses the origin %j with the origin message", (origin) => {
+    const result = identkitConfigSchema.safeParse({
+      ...testConfig,
+      webauthn: { ...testConfig.webauthn, origins: [origin] },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((issue) => issue.message)).toContain(
+      "origin must be an https origin (http only for localhost) without path",
+    );
   });
 
   it("bounds the TOTP settings: drift window, digits, algorithm, issuer", () => {
