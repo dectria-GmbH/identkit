@@ -671,8 +671,9 @@ Providers:
   `consumers` or a tenant id. Scopes `openid email profile`, `prompt=select_account` by default.
   The multi-tenant endpoints sign tokens for every tenant, so identkit checks that `iss` is
   `https://login.microsoftonline.com/{tid}/v2.0` for the token's own `tid`. `allowedTenants`
-  limits sign-in to those tenant ids. `allowGuests` (default false) lets a guest bind by address,
-  but never a personal account; see the binding rules.
+  limits sign-in to those tenant ids. `allowGuests` (default false) lets a guest, and a subject
+  whose `idp` identkit cannot classify, bind by address, but never a personal account; see the
+  binding rules.
 - `googleProvider({ clientId, clientSecret, redirectUri, hostedDomains?, prompt? })`: issuer
   `https://accounts.google.com` (also accepted without `https://`, as Google documents).
   `hostedDomains` limits sign-in to those Workspace domains (`hd` claim).
@@ -716,12 +717,25 @@ no-referrer`, and never redirect from it to a value from the query: a code that 
   which on Workers means one per request.
 - Results: `signed_in` (with `accountCreated` and `linkCreated`), `second_factor_required`,
   `second_factor_unavailable`, `refused` with a reason (`organization_not_allowed`,
-  `consumer_tenant`, `guest_account`, `unverified_address`, `no_account`, `account_disabled`, `account_has_link`,
-  `refused_by_hook`) or `failed` with a reason (`invalid_transaction`, `transaction_expired`,
-  `state_mismatch`, `provider_error` with the provider's `error` code if it is a plain word,
-  `missing_code`, `token_request_failed`, `keys_unavailable`, `invalid_id_token`). Only the
-  person who completed the provider's sign-in sees a refusal, and it names only their own
-  address's state, so identkit returns the reason.
+  `consumer_tenant`, `guest_account`, `unclassified_idp`, `unverified_address`, `no_account`,
+  `account_disabled`, `account_has_link`, `refused_by_hook`) or `failed` with a reason
+  (`invalid_transaction`, `transaction_expired`, `state_mismatch`, `provider_error` with the
+  provider's `error` code if it is a plain word, `missing_code`, `token_request_failed`,
+  `keys_unavailable`, `invalid_id_token`). Only the person who completed the provider's
+  sign-in sees a refusal, and it names only their own address's state, so identkit returns the
+  reason.
+- Behaviour change: `unclassified_idp` is new. A Microsoft guest whose `idp` is not exactly a
+  Microsoft STS URI and not `google.com`, `facebook.com`, `mail` or `ExternalAzureAD` (for example a
+  SAML/WS-Fed guest) was refused with `guest_account` before and now gets `unclassified_idp`. A
+  guest with `acct` 1, the STS URI of another tenant, or one of those four values keeps
+  `guest_account`. An exhaustive `switch` over `OidcRefusal` needs the new case. Three more changes:
+  `acct` 0 with such an unknown `idp` form now binds by `email` with `xms_edov` true without
+  `allowGuests` (before: `guest_account`). An `idp` of `Microsoft account` now refuses with
+  `consumer_tenant`, also with `allowGuests: true` (before: it bound by `email` with `allowGuests`).
+  And spellings of the own tenant's STS URI that identkit accepted before (for example without the
+  trailing slash, without `/v2.0`, or with an upper-case host) were members and are now
+  unclassified: without `acct` 0 or `allowGuests` they are refused with `unclassified_idp`, and they
+  never bind by `preferred_username`.
 
 Links, never the address:
 
@@ -739,37 +753,76 @@ First binding (no link for the subject yet), in this order:
    (`organization_not_allowed`), for every sign-in, linked or not.
 2. Microsoft personal accounts never bind (`consumer_tenant`), also with `allowGuests: true`: a
    token of the consumer tenant (`9188040d-6c67-4c5b-b112-36a304b66dad`), and a personal account
-   invited as a guest into a work tenant (`idp` is `live.com`, a host under `live.com`, or an STS
-   URI of the consumer tenant). This is identkit's requirement, not a claim that Microsoft leaves
-   their address unchecked: a personal account belongs to no organization's tenant, so no tenant
-   administrator has verified the domain of its address, which is what `xms_edov` reports for a
-   work account. A link you import for one still signs in.
+   invited as a guest into a work tenant (`idp` is `live.com`, a host under `live.com`,
+   `Microsoft account`, or an STS URI of the consumer tenant). This is identkit's requirement,
+   not a claim that Microsoft leaves their address unchecked: a personal account belongs to no
+   organization's tenant, so no tenant administrator has verified the domain of its address, which
+   is what `xms_edov` reports for a work account. A link you import for one still signs in.
 3. Microsoft guests never bind by default (`guest_account`): a user who is homed in another
    tenant or at another identity provider and signs in to your authority tenant (relevant with a
-   tenant id as `tenant`). identkit counts a token as a guest's if the optional claim `acct` is 1,
-   or if `idp` is present and is neither `iss` nor a Microsoft STS URI of the token's own tenant
-   (Microsoft documents `idp` as equal to the issuer except for users from another tenant, and as
-   `live.com` or the consumer tenant for an invited personal account). An unknown `idp` form
-   counts as a guest, so it fails closed. With `allowGuests: true` a guest (except a personal
-   account, see rule 2) binds by `email` with `xms_edov` true, never by `preferred_username`. A
-   link you import for a guest still signs in.
+   tenant id as `tenant`). identkit classifies the subject in this order, after rule 2:
+   1. The optional claim `acct` is 1 (number or string): a guest. Microsoft's optional claims
+      reference: "If the user is a member of the tenant, the value is `0`. If they're a guest,
+      the value is `1`." Other values than 0 and 1 are ignored.
+   2. `idp` is exactly the STS URI of another tenant, or `google.com`, `facebook.com`, `mail` or
+      `ExternalAzureAD` (trimmed, case ignored; Microsoft lists these as the Identities of
+      Google, Facebook, email one-time-passcode and other-tenant users, and identkit infers that
+      `idp` carries the same value): a guest, also with `acct` 0.
+   3. `idp` is absent or equal to `iss` (Microsoft documents `idp` as equal to the issuer except
+      for users from another tenant), or exactly the STS URI of the token's own tenant: a member.
+   4. Any other `idp`: unclassified. Without `acct` 0 the first binding is refused with
+      `unclassified_idp`, so an unknown form still fails closed, but you can tell it apart from a
+      recognised guest. With `acct` 0 the subject binds only by `email` with `xms_edov` true, never
+      by `preferred_username`.
+
+   An STS URI is exactly `https://sts.windows.net/{tenant id}/` or
+   `https://login.microsoftonline.com/{tenant id}/v2.0`. Only the tenant id compares without
+   regard to case. Any other spelling (a port, userinfo, another case of the host, a query, extra
+   path segments) is unclassified.
+
+   Why `acct` 0 admits only an unclassified `idp`, and only by `xms_edov`: Microsoft also gives
+   userType Member to "external members", B2B users homed in another tenant or at another
+   identity provider whom an administrator switched to Member (for example by cross-tenant sync).
+   Microsoft does not document how `acct` is computed; identkit's reading is that it follows
+   userType, so an external member can carry `acct` 0. So `acct` 0 never overrides a positive
+   guest signal, and it never makes `preferred_username` an address. Microsoft documents that
+   SAML/WS-Fed accounts have no verified domain (`xms_edov`), so such an account stays refused.
+
+   With `allowGuests: true` a guest or an unclassified subject (except a personal account, see
+   rule 2) binds by `email` with `xms_edov` true, never by `preferred_username`. A link you import
+   for one still signs in.
    Limit: Microsoft does not document the `idp` value for a member of a federated domain (a
    tenant domain that signs in at AD FS or another identity provider). If Entra puts the
-   federation provider there, identkit counts every such member as a guest and refuses its first
-   binding with `guest_account`. You can tell: the person gets `refused` with `guest_account`,
-   and the audit sink records `oidc.binding_refused` with that reason, while you know the person
-   is a member of your tenant or your tenant has no guests. Ways out: import a link for the
-   person (`oidc.importLink`; a linked subject signs in), or set `allowGuests: true`, which also
-   lets real guests bind by a verified address.
+   federation provider there, such a member is unclassified, and without `acct` its first
+   binding is refused with `unclassified_idp`. You can tell: the person gets `refused` with
+   `unclassified_idp`, and the audit sink records `oidc.binding_refused` with that reason. Ways
+   out:
+   - Add both optional claims `acct` and `xms_edov` (with `email`) to the ID token. In the
+     Microsoft Entra admin center, open the app registration, then Manage, Token configuration,
+     Add optional claim, token type ID, and select `acct`, `email` and `xms_edov`. In the manifest
+     these are entries such as `{ "name": "acct" }` under `optionalClaims.idToken`. By Microsoft's
+     member/guest definition a member of a federated domain is a member of the tenant, so
+     identkit expects `acct` 0 for it; this is not a documented `idp` or `acct` value for
+     federated domains. Its address is on a domain verified in your tenant, so `xms_edov` should
+     be true and it binds by `email`.
+   - Import a link for the person (`oidc.importLink`; a linked subject signs in).
+   - Set `allowGuests: true`, which also lets real guests bind by a verified address.
+
+   Limit: if a tenant administrator could configure a SAML/WS-Fed identity provider whose Issuer
+   URI equals the tenant's own issuer or STS URI, and its users' `idp` carried that URI, identkit
+   would classify them as members, which with `upnAsAddress` bind by `preferred_username`
+   (Microsoft does not document that Entra allows such an Issuer URI).
+
 4. The address must be verified by the provider (`unverified_address` otherwise): Google and
    other providers by `email_verified` true. Microsoft by `email` with the optional claim
    `xms_edov` true (add the optional claims `email` and `xms_edov` to the app registration). With
-   `upnAsAddress: true`, Microsoft also binds a member (not a guest) by `preferred_username` when
-   `xms_edov` is missing. Entra accepts as a user principal name suffix only a domain verified in
-   the tenant, but Microsoft documents `preferred_username` as mutable and not meant for
-   authorization, so this is your decision; it stays off by default. The address must also stay
-   the same under identkit's normalization except for ASCII case: an address that NFC or Unicode
-   lowercase would change (for example the Kelvin sign, which lowercases to `k`) does not bind,
+   `upnAsAddress: true`, Microsoft also binds a member by `preferred_username` when `xms_edov` is
+   missing (never a guest, an unclassified subject, or one that only `acct` 0 admits, see rule 3).
+   Entra accepts as a user principal name suffix only a domain verified in the tenant, but
+   Microsoft documents `preferred_username` as mutable and not meant for authorization, so this
+   is your decision; it stays off by default. The address must also stay the same under
+   identkit's normalization except for ASCII case: an address that NFC or Unicode lowercase
+   would change (for example the Kelvin sign, which lowercases to `k`) does not bind,
    because it could turn into another account's address. An address with non-ASCII characters
    (in the local part or the domain) does not bind either: identkit's address check accepts only
    ASCII addresses.
@@ -1660,7 +1713,8 @@ identkit leaves these to the consumer:
   OIDC provider signs in anyone.
 - OIDC: register the exact `redirectUri` at each provider, keep the client secret in a secret
   store and rotate it before the provider's expiry (Entra secrets expire), and add the optional
-  claims `email` and `xms_edov` to a Microsoft app registration if addresses should bind. Pass one
+  claims `email` and `xms_edov` to a Microsoft app registration if addresses should bind (and
+  `acct` if members of federated domains sign in). Pass one
   `createJwksCache()` from module scope. Limit `oidc.begin` and the callback route in your HTTP
   layer like every unauthenticated route. Before a switch-over, import the existing links.
 

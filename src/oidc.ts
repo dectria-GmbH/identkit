@@ -124,6 +124,7 @@ export type OidcRefusal =
   | "organization_not_allowed"
   | "consumer_tenant"
   | "guest_account"
+  | "unclassified_idp"
   | "unverified_address"
   | "no_account"
   | "account_disabled"
