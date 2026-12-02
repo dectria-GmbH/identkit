@@ -160,7 +160,7 @@ export const DIGESTS: [string, string, string][] = [
 
 /**
  * [purpose, value, digest] for createHmacHasher(HASH_KEY), for the purposes added after 0.1.1:
- * personal API tokens and the OAuth server. Computed with node:crypto HMAC-SHA-256 over
+ * personal API tokens, the OAuth server and device sessions. Computed with node:crypto HMAC-SHA-256 over
  * `${purpose}\u0000${value}` (the 0.1.1 rule, checked against DIGESTS above), not with identkit.
  * Fixed from the release that adds them on; do not regenerate.
  */
@@ -308,6 +308,149 @@ export const LATER_DIGESTS: [string, string, string][] = [
     "lone \ud800 surrogate",
     "055cdab2c8dbccab4b08f2566dfc3836c661c937c33a3a19d06f6d0200f35fa9",
   ],
+  ["device-session-token", "", "5d189ae58243521b01a90d7d189ed02ed7b3733456d4dfdd2c47664041d18e17"],
+  [
+    "device-session-token",
+    "123456",
+    "5837c38a0e5d2b84bde15bc8f4a301e1b166f4db549205b1f05a64c9740fcfbf",
+  ],
+  [
+    "device-session-token",
+    "person@example.org",
+    "7ffc09aad564d8c102c3cdc72f1ab76c317eab91a689770e595863571e6a37dd",
+  ],
+  [
+    "device-session-token",
+    "Grüße 🔑 \u0000 end",
+    "a5e7b88d9be1ac97c4150df5e4744824f6a897f1fa1265fe411db65adfe169f0",
+  ],
+  [
+    "device-session-token",
+    "lone \ud800 surrogate",
+    "3957b85dbdd1ac82a6caf74d500d64581e092ae617084a381af880fe459db62d",
+  ],
+  [
+    "device-proof-challenge",
+    "",
+    "cd5d0a2d7eb92c036e24054eddd6cc4911a9beb966ccca529655a33c7760d22c",
+  ],
+  [
+    "device-proof-challenge",
+    "123456",
+    "b0f83c1878e807dd15ba80b1f16462c2ea18dee99141688f5f21b1a2fb35aea7",
+  ],
+  [
+    "device-proof-challenge",
+    "person@example.org",
+    "f2b1ab03ebace801ee65b803f6d19e11a61fcb84a0161a0342296a12d7d9d516",
+  ],
+  [
+    "device-proof-challenge",
+    "Grüße 🔑 \u0000 end",
+    "4648a7c0de2341613dae8d77678bd1a7a649d24f362169e7b6f21d5d706bfcdc",
+  ],
+  [
+    "device-proof-challenge",
+    "lone \ud800 surrogate",
+    "d93b518e2e0ee13bd0f37eaf7922d8a398c78dcc0e8e271e68029affb46a2637",
+  ],
+  ["agent-token", "", "7b6e44fa9356d4e29dbbecb61c3f27a1ccbf761ec61da337e96551b2e56605be"],
+  ["agent-token", "123456", "679d049213ade2a3e67cc92d88ac24e38074f4c7e530a7844e8d039146ab8a6e"],
+  [
+    "agent-token",
+    "person@example.org",
+    "67a57abe08db88a501d757653d43c660b0fed748f5cdeafc3b2a984e073244fd",
+  ],
+  [
+    "agent-token",
+    "Grüße 🔑 \u0000 end",
+    "f2d68d88879162a0302810583c0d04426b9cd4c59a2bf9a10d98781f2174906a",
+  ],
+  [
+    "agent-token",
+    "lone \ud800 surrogate",
+    "56efa5b6eb347f79f07eb560c7249ec728612b671b7b85c71c4fdfd19d4a1ed1",
+  ],
+  ["agent-jwt-binding", "", "6a7324862bbf518b28514bc2e81e01d81cc93e76703f9ff744cb03631ac60f80"],
+  [
+    "agent-jwt-binding",
+    "123456",
+    "5bdd0278fc1569a528c6156eb34243d3672dd9fe1082ecda970222dea729c81a",
+  ],
+  [
+    "agent-jwt-binding",
+    "person@example.org",
+    "fb65807601a95837ef0bc8d1407db68ae5ac90cffd177ff0f5af490b8c088fc0",
+  ],
+  [
+    "agent-jwt-binding",
+    "Grüße 🔑 \u0000 end",
+    "1b969fc4c6e2b60569e42a62bf18a1c4f638444300ddad5ba9d5d832224205d3",
+  ],
+  [
+    "agent-jwt-binding",
+    "lone \ud800 surrogate",
+    "6add3ae44ab80ae27250ee6784d4f7050295c24499c9c1ec34b46d100592c102",
+  ],
+  ["send-client-key", "", "abb26589de867cc666dadaf080181f9194cfb5db66a817c13e7481b50855280c"],
+  ["send-client-key", "123456", "c494b649ee858612ea96f80095c7af1e4423ef42c24f9e9a6808b5af9bef194c"],
+  [
+    "send-client-key",
+    "person@example.org",
+    "1b0c6b2f1f364324c2adb64fac85d80021411d58afdabcaa03944344f0c27e79",
+  ],
+  [
+    "send-client-key",
+    "Grüße 🔑 \u0000 end",
+    "754c6e325eec302092d17b10383d4b94464088754442950067c3eeef9620efa9",
+  ],
+  [
+    "send-client-key",
+    "lone \ud800 surrogate",
+    "f36234a1886589a1f5777b8c53a46799763a9f8b10ed081e7cf46d22c88270a5",
+  ],
+  ["invitation-token", "", "89a494a6d1bdf056b9e41d7218d58d9fa48850280d46d8e836a967035e28a35b"],
+  [
+    "invitation-token",
+    "123456",
+    "b425966b81e524e7bdb9ba7356aef0d80e354787df7228677f1a07950c16c18c",
+  ],
+  [
+    "invitation-token",
+    "person@example.org",
+    "55bfbafbc2e88035638fcef99fd11a0d354b1e53a33b17e4efa35514c0f7fa65",
+  ],
+  [
+    "invitation-token",
+    "Grüße 🔑 \u0000 end",
+    "6087953b0ff084b9e9817ddbf81f37ab67d79afb4c53ecd1696af014aa83a41b",
+  ],
+  [
+    "invitation-token",
+    "lone \ud800 surrogate",
+    "016257a31f02b97a375fa57b82375067ef2ed17d0e02114b6422254965a24abd",
+  ],
+  ["sign-in-link-token", "", "f64e0b7286c87f7db89b61560652d839e7749b9f9fa3090f21fe7c2a483cd559"],
+  [
+    "sign-in-link-token",
+    "123456",
+    "1bfebda2c0cd6d27dd2dd72ca46150132dd77ab597a341917b145bf807d49127",
+  ],
+  [
+    "sign-in-link-token",
+    "person@example.org",
+    "a129dcd757c06b113fc6646a00415cb019ca937d46d957e19b09ec8beb4db002",
+  ],
+  [
+    "sign-in-link-token",
+    "Grüße 🔑 \u0000 end",
+    "98c79adb17efacce8d69a342cf53db569c2040a359bbe01299d13581b3838a89",
+  ],
+  [
+    "sign-in-link-token",
+    "lone \ud800 surrogate",
+    "43ca73835d4de1a041bbb71765863dae128972361ca80746b7ce86c13641705e",
+  ],
 ];
 
 /** [plaintext hex, context, sealed] for createAesGcmSealer({ k1, old }). */
@@ -357,3 +500,10 @@ export const APPROVAL_CHALLENGES: [string, string, string, string][] = [
     "iv-DzjO4su3htLYEbbm5iOKg3VYR60qzLHDhcZvjdYg",
   ],
 ];
+
+/**
+ * The session token shape check of the released identkit 0.2.0: `TOKEN_PATTERN` of
+ * `isTokenShaped` in src/crypto.ts at tag v0.2.0. Every device session token must fail it, so a
+ * rollback to 0.2.x never reads a device token as an interactive session. Do not change.
+ */
+export const RELEASED_SESSION_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;

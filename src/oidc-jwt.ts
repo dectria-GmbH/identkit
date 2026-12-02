@@ -1,4 +1,5 @@
 import { fromBase64Url, utf8, type WebCryptoKey } from "./bytes.js";
+import { isRecord } from "./records.js";
 
 /** Signature algorithms identkit accepts for ID tokens. No `none`, no shared-secret HMAC. */
 export type IdTokenAlgorithm = "RS256" | "ES256";
@@ -32,11 +33,6 @@ export interface DecodedJwt {
   /** The ASCII bytes of `<header>.<payload>`, which the signature covers. */
   signingInput: Uint8Array<ArrayBuffer>;
   signature: Uint8Array<ArrayBuffer>;
-}
-
-/** True for a plain JSON object (not null, not an array). */
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function jsonObject(bytes: Uint8Array | null): Record<string, unknown> | null {

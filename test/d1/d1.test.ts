@@ -15,6 +15,7 @@ import {
 import type { IdentkitStore, SessionRecord } from "../../src/storage/types.js";
 import { hashPayload } from "../../src/index.js";
 import { mfaPolicy, setup } from "../helpers.js";
+import { deviceRow } from "../device-helpers.js";
 import { runStoreContract } from "../store-contract.js";
 import { runStoreFlows } from "../store-flows.js";
 import { oauthRowsAfterAccountDelete } from "../oauth-helpers.js";
@@ -107,7 +108,60 @@ describe("d1", { timeout: 30_000 }, () => {
   runStoreContract("d1", () => requireStore());
   runStoreFlows("d1", requireStore);
 
-  it("oauth row 28: deleting an account row removes its grants, access tokens and codes", async () => {
+  it("deleting an account row removes its device sessions", async () => {
+    const db = requireDb();
+    const s = requireStore();
+    const devices = s.deviceSessions;
+    if (!devices) throw new Error("store has no deviceSessions");
+    const account = accountAt("chain-account");
+    await s.accounts.insert(account);
+    const row = deviceRow(account.id, "chain-digest", T0);
+    const options = { maxLive: 10, at: T0, idleSince: null, exclusiveDeviceId: false };
+    expect((await devices.insert(row, options)).status).toBe("inserted");
+    // Two refreshes retire the first digest.
+    const update = (tokenDigest: string, previousTokenDigest: string) => ({
+      tokenDigest,
+      previousTokenDigest,
+      absoluteExpiresAt: addSeconds(T0, 3600),
+      lastSeenAt: T0,
+      refreshedAt: T0,
+    });
+    const read = { matched: "current" as const };
+    expect(
+      await devices.refresh(
+        row.id,
+        { ...read, tokenDigest: "chain-digest", previousTokenDigest: null },
+        update("chain-digest-2", "chain-digest"),
+      ),
+    ).toBe(true);
+    expect(
+      await devices.refresh(
+        row.id,
+        { ...read, tokenDigest: "chain-digest-2", previousTokenDigest: "chain-digest" },
+        update("chain-digest-3", "chain-digest-2"),
+      ),
+    ).toBe(true);
+    const retiredRows = async () =>
+      (
+        await db
+          .prepare(
+            "SELECT count(*) AS n FROM identkit_device_retired_digests WHERE session_id = ?1",
+          )
+          .bind(row.id)
+          .first()
+      )?.["n"];
+    // The control: the rows exist before the delete.
+    expect((await s.sessions.findById(row.id))?.kind).toBe("device");
+    expect(await retiredRows()).toBe(1);
+    expect((await devices.findByAnyDigest("chain-digest"))?.matched).toBe("retired");
+    await db.prepare("DELETE FROM identkit_accounts WHERE id = ?1").bind(account.id).run();
+    expect(await s.sessions.findById(row.id)).toBeNull();
+    expect(await devices.findByAnyDigest("chain-digest-3")).toBeNull();
+    expect(await devices.findByAnyDigest("chain-digest")).toBeNull();
+    expect(await retiredRows()).toBe(0);
+  });
+
+  it("oauth: deleting an account row removes its grants, access tokens and codes", async () => {
     const db = requireDb();
     const result = await oauthRowsAfterAccountDelete(
       requireStore(),

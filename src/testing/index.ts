@@ -12,6 +12,7 @@ import { addSeconds, type Clock } from "../clock.js";
 import type { MailSender } from "../context.js";
 import { InvalidArgumentError } from "../errors.js";
 import type { IdentityVerificationAdapter, VendorResult } from "../identity-verification.js";
+import type { InvitationView } from "../invitation-records.js";
 import { nodeCrypto } from "../node-crypto.js";
 import { createAesGcmSealer, SealedSecretError, type SecretSealer } from "../sealer.js";
 import {
@@ -30,6 +31,7 @@ export {
   type FakeOidcProviderOptions,
   type FakeClaims,
 } from "./fake-oidc-provider.js";
+export { createSoftwareDeviceKey, type SoftwareDeviceKey } from "./device-key.js";
 export {
   createOAuthTestClient,
   createPkcePair,
@@ -140,21 +142,78 @@ export interface SentCode {
   expiresInMinutes: number;
 }
 
-export interface RecordingMailSender extends MailSender {
-  sent: SentCode[];
-  last(): SentCode | undefined;
+export interface SentInvitation {
+  to: string;
+  token: string;
+  invitation: InvitationView;
+  expiresAt: Date;
 }
 
-/** Mail sender that keeps the messages in memory. */
-export function createRecordingMailSender(): RecordingMailSender {
+export interface SentSignInLink {
+  to: string;
+  token: string;
+  expiresInMinutes: number;
+}
+
+export interface RecordingMailSender extends MailSender {
+  sent: SentCode[];
+  /** Sign-in link mails, oldest first. */
+  links: SentSignInLink[];
+  /** Invitation mails, oldest first. */
+  invitations: SentInvitation[];
+  last(): SentCode | undefined;
+  /** Tasks passed to `defer` that have not run yet. Always empty without the option `defer`. */
+  pending: (() => Promise<void>)[];
+  /** Runs the collected tasks, oldest first, until none is left. */
+  runDeferred(): Promise<void>;
+  /**
+   * Throws if a collected task has not run. Call it after each test that defers, so a test
+   * cannot pass with a mail that never went out.
+   */
+  assertSettled(): void;
+}
+
+/**
+ * Mail sender that keeps the messages in memory. With `defer: true` it also has a `defer`
+ * method that collects the tasks; run them with `runDeferred`.
+ */
+export function createRecordingMailSender(options: { defer?: boolean } = {}): RecordingMailSender {
   const sent: SentCode[] = [];
+  const links: SentSignInLink[] = [];
+  const invitations: SentInvitation[] = [];
+  const pending: (() => Promise<void>)[] = [];
   return {
     sent,
+    links,
+    invitations,
+    pending,
     sendCode: (message) => {
       sent.push({ ...message });
       return Promise.resolve();
     },
+    sendSignInLink: (message) => {
+      links.push({ ...message });
+      return Promise.resolve();
+    },
+    sendInvitation: (message) => {
+      invitations.push({ ...message });
+      return Promise.resolve();
+    },
     last: () => sent.at(-1),
+    ...(options.defer === true
+      ? {
+          defer: (task: () => Promise<void>) => {
+            pending.push(task);
+          },
+        }
+      : {}),
+    async runDeferred() {
+      for (let task = pending.shift(); task; task = pending.shift()) await task();
+    },
+    assertSettled() {
+      if (pending.length > 0)
+        throw new Error(`${pending.length} deferred mail task(s) did not run`);
+    },
   };
 }
 

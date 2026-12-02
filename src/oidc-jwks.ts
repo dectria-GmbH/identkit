@@ -1,5 +1,6 @@
 import { InvalidArgumentError } from "./errors.js";
-import { importJwk, isRecord, type IdTokenAlgorithm, type VerificationKey } from "./oidc-jwt.js";
+import { importJwk, type IdTokenAlgorithm, type VerificationKey } from "./oidc-jwt.js";
+import { isRecord } from "./records.js";
 
 /** Fetch as identkit calls it. Pass your own to test or to route requests. */
 export type OidcFetch = (url: string, init: RequestInit) => Promise<Response>;

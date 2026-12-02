@@ -9,10 +9,18 @@
  * hash of the `addressKey` passed to `oauth.register`.
  *
  * `jwt.issued` never carries the token, its signature or its custom claims.
+ *
+ * Device session events never carry a token, a proof challenge or signature, the device's public
+ * key, its name or its platform.
+ *
+ * Agent events never carry a token, its digest, the agent's name or its `ref`.
+ *
+ * Invitation events never carry a token, its digest, the address, the display name or the `ref`.
  */
 export type AuditEventType =
   | "otp.sent"
   | "otp.send_refused"
+  | "otp.send_failed"
   | "otp.verified"
   | "otp.verify_failed"
   | "otp.locked"
@@ -74,7 +82,21 @@ export type AuditEventType =
   | "oauth.grant_ended"
   | "oauth.token_failed"
   | "oauth.token_refreshed"
-  | "jwt.issued";
+  | "jwt.issued"
+  | "device_session.created"
+  | "device_session.refreshed"
+  | "device_session.proof_failed"
+  | "agent.created"
+  | "agent.imported"
+  | "agent.token_rotated"
+  | "agent.revoked"
+  | "agent.used"
+  | "invitation.created"
+  | "invitation.sent"
+  | "invitation.send_refused"
+  | "invitation.accepted"
+  | "invitation.accept_failed"
+  | "invitation.ended";
 
 export interface AuditEvent {
   type: AuditEventType;
@@ -116,8 +138,18 @@ export interface AuditEvent {
   keyId?: string;
   /** `jwt.issued`: the `jti` claim, never the token, its signature or its custom claims. */
   jwtId?: string;
-  /** `jwt.issued`: the agent id of the `act` claim, if the token has one. */
+  /**
+   * Agent events: the agent's id. `jwt.issued`: the agent id of the `act` claim, if the token
+   * has one.
+   */
   agentId?: string;
+  /**
+   * Device session events, and `session.expired` of a device session: the consumer's device id.
+   * Never the device name, the platform, a token, a challenge, a signature or a key.
+   */
+  deviceId?: string;
+  /** Invitation events: the invitation's id, never its token or its digest. */
+  invitationId?: string;
 }
 
 /**
@@ -125,8 +157,9 @@ export interface AuditEvent {
  * fails, so an operation never succeeds without its audit record. Two exceptions:
  * `api_token.used` is best effort, and `apiTokens.verify` still succeeds (see the option
  * `apiTokens.onAuditError`); `oauth.token_refreshed` is best effort, and the refresh still
- * succeeds (see the option `oauth.onAuditError`). `jwt.issued` is strict unless the option
- * `jwt.auditIssued` is `best_effort` (see `jwt.onAuditError`).
+ * succeeds (see the option `oauth.onAuditError`); `agent.used` is best effort, and
+ * `agents.validate` still succeeds (see the option `agents.onAuditError`). `jwt.issued` is
+ * strict unless the option `jwt.auditIssued` is `best_effort` (see `jwt.onAuditError`).
  */
 export interface AuditSink {
   emit(event: AuditEvent): void | Promise<void>;

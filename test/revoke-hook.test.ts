@@ -112,6 +112,7 @@ describe("revoke-all hook failures", () => {
       accountId: a.account.id,
       exceptSessionId: a.session.id,
       revokedSessionIds: [],
+      revokedDeviceSessionIds: [],
     });
     expect(await t.ik.sessions.validate(a.token)).not.toBeNull();
   });
@@ -289,7 +290,12 @@ describe("revoke-all hook with a failing audit sink", () => {
       }),
     ).rejects.toThrow("sink down");
     expect(state.calls.slice(before)).toEqual([
-      { accountId: a.account.id, exceptSessionId: a.session.id, revokedSessionIds: [] },
+      {
+        accountId: a.account.id,
+        exceptSessionId: a.session.id,
+        revokedSessionIds: [],
+        revokedDeviceSessionIds: [],
+      },
     ]);
     expect(await t.ik.totp.get(a.account.id)).not.toBeNull();
   });
@@ -338,6 +344,7 @@ describe("revoke-all hook with a failing audit sink", () => {
         accountId: a.account.id,
         exceptSessionId: a.session.id,
         revokedSessionIds: [other.session.id],
+        revokedDeviceSessionIds: [],
       },
     ]);
     expect(await t.ik.totp.get(a.account.id)).toBeNull();
@@ -356,7 +363,12 @@ describe("revoke-all hook with a failing audit sink", () => {
       t.ik.passkeys.finishRegistration({ sessionToken: a.token }, response),
     ).rejects.toThrow("sink down");
     expect(state.calls.slice(before)).toEqual([
-      { accountId: a.account.id, exceptSessionId: a.session.id, revokedSessionIds: [] },
+      {
+        accountId: a.account.id,
+        exceptSessionId: a.session.id,
+        revokedSessionIds: [],
+        revokedDeviceSessionIds: [],
+      },
     ]);
     expect(await t.ik.passkeys.list(a.account.id)).toHaveLength(1);
   });
@@ -415,7 +427,12 @@ describe("revoke-all hook with a failing audit sink", () => {
     failSinkOnce(t.audit, "session.revoked");
     await expect(t.ik.sessions.revokeAll(a.account.id)).rejects.toThrow("sink down");
     expect(state.calls).toEqual([
-      { accountId: a.account.id, exceptSessionId: null, revokedSessionIds: [a.session.id] },
+      {
+        accountId: a.account.id,
+        exceptSessionId: null,
+        revokedSessionIds: [a.session.id],
+        revokedDeviceSessionIds: [],
+      },
     ]);
     expect(await t.ik.sessions.validate(a.token)).toBeNull();
   });
@@ -730,6 +747,7 @@ describe("a sink that refuses session.revoked inside an operation", () => {
         accountId: a.account.id,
         exceptSessionId: a.session.id,
         revokedSessionIds: [other.session.id],
+        revokedDeviceSessionIds: [],
       },
     ]);
     expect(t.audit.ofType("totp.enrolled")).toHaveLength(1);
@@ -821,6 +839,7 @@ describe("a sink that refuses session.revoked inside an operation", () => {
         accountId: a.account.id,
         exceptSessionId: a.session.id,
         revokedSessionIds: [other.session.id],
+        revokedDeviceSessionIds: [],
       },
     ]);
     expect(t.audit.ofType("totp.removed")).toHaveLength(1);
@@ -896,6 +915,7 @@ describe("a store that fails the session revocation of an operation that cannot 
         accountId: a.account.id,
         exceptSessionId: a.session.id,
         revokedSessionIds: [other.session.id],
+        revokedDeviceSessionIds: [],
       },
     ]);
   });

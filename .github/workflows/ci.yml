@@ -54,6 +54,26 @@ jobs:
       # Runs the built entries in workerd without nodejs_compat (a few seconds).
       - run: pnpm check:workerd
 
+  style:
+    # Warn mode: annotations on added lines over 100 characters and on review ids in test names
+    # and comments. The script always exits 0, and the step may not fail the build either.
+    name: style warnings
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: warn on long lines and review ids
+        continue-on-error: true
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node scripts/warn-style.mjs "$BASE"
+
   dependencies:
     name: dependency scan
     runs-on: ubuntu-24.04

@@ -1100,3 +1100,152 @@ describe("oauth races", () => {
     expect(audit.ofType("oauth.client_imported")).toHaveLength(1);
   });
 });
+
+describe("device session races", () => {
+  it("parallel creates leave one live session per device and never pass the cap", async () => {
+    const t = setup({ devices: { endSourceSession: false, maxPerAccount: 10 } });
+    const user = await t.signIn("race-devices@example.org");
+    const same = await Promise.all(
+      Array.from({ length: 20 }, () =>
+        t.ik.devices.create({ sessionToken: user.token, deviceId: "phone" }),
+      ),
+    );
+    expect(same.every((r) => r.status === "created")).toBe(true);
+    const valid = await Promise.all(
+      same.map((r) =>
+        r.status === "created" ? t.ik.devices.validate(r.token) : Promise.resolve(null),
+      ),
+    );
+    expect(valid.filter((v) => v !== null)).toHaveLength(1);
+
+    const other = await t.signIn("race-devices-2@example.org");
+    const many = await Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        t.ik.devices.create({ sessionToken: other.token, deviceId: `device-${i}` }),
+      ),
+    );
+    expect(many.filter((r) => r.status === "created")).toHaveLength(10);
+    expect(await t.ik.devices.list(other.account.id)).toHaveLength(10);
+  });
+
+  it("parallel creates from one source with endSourceSession leave one device session", async () => {
+    const t = setup({ devices: {} });
+    const user = await t.signIn("race-source@example.org");
+    const results = await Promise.all(
+      Array.from({ length: 10 }, (_, i) =>
+        t.ik.devices.create({ sessionToken: user.token, deviceId: `device-${i}` }),
+      ),
+    );
+    expect(results.filter((r) => r.status === "created")).toHaveLength(1);
+    expect(results.filter((r) => r.status === "no_session")).toHaveLength(9);
+    expect(await t.ik.devices.list(user.account.id)).toHaveLength(1);
+  });
+});
+
+/** An `admit` that holds each call until `release`; `entered` resolves at the first call. */
+function heldAdmit() {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let enter!: () => void;
+  const entered = new Promise<void>((resolve) => (enter = resolve));
+  const admit = async () => {
+    enter();
+    await gate;
+    return true;
+  };
+  return { admit, entered, release };
+}
+
+describe("agent races", () => {
+  const agents = { prefix: "agt_", allowedScopes: ["jobs:read"] };
+
+  it("30 parallel creates with a cap of 20 leave exactly 20 agents", async () => {
+    const t = setup({ agents });
+    const user = await t.signIn("race-agents@example.org");
+    const results = await Promise.all(
+      Array.from({ length: 30 }, () =>
+        t.ik.agents.create({
+          sessionToken: user.token,
+          name: "helper",
+          scopes: ["jobs:read"],
+          expiresInDays: 1,
+        }),
+      ),
+    );
+    expect(results.filter((r) => r.status === "created")).toHaveLength(20);
+    expect(results.filter((r) => r.status === "limit_reached")).toHaveLength(10);
+    expect(await t.ik.agents.list(user.account.id, { limit: 100 })).toHaveLength(20);
+  });
+
+  it("10 parallel rotations leave one token; only the winner's token validates", async () => {
+    const t = setup({ agents });
+    const user = await t.signIn("race-rotate@example.org");
+    const agent = await t.ik.agents.create({
+      sessionToken: user.token,
+      name: "helper",
+      scopes: ["jobs:read"],
+      expiresInDays: 1,
+    });
+    if (agent.status !== "created") throw new Error("no agent");
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        t.ik.agents.rotateToken({ sessionToken: user.token, agentId: agent.agent.id }),
+      ),
+    );
+    const rotated = results.flatMap((r) => (r.status === "rotated" ? [r.token] : []));
+    expect(rotated).toHaveLength(1);
+    expect(results.filter((r) => r.status === "conflict")).toHaveLength(9);
+    expect((await t.ik.agents.validate(rotated[0] ?? "")).status).toBe("valid");
+    expect(await t.ik.agents.validate(agent.token)).toEqual({
+      status: "refused",
+      reason: "unknown",
+    });
+    expect(t.audit.ofType("agent.token_rotated")).toHaveLength(1);
+  });
+
+  it("a create in flight across sign-out everywhere stores no agent", async () => {
+    const held = heldAdmit();
+    const t = setup({ agents: { ...agents, admit: held.admit } });
+    const user = await t.signIn("race-agent-signout@example.org");
+    const pending = t.ik.agents.create({
+      sessionToken: user.token,
+      name: "helper",
+      scopes: ["jobs:read"],
+      expiresInDays: 1,
+    });
+    // The session and its step-up passed; the create waits in admit.
+    await held.entered;
+    await t.ik.sessions.revokeAll(user.account.id);
+    expect(await t.ik.agents.revokeAll(user.account.id)).toBe(0);
+    held.release();
+    expect(await pending).toEqual({ status: "no_session" });
+    expect(await t.ik.agents.list(user.account.id, { includeEnded: true })).toEqual([]);
+    expect(t.audit.ofType("agent.created")).toEqual([]);
+  });
+
+  it("a rotation in flight across sign-out everywhere answers conflict", async () => {
+    const held = heldAdmit();
+    let hold = false;
+    const t = setup({
+      agents: { ...agents, admit: () => (hold ? held.admit() : true) },
+    });
+    const user = await t.signIn("race-agent-rotate-signout@example.org");
+    const agent = await t.ik.agents.create({
+      sessionToken: user.token,
+      name: "helper",
+      scopes: ["jobs:read"],
+      expiresInDays: 1,
+    });
+    if (agent.status !== "created") throw new Error("no agent");
+    hold = true;
+    const pending = t.ik.agents.rotateToken({ sessionToken: user.token, agentId: agent.agent.id });
+    await held.entered;
+    await t.ik.sessions.revokeAll(user.account.id);
+    expect(await t.ik.agents.revokeAll(user.account.id)).toBe(1);
+    held.release();
+    // The compare-and-set of the token matches only an unrevoked agent.
+    expect(await pending).toEqual({ status: "conflict" });
+    expect(await t.ik.agents.list(user.account.id)).toEqual([]);
+    expect(t.audit.ofType("agent.token_rotated")).toEqual([]);
+  });
+});

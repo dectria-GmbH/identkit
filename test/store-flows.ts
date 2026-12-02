@@ -5,8 +5,54 @@ import { mfaPolicy, otherCode, setup, STEP, testConfig } from "./helpers.js";
 import { googleClaims, guid, msClaims, oidcSetup, TENANT } from "./oidc-helpers.js";
 import { oauthSetup, RESOURCE } from "./oauth-helpers.js";
 import { createOAuthTestClient } from "../src/testing/index.js";
+import { runDeviceReuseCases } from "./device-reuse-cases.js";
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+
+/**
+ * A store whose agent digest writes wait at a barrier during a round, so every call of the round
+ * reads the agent before any call writes. A call that ends before its write fails the round.
+ */
+function agentWriteRound(inner: IdentkitStore) {
+  const agents = inner.agents;
+  if (!agents) throw new Error("the store has agents");
+  let round: { size: number; arrived: number; gate: PromiseWithResolvers<void> } | null = null;
+  const store: IdentkitStore = {
+    ...inner,
+    agents: {
+      ...agents,
+      replaceDigest: async (...args) => {
+        const open = round;
+        if (open) {
+          open.arrived += 1;
+          if (open.arrived === open.size) {
+            round = null;
+            open.gate.resolve();
+          }
+          await open.gate.promise;
+        }
+        return agents.replaceDigest(...args);
+      },
+    },
+  };
+  async function run<T>(size: number, call: () => Promise<T>): Promise<T[]> {
+    const gate = Promise.withResolvers<void>();
+    gate.promise.catch(() => undefined);
+    round = { size, arrived: 0, gate };
+    const settled = async (pending: Promise<T>) => {
+      try {
+        return await pending;
+      } finally {
+        if (round?.gate === gate) {
+          round = null;
+          gate.reject(new Error("a call ended before its digest write"));
+        }
+      }
+    };
+    return Promise.all(Array.from({ length: size }, () => settled(call())));
+  }
+  return { store, run };
+}
 
 /**
  * End-to-end flows against a database store: the services on top of the store, with parallel
@@ -319,6 +365,180 @@ export function runStoreFlows(name: string, store: () => IdentkitStore) {
     for (const result of results) {
       expect(result).toEqual({ status: "refused", reason: "ambiguous" });
     }
+  });
+
+  it(`flows: device sessions, one live session per device and the cap under parallel creates against ${name}`, async () => {
+    const t = setup({ store: store(), devices: { endSourceSession: false, maxPerAccount: 10 } });
+    const user = await t.signIn("flows-devices@example.org");
+    const same = await Promise.all(
+      Array.from({ length: 20 }, () =>
+        t.ik.devices.create({ sessionToken: user.token, deviceId: "flows-phone" }),
+      ),
+    );
+    expect(same.every((r) => r.status === "created")).toBe(true);
+    expect(await t.ik.devices.list(user.account.id)).toHaveLength(1);
+    const valid = await Promise.all(
+      same.map((r) =>
+        r.status === "created" ? t.ik.devices.validate(r.token) : Promise.resolve(null),
+      ),
+    );
+    expect(valid.filter((v) => v !== null)).toHaveLength(1);
+
+    const other = await t.signIn("flows-devices-2@example.org");
+    const many = await Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        t.ik.devices.create({ sessionToken: other.token, deviceId: `flows-device-${i}` }),
+      ),
+    );
+    expect(many.filter((r) => r.status === "created")).toHaveLength(10);
+    expect(many.filter((r) => r.status === "limit_reached")).toHaveLength(10);
+    expect(await t.ik.devices.list(other.account.id)).toHaveLength(10);
+  });
+
+  it(`flows: device refresh, a retired token after a lost-response refresh ends the session against ${name}`, async () => {
+    const t = setup({
+      store: store(),
+      devices: { endSourceSession: false, refresh: { enabled: true } },
+    });
+    const user = await t.signIn("flows-devices-refresh@example.org");
+    const result = await t.ik.devices.create({ sessionToken: user.token, deviceId: "flows-m1" });
+    if (result.status !== "created") throw new Error(result.status);
+    const refresh = async (token: string) => {
+      const r = await t.ik.devices.refresh({ token });
+      if (r.status !== "refreshed") throw new Error(r.reason);
+      return r.token;
+    };
+    const t1 = result.token;
+    expect(await t.ik.devices.validate(t1)).not.toBeNull();
+    const device = await refresh(t1);
+    const attacker = await refresh(t1);
+    expect(await t.ik.devices.validate(attacker)).not.toBeNull();
+    // The device's token was retired by the lost-response refresh: it ends the session.
+    expect(await t.ik.devices.validate(device)).toBeNull();
+    expect(await t.ik.devices.validate(attacker)).toBeNull();
+    expect((await store().sessions.findById(result.session.id))?.revokeReason).toBe(
+      "refresh_reuse",
+    );
+  });
+
+  runDeviceReuseCases(name, store);
+
+  it(`flows: agents, cap under parallel creates, parallel rotations, import and purge against ${name}`, async () => {
+    const writes = agentWriteRound(store());
+    const t = setup({
+      store: writes.store,
+      agents: {
+        prefix: "agt_",
+        allowedScopes: ["jobs:read", "jobs:write"],
+        maxActivePerAccount: 20,
+        acceptLegacyDigests: true,
+        retentionDays: 1,
+      },
+    });
+    const user = await t.signIn(`flows-agents-${randomBytes(4).toString("hex")}@example.org`);
+    // The cap holds under parallel creates.
+    const results = await Promise.all(
+      Array.from({ length: 30 }, () =>
+        t.ik.agents.create({
+          sessionToken: user.token,
+          name: "helper",
+          scopes: ["jobs:read"],
+          expiresInDays: 1,
+        }),
+      ),
+    );
+    const createdAgents = results.flatMap((r) => (r.status === "created" ? [r] : []));
+    expect(createdAgents).toHaveLength(20);
+    expect(results.filter((r) => r.status === "limit_reached")).toHaveLength(10);
+    const [first] = createdAgents;
+    if (!first) throw new Error("no agent");
+    expect(await t.ik.agents.validate(first.token)).toMatchObject({
+      status: "valid",
+      principal: { accountId: user.account.id },
+      agent: { id: first.agent.id },
+      scopes: ["jobs:read"],
+    });
+    expect(t.audit.ofType("agent.used")).toHaveLength(1);
+
+    // Rotations that all read the agent before any writes: one wins, and only its token validates.
+    const rotate = () =>
+      t.ik.agents.rotateToken({ sessionToken: user.token, agentId: first.agent.id });
+    const rotations = await writes.run(10, rotate);
+    const tokens = rotations.flatMap((r) => (r.status === "rotated" ? [r.token] : []));
+    expect(tokens).toHaveLength(1);
+    expect(rotations.filter((r) => r.status === "conflict")).toHaveLength(9);
+    const [winner] = tokens;
+    if (winner === undefined) throw new Error("no winner");
+    expect((await t.ik.agents.validate(winner)).status).toBe("valid");
+    expect((await t.ik.agents.validate(first.token)).status).toBe("refused");
+    // A later rotation reads the winner's digest and wins too: only the last token validates.
+    const later = await rotate();
+    if (later.status !== "rotated") throw new Error(later.status);
+    expect((await t.ik.agents.validate(later.token)).status).toBe("valid");
+    expect((await t.ik.agents.validate(winner)).status).toBe("refused");
+
+    // Revoke all, then an import of a legacy digest with a kept id, and purge.
+    expect(await t.ik.agents.revokeAll(user.account.id)).toBe(20);
+    const legacy = `agt_${randomBytes(32).toString("base64url")}`;
+    const id = `agent:${randomBytes(8).toString("hex")}`;
+    const input = {
+      id,
+      accountId: user.account.id,
+      name: "imported",
+      scopes: ["jobs:write"],
+      ref: "grant-1",
+      expiresAt: new Date(t.clock.now().getTime() + 86_400_000),
+      sha256Digest: sha(legacy),
+    };
+    expect((await t.ik.agents.import(input)).status).toBe("imported");
+    expect(await t.ik.agents.import(input)).toMatchObject({ status: "already_imported" });
+    expect(await t.ik.agents.validate(legacy)).toMatchObject({
+      status: "valid",
+      agent: { id },
+      ref: "grant-1",
+    });
+    t.clock.advanceSeconds(3 * 86_400);
+    // The 20 revoked agents and the expired import ended more than a day ago. The database may
+    // hold ended rows of other tests too, so purge until a batch is short.
+    let deleted = 0;
+    for (let batch = 10; batch === 10;) {
+      batch = (await t.ik.agents.purge({ limit: 10 })).deleted;
+      deleted += batch;
+    }
+    expect(deleted).toBeGreaterThanOrEqual(21);
+    expect(await t.ik.agents.list(user.account.id, { includeEnded: true })).toEqual([]);
+  });
+
+  it(`flows: agents, a create in flight across sign-out everywhere stores no agent against ${name}`, async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let enter!: () => void;
+    const entered = new Promise<void>((resolve) => (enter = resolve));
+    const t = setup({
+      store: store(),
+      agents: {
+        prefix: "agt_",
+        allowedScopes: ["jobs:read"],
+        admit: async () => {
+          enter();
+          await gate;
+          return true;
+        },
+      },
+    });
+    const user = await t.signIn(`flows-agent-out-${randomBytes(4).toString("hex")}@example.org`);
+    const pending = t.ik.agents.create({
+      sessionToken: user.token,
+      name: "helper",
+      scopes: ["jobs:read"],
+      expiresInDays: 1,
+    });
+    await entered;
+    await t.ik.sessions.revokeAll(user.account.id);
+    expect(await t.ik.agents.revokeAll(user.account.id)).toBe(0);
+    release();
+    expect(await pending).toEqual({ status: "no_session" });
+    expect(await t.ik.agents.list(user.account.id, { includeEnded: true })).toEqual([]);
   });
 
   it(`flows: oauth exchange, single-use code, rotation, cap, revoke and disable against ${name}`, async () => {

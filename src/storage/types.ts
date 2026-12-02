@@ -18,7 +18,8 @@ export interface AccountRecord {
   identityVerifiedAt: Date | null;
 }
 
-export type OtpPurpose = "sign_in" | "step_up";
+/** `sign_in_link`: a single-use sign-in link; its digest is of a 256-bit token, not a code. */
+export type OtpPurpose = "sign_in" | "step_up" | "sign_in_link";
 
 export interface OtpFlowRecord {
   id: string;
@@ -35,6 +36,48 @@ export interface OtpFlowRecord {
   consumedAt: Date | null;
   supersededAt: Date | null;
 }
+
+/**
+ * Why an invitation ended without an accept. `revoked`: by `invitations.revoke`.
+ * `account_disabled`: an accept found the address's account disabled. `replaced`: a new
+ * invitation for the same address and `ref` replaced it after it expired.
+ */
+export type InvitationEndReason = "revoked" | "account_disabled" | "replaced";
+
+/**
+ * An invitation to an address. Open: not accepted, not ended, and `expiresAt` after now. The
+ * store holds only the digest of its token.
+ */
+export interface InvitationRecord {
+  id: string;
+  /** Normalized address. Stored in plain text: identkit sends to it and creates the account. */
+  email: string;
+  addressDigest: string;
+  displayName: string | null;
+  /** The host's grouping key (for example a tenant id), 1 to 128 visible ASCII characters. */
+  ref: string | null;
+  tokenDigest: string;
+  createdAt: Date;
+  expiresAt: Date;
+  /** When identkit last handed the mail to the sender, also if the sender then threw. */
+  lastSentAt: Date;
+  acceptedAt: Date | null;
+  acceptedAccountId: string | null;
+  endedAt: Date | null;
+  endReason: InvitationEndReason | null;
+}
+
+/**
+ * `inserted`: the account exists now; `invitation` is the invitation this step accepted, or null
+ * if none was required. `email_taken`: an account holds the address. `unavailable`: the required
+ * invitation is not open, expired, or has another digest. `not_invited`: no invitation was
+ * required and the address has no open one.
+ */
+export type InsertInvitedAccountResult =
+  | { status: "inserted"; invitation: InvitationRecord | null }
+  | { status: "email_taken" }
+  | { status: "unavailable" }
+  | { status: "not_invited" };
 
 export type ReserveAttemptResult =
   { status: "reserved"; attempts: number } | { status: "exhausted" } | { status: "unavailable" };
@@ -63,6 +106,33 @@ export interface StepUpRecord {
   at: Date;
 }
 
+/**
+ * `interactive`: a browser or app session from a sign-in. `device`: a device session from
+ * `devices.create`, with its own token prefix and a fixed absolute end.
+ */
+export type SessionKind = "interactive" | "device";
+
+/** Algorithm of the public key that a device session is bound to. */
+export type DeviceKeyAlgorithm = "ES256" | "EdDSA";
+
+/** The device part of a device session. Null for an interactive session. */
+export interface DeviceBindingRecord {
+  /** The consumer's device id, 1 to 128 visible ASCII characters. */
+  id: string;
+  name: string | null;
+  platform: string | null;
+  /** The public JWK as JSON, or null if the session has no bound key. */
+  publicKey: string | null;
+  keyAlgorithm: DeviceKeyAlgorithm | null;
+  /** When the first session of the refresh chain was created. Refreshes never pass its limit. */
+  chainStartedAt: Date;
+  /** Digest of the token before the current one, after a refresh; else null. */
+  previousTokenDigest: string | null;
+  /** When the current token was first used by `devices.validate`; null while it is unused. */
+  tokenUsedAt: Date | null;
+  refreshedAt: Date | null;
+}
+
 export interface SessionRecord {
   id: string;
   accountId: string;
@@ -75,6 +145,54 @@ export interface SessionRecord {
   stepUp: StepUpRecord | null;
   revokedAt: Date | null;
   revokeReason: string | null;
+  /** Missing reads as `interactive`, so a record of an earlier release keeps its meaning. */
+  kind?: SessionKind;
+  /** Set for a device session, else missing or null. */
+  device?: DeviceBindingRecord | null;
+}
+
+/** The fields that a device session refresh writes. `tokenUsedAt` becomes null. */
+export interface DeviceSessionRefresh {
+  tokenDigest: string;
+  previousTokenDigest: string;
+  absoluteExpiresAt: Date;
+  lastSeenAt: Date;
+  refreshedAt: Date;
+}
+
+/**
+ * `replaced`: the earlier sessions of the same account and device that the insert revoked.
+ * `limit_reached`: the account holds `maxLive` or more live device sessions of other devices.
+ * `account_inactive`: the account is missing or not active. `device_taken`: with
+ * `exclusiveDeviceId`, another account holds a live session for the device id. `id_taken`: a
+ * session with this id exists. `source_revoked`: the source session is revoked or missing.
+ */
+export type InsertDeviceSessionResult =
+  | { status: "inserted"; replaced: string[] }
+  | { status: "limit_reached" }
+  | { status: "account_inactive" }
+  | { status: "device_taken" }
+  | { status: "id_taken" }
+  | { status: "source_revoked" };
+
+/**
+ * A device session found by digest, and which of its digests matched. `retired`: a token that
+ * the session gave up at a refresh (the token before the previous one, or the unused token that
+ * a lost-response refresh replaced). The session keeps every retired digest for its life.
+ */
+export interface DeviceSessionLookup {
+  record: SessionRecord;
+  matched: "current" | "previous" | "retired";
+}
+
+/**
+ * The digests of a device session as `refresh` read them, and which one the caller presented.
+ * `previous`: a lost-response refresh.
+ */
+export interface DeviceSessionRefreshMatch {
+  matched: "current" | "previous";
+  tokenDigest: string;
+  previousTokenDigest: string | null;
 }
 
 export interface SessionUpdate {
@@ -105,8 +223,15 @@ export interface CredentialRecord {
 }
 
 /** `approval_code`: a pending approval that waits for a TOTP code, not a WebAuthn challenge. */
+/** `device_proof`: a challenge that a device signs with its bound key to refresh its session. */
 export type ChallengePurpose =
-  "registration" | "sign_in" | "second_factor" | "step_up" | "approval" | "approval_code";
+  | "registration"
+  | "sign_in"
+  | "second_factor"
+  | "step_up"
+  | "approval"
+  | "approval_code"
+  | "device_proof";
 
 export interface ChallengeRecord {
   id: string;
@@ -243,6 +368,59 @@ export interface ApiTokenLookup {
  * `digest_taken`: a token with this digest exists, revoked or not, for any account.
  */
 export type InsertApiTokenResult = "inserted" | "limit_reached" | "digest_taken";
+
+/**
+ * How the stored digest of an agent token was made: as for API tokens, `hmac-sha256` (purpose
+ * `agent-token`) for every token identkit creates, `sha256` only for imported tokens.
+ */
+export type AgentDigestAlgorithm = "hmac-sha256" | "sha256";
+
+/** `created`: by `agents.create`. `import`: by `agents.import`. */
+export type AgentSource = "created" | "import";
+
+/**
+ * A delegated agent: an identity that acts for its account (the principal) with its own token.
+ * The store holds only the token's digest. The id stays when the token rotates.
+ */
+export interface AgentRecord {
+  id: string;
+  /** The principal. */
+  accountId: string;
+  /** A label the principal chose, at most 64 characters. */
+  name: string;
+  /** Opaque scope strings, stored and returned as given. */
+  scopes: string[];
+  /** An opaque reference of the application (for example its grant id), or null. */
+  ref: string | null;
+  /** Lowercase hex digest of the whole current token. Unique. */
+  digest: string;
+  digestAlgorithm: AgentDigestAlgorithm;
+  source: AgentSource;
+  /** The session that created the agent; null for an import. */
+  createdBySessionId: string | null;
+  createdAt: Date;
+  expiresAt: Date;
+  /** Updated at most once per `lastUsedIntervalSeconds`. */
+  lastUsedAt: Date | null;
+  revokedAt: Date | null;
+  revokeReason: string | null;
+}
+
+/** An agent found by digest, with the status of its account from the same read. */
+export interface AgentLookup {
+  record: AgentRecord;
+  accountStatus: AccountStatus;
+}
+
+/**
+ * `limit_reached`: the account has `maxActive` live agents (not revoked, `expiresAt` after `at`).
+ * `account_inactive`: the account is missing or not active. `id_taken`: an agent with this id
+ * exists. `digest_taken`: an agent with this digest exists. `session_ended`: the agent names a
+ * `createdBySessionId`, and that session is missing, of another account, revoked, or its
+ * `absoluteExpiresAt` is at or before `at`. Each leaves every row as it was.
+ */
+export type InsertAgentResult =
+  "inserted" | "limit_reached" | "account_inactive" | "id_taken" | "digest_taken" | "session_ended";
 
 export type LinkPersonResult =
   "linked" | "already_linked" | "person_linked_elsewhere" | "account_has_other_person";
@@ -485,12 +663,18 @@ export interface IdentkitStore {
     ): Promise<boolean>;
     /** Returns true if this call revoked the session. */
     revoke(id: string, at: Date, reason: string): Promise<boolean>;
-    /** Revokes all live sessions of the account except `exceptId`. Returns their ids. */
+    /**
+     * Revokes all live sessions of the account except `exceptId`. Returns their ids. With
+     * `options.kinds`, only sessions of those kinds (a row without a kind is `interactive`). A
+     * store of an earlier release ignores the option and revokes every kind, which is the safe
+     * direction; a store with `deviceSessions` must honour it.
+     */
     revokeAllForAccount(
       accountId: string,
       at: Date,
       reason: string,
       exceptId?: string,
+      options?: { kinds?: readonly SessionKind[] },
     ): Promise<string[]>;
   };
   credentials: {
@@ -604,6 +788,136 @@ export interface IdentkitStore {
     delete(id: string, accountId: string): Promise<boolean>;
   };
   /**
+   * Device sessions: rows of the session table with kind `device`. Optional, so a store written
+   * for an earlier release still fits the type; `createIdentkit` throws `NotConfiguredError` if
+   * the `devices` option is set and the store has no `deviceSessions`. The built-in stores
+   * implement it. `sessions.findById`, `findByTokenDigest` and `revoke` return and revoke device
+   * sessions too, with `kind` and `device`.
+   */
+  deviceSessions?: {
+    /**
+     * Atomically: if the account is active, and holds fewer than `options.maxLive` live device
+     * sessions of other devices, and (with `exclusiveDeviceId`) no other account holds a live
+     * session for the device id, revokes every unrevoked session of the account and device id
+     * (reason `replaced`) and inserts the session. Live means not revoked, `absoluteExpiresAt`
+     * after `at`, and, with `idleSince`, `lastSeenAt` after it. Concurrent inserts never exceed
+     * the cap and never leave two unrevoked sessions for one account and device. `id_taken`
+     * leaves every row as it was.
+     *
+     * With `source`, the same atomic step also needs the session `source.sessionId` to be
+     * unrevoked (else `source_revoked`, and every row stays as it was), and with a
+     * `source.revokeReason` it revokes that session. A concurrent revoke of the source either
+     * runs before (the insert answers `source_revoked`) or after (and then sees the new row).
+     */
+    insert(
+      session: SessionRecord,
+      options: {
+        maxLive: number;
+        at: Date;
+        idleSince: Date | null;
+        exclusiveDeviceId: boolean;
+        source?: { sessionId: string; revokeReason: string | null };
+      },
+    ): Promise<InsertDeviceSessionResult>;
+    /**
+     * One read: the device session whose current, previous or one of whose retired token
+     * digests is `digest`.
+     */
+    findByAnyDigest(digest: string): Promise<DeviceSessionLookup | null>;
+    /**
+     * Live device sessions of the account (as at `insert`: with `idleSince`, `lastSeenAt` after
+     * it), oldest first.
+     */
+    listLive(
+      accountId: string,
+      at: Date,
+      limit: number,
+      idleSince: Date | null,
+    ): Promise<SessionRecord[]>;
+    /**
+     * Atomically, on the unrevoked device session `id` whose current token digest is
+     * `tokenDigest`: sets `tokenUsedAt` to `at` if it is null, and `lastSeenAt` to `at` if it is
+     * at most `notAfter`. Returns false if no such session exists (revoked, or the token
+     * changed), so a caller can fail closed.
+     */
+    markSeen(id: string, tokenDigest: string, at: Date, notAfter: Date): Promise<boolean>;
+    /**
+     * Compare-and-set of a refresh, atomic: matches the unrevoked device session `id` whose
+     * current and previous digests are still `read.tokenDigest` and `read.previousTokenDigest`
+     * and, for `matched: "previous"` (a lost-response refresh), whose current token is unused.
+     * Writes `update`, sets `tokenUsedAt` to null and retires one digest in the same step (at
+     * `update.refreshedAt`): the previous one (if any) for `matched: "current"`, the current one
+     * for `matched: "previous"`.
+     * A retired digest stays findable by `findByAnyDigest` for the life of the session. Of
+     * concurrent refreshes from one read exactly one returns true.
+     */
+    refresh(
+      id: string,
+      read: DeviceSessionRefreshMatch,
+      update: DeviceSessionRefresh,
+    ): Promise<boolean>;
+  };
+  /**
+   * Delegated agents. Optional, so a store written for an earlier release still fits the type;
+   * `createIdentkit` throws `NotConfiguredError` if the `agents` option is set and the store has
+   * no `agents`. The built-in stores implement it. An account delete removes its agents.
+   */
+  agents?: {
+    /**
+     * Atomically inserts the agent if its account is active and holds fewer than
+     * `limit.maxActive` live agents at `limit.at` (live: not revoked, `expiresAt` after `at`).
+     * Concurrent inserts for one account never leave more than `limit.maxActive` live agents.
+     * Every result but `inserted` leaves every row as it was.
+     *
+     * If `agent.createdBySessionId` is not null, the same atomic step also needs that session to
+     * be of the agent's account, unrevoked, and with `absoluteExpiresAt` after `limit.at` (else
+     * `session_ended`). A concurrent revoke of the session either runs before (the insert
+     * answers `session_ended`) or after (and a later `revokeAllForAccount` sees the new agent).
+     */
+    insert(agent: AgentRecord, limit: { maxActive: number; at: Date }): Promise<InsertAgentResult>;
+    /**
+     * The agents whose digest is one of `digests`, revoked and expired ones included, each with
+     * the status of its account, read in one query. identkit passes at most two digests.
+     */
+    findByDigests(digests: readonly string[]): Promise<AgentLookup[]>;
+    findById(id: string): Promise<AgentRecord | null>;
+    /**
+     * The agents of the account, oldest first (by `createdAt`, then id), at most `limit`. Only
+     * live ones (not revoked, `expiresAt` after `at`), or with `includeEnded` all of them.
+     */
+    listByAccount(
+      accountId: string,
+      options: { at: Date; includeEnded: boolean; limit: number },
+    ): Promise<AgentRecord[]>;
+    /**
+     * Atomically sets `lastUsedAt` to `at` if the agent is not revoked and its `lastUsedAt` is
+     * null or at most `notAfter`. Returns false otherwise, so of concurrent calls one writes.
+     */
+    markUsed(id: string, at: Date, notAfter: Date): Promise<boolean>;
+    /**
+     * Compare-and-set of the token: if the unrevoked agent `id` of the account has the digest
+     * `oldDigest`, writes `next`. Of concurrent calls with one `oldDigest` exactly one returns
+     * true.
+     */
+    replaceDigest(
+      id: string,
+      accountId: string,
+      oldDigest: string,
+      next: { digest: string; digestAlgorithm: AgentDigestAlgorithm },
+    ): Promise<boolean>;
+    /** Revokes the agent of the account. Returns true if this call revoked it. */
+    revoke(id: string, accountId: string, at: Date, reason: string): Promise<boolean>;
+    /** Revokes every agent of the account that is not revoked yet. Returns their ids. */
+    revokeAllForAccount(accountId: string, at: Date, reason: string): Promise<string[]>;
+    /** Deletes the agent of the account, for a rollback. Returns false if it is gone. */
+    delete(id: string, accountId: string): Promise<boolean>;
+    /**
+     * Deletes at most `limit` ended agents: revoked at or before `before`, or expired at or
+     * before it. Returns how many it deleted.
+     */
+    purge(options: { before: Date; limit: number }): Promise<number>;
+  };
+  /**
    * Personal API tokens. Optional, so a store written for an earlier release still fits the
    * type; `createIdentkit` throws `NotConfiguredError` if the `apiTokens` option is set and the
    * store has no `apiTokens`. The built-in stores implement it.
@@ -637,6 +951,92 @@ export interface IdentkitStore {
     revokeAllForAccount(accountId: string, at: Date, reason: string): Promise<string[]>;
     /** Deletes the token of the account, for a rollback. Returns false if it is gone. */
     delete(id: string, accountId: string): Promise<boolean>;
+  };
+  /**
+   * Invitations. Optional, so a store written for an earlier release still fits the type;
+   * `createIdentkit` throws `NotConfiguredError("store.invitations")` if the `invitations` option
+   * is set and the store has no `invitations`. The built-in stores implement it. Open means not
+   * accepted, not ended, and `expiresAt` after the given time.
+   */
+  invitations?: {
+    /**
+     * Atomically inserts the invitation unless an open one exists for its address and `ref`
+     * (`already_open`). An unended, unaccepted one that expired at or before `at` is ended with
+     * reason `replaced` in the same step; `replacedId` is its id. At most one can exist.
+     */
+    insert(
+      invitation: InvitationRecord,
+      at: Date,
+    ): Promise<{ status: "inserted"; replacedId: string | null } | { status: "already_open" }>;
+    findById(id: string): Promise<InvitationRecord | null>;
+    /** The open invitations of the address at `at`, any `ref`. One indexed read. */
+    listOpenByAddress(addressDigest: string, at: Date): Promise<InvitationRecord[]>;
+    /**
+     * Oldest first (by `createdAt`, then id), at most `limit`. Only open ones at `at`, or with
+     * `includeEnded` all of them. A null `ref` or `addressDigest` does not filter.
+     */
+    list(options: {
+      ref: string | null;
+      addressDigest: string | null;
+      at: Date;
+      includeEnded: boolean;
+      limit: number;
+    }): Promise<InvitationRecord[]>;
+    /**
+     * Compare-and-set of the token of an invitation that is not accepted or ended (an expired
+     * one included): writes `next` only if the stored digest is `oldDigest`. Of concurrent calls
+     * with one `oldDigest` exactly one returns true.
+     */
+    replaceToken(
+      id: string,
+      oldDigest: string,
+      next: { tokenDigest: string; expiresAt: Date; lastSentAt: Date },
+    ): Promise<boolean>;
+    /**
+     * Compare-and-set: marks the invitation accepted by the account if it is open at `at`, its
+     * digest is `tokenDigest`, and the account exists with status `active`, all in one atomic
+     * step. Of concurrent calls at most one returns true.
+     */
+    accept(id: string, tokenDigest: string, accountId: string, at: Date): Promise<boolean>;
+    /**
+     * Atomically inserts the account. With `required`: only if that invitation is open at `at`
+     * with that digest and for the account's address, and marks it (only it) accepted by the
+     * account. Without: only if an open invitation of the account's address exists; marks none.
+     * Nothing is written unless the result is `inserted`. A concurrent `end` of the invitation
+     * that the step relies on either commits before it (the step answers `unavailable` or
+     * `not_invited`) or waits for it.
+     */
+    insertInvitedAccount(
+      account: AccountRecord,
+      at: Date,
+      required: { id: string; tokenDigest: string } | null,
+    ): Promise<InsertInvitedAccountResult>;
+    /** Ends an invitation that is not accepted or ended. Returns true if this call ended it. */
+    end(id: string, at: Date, reason: InvitationEndReason): Promise<boolean>;
+    /**
+     * Deletes at most `limit` invitations accepted, ended or expired at or before `before`.
+     * Returns how many it deleted.
+     */
+    purge(options: { before: Date; limit: number }): Promise<number>;
+  };
+  /**
+   * Fixed-window counters, one row per key. Optional in the type, so a store of an earlier
+   * release still compiles; `createIdentkit` throws `NotConfiguredError("store.windowCounts")`
+   * if a send limit is on and the store has no `windowCounts`. The built-in stores implement it.
+   */
+  windowCounts?: {
+    /**
+     * For each key in order: if the stored window starts before `windowStart`, starts the window
+     * at `windowStart` with count 1; else adds 1 if the count is below `max` (at least 1). Stops
+     * at the first key that is at `max` and returns it; the keys before it keep their count. A
+     * `windowStart` before the stored one (an instance with a slow clock) counts in the stored
+     * window. No count ever passes its max, also under concurrent calls.
+     */
+    reserve(
+      keys: readonly { key: string; windowStart: Date; max: number }[],
+    ): Promise<"reserved" | { limitReached: string }>;
+    /** Deletes at most `limit` rows whose window started before `before`. Returns how many. */
+    purge(options: { before: Date; limit: number }): Promise<number>;
   };
   /**
    * The OAuth authorization server. Optional, so a store written for an earlier release still
