@@ -356,6 +356,21 @@ function requireSubjectId(value: unknown, what: string): string {
   return value;
 }
 
+/**
+ * The epoch milliseconds of a Date, read once with Date's own `getTime`, so a subclass cannot
+ * answer differently later. NaN for a value that is not a real Date, also one that only has
+ * `Date.prototype` as its prototype or is a Proxy of a Date, a revoked one included.
+ */
+function dateMillis(value: unknown): number {
+  try {
+    // `instanceof` runs a Proxy's getPrototypeOf, which can throw.
+    if (!(value instanceof Date)) return Number.NaN;
+    return Date.prototype.getTime.call(value);
+  } catch {
+    return Number.NaN;
+  }
+}
+
 const jsonPart = (value: unknown) => toBase64Url(utf8(JSON.stringify(value)));
 
 /** Checks the `jwt` option. Throws before any call is made. */
@@ -726,7 +741,7 @@ export function createJwt(
       if (typeof input !== "object" || input === null) {
         throw new InvalidArgumentError("sign needs an input object");
       }
-      // Each input field is read once (see issue).
+      // Each input field is read once.
       const audience: unknown = input.audience;
       const subject: unknown = input.subject;
       const ttlInput: unknown = input.ttlSeconds;
@@ -737,20 +752,18 @@ export function createJwt(
         throw new NotConfiguredError(`jwt.audiences["${rule.name}"].sources "subject"`);
       }
       if (!isRecord(subject)) throw new InvalidArgumentError("subject must be an object");
-      const accountId = requireSubjectId(subject["accountId"], "subject.accountId");
+      const rawAccountId = subject["accountId"];
+      const rawSessionId = subject["sessionId"];
+      const rawAgentId = subject["agentId"];
+      const accountId = requireSubjectId(rawAccountId, "subject.accountId");
       const sessionId =
-        subject["sessionId"] === undefined
-          ? null
-          : requireSubjectId(subject["sessionId"], "subject.sessionId");
+        rawSessionId === undefined ? null : requireSubjectId(rawSessionId, "subject.sessionId");
       const agentId =
-        subject["agentId"] === undefined
-          ? null
-          : requireSubjectId(subject["agentId"], "subject.agentId");
+        rawAgentId === undefined ? null : requireSubjectId(rawAgentId, "subject.agentId");
       const ttlSeconds = ttlFor(rule, ttlInput);
       let notAfterMs = Number.POSITIVE_INFINITY;
       if (notAfter !== undefined) {
-        // Read once, with Date's own getTime: a subclass cannot answer differently later.
-        const ms = notAfter instanceof Date ? Date.prototype.getTime.call(notAfter) : Number.NaN;
+        const ms = dateMillis(notAfter);
         if (!Number.isFinite(ms)) {
           throw new InvalidArgumentError("expiresNotAfter must be a valid Date");
         }
@@ -793,7 +806,8 @@ export function createJwt(
       const { header, payload } = jwt;
       const kid = header["kid"];
       const headerAlg = header["alg"];
-      // An unknown critical extension must be refused (RFC 7515 section 4.1.11); identkit knows none.
+      // An unknown critical extension must be refused (RFC 7515 section 4.1.11). identkit
+      // knows none.
       if (
         typeof kid !== "string" ||
         typeof headerAlg !== "string" ||

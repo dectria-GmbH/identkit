@@ -349,7 +349,7 @@ describe.skipIf(!url)("postgresql", () => {
     expect(await retiredRows()).toBe(0);
   });
 
-  it("oauth row 28: deleting an account row removes its grants, access tokens and codes", async () => {
+  it("oauth: deleting an account row removes its grants, access tokens and codes", async () => {
     if (!db) throw new Error("database not initialised");
     const k = db;
     const result = await oauthRowsAfterAccountDelete(
