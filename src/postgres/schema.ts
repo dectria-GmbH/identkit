@@ -152,6 +152,22 @@ export interface IdentkitDatabase {
     revoked_at: Date | null;
     revoke_reason: string | null;
   };
+  identkit_agents: {
+    id: string;
+    account_id: string;
+    name: string;
+    scopes: string[];
+    ref: string | null;
+    token_digest: string;
+    digest_algorithm: string;
+    source: string;
+    created_by_session_id: string | null;
+    created_at: Date;
+    expires_at: Date;
+    last_used_at: Date | null;
+    revoked_at: Date | null;
+    revoke_reason: string | null;
+  };
   identkit_oauth_clients: {
     id: string;
     secret_digest: string | null;
@@ -201,6 +217,26 @@ export interface IdentkitDatabase {
     scopes: string[];
     created_at: Date;
     expires_at: Date;
+  };
+  identkit_invitations: {
+    id: string;
+    email: string;
+    address_digest: string;
+    display_name: string | null;
+    ref: string | null;
+    token_digest: string;
+    created_at: Date;
+    expires_at: Date;
+    last_sent_at: Date;
+    accepted_at: Date | null;
+    accepted_account_id: string | null;
+    ended_at: Date | null;
+    end_reason: string | null;
+  };
+  identkit_window_counts: {
+    key: string;
+    window_start: Date;
+    count: number;
   };
   identkit_oauth_registration_counts: {
     key: string;

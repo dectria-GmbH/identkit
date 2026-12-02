@@ -3,11 +3,13 @@ import { knownAuthMethods } from "./auth-methods.js";
 import { applyThrottle, type ThrottleState } from "./throttle-logic.js";
 import type {
   AccountRecord,
+  AgentRecord,
   ApiTokenRecord,
   ChallengeRecord,
   CredentialRecord,
   EnrollmentTokenRecord,
   IdentkitStore,
+  InvitationRecord,
   OAuthAccessTokenRecord,
   OAuthClientRecord,
   OAuthCodeRecord,
@@ -40,6 +42,17 @@ function isFlowOpen(flow: OtpFlowRecord, at: Date): boolean {
   );
 }
 
+/** Not accepted and not ended; it may have expired. */
+const isUnended = (invitation: InvitationRecord) =>
+  invitation.acceptedAt === null && invitation.endedAt === null;
+
+const isInvitationOpen = (invitation: InvitationRecord, at: Date) =>
+  isUnended(invitation) && at.getTime() < invitation.expiresAt.getTime();
+
+/** Oldest first, then by id: the order of `invitations.list`. */
+const byCreation = (a: InvitationRecord, b: InvitationRecord) =>
+  a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
 /**
  * In-memory store for tests, demos and single-process prototypes. JavaScript runs each
  * method body without interruption, so every method is atomic. Data is lost on exit.
@@ -62,6 +75,7 @@ export function createMemoryStore(): IdentkitStore {
   const verifications = new Map<string, VerificationRecord>();
   const oidcLinks = new Map<string, OidcLinkRecord>();
   const apiTokens = new Map<string, ApiTokenRecord>();
+  const agents = new Map<string, AgentRecord>();
   const oauthClients = new Map<string, OAuthClientRecord>();
   const oauthGrants = new Map<string, OAuthGrantRecord>();
   const oauthAccessTokens = new Map<string, OAuthAccessTokenRecord>();
@@ -70,6 +84,9 @@ export function createMemoryStore(): IdentkitStore {
   const registrationCounts = new Map<string, number>();
   /** Import tombstones by kind and id. */
   const importTombstones = new Map<string, Date>();
+  /** Send limit counters by key. */
+  const windowCounts = new Map<string, { windowStart: Date; count: number }>();
+  const invitations = new Map<string, InvitationRecord>();
 
   /**
    * Deletes the grant and its access tokens, as the foreign key cascade does. An imported grant
@@ -727,6 +744,276 @@ export function createMemoryStore(): IdentkitStore {
         if (!found || found.accountId !== accountId) return Promise.resolve(false);
         apiTokens.delete(id);
         return Promise.resolve(true);
+      },
+    },
+    agents: {
+      insert(agent, limit) {
+        const account = accounts.get(agent.accountId);
+        if (!account || account.status !== "active") return Promise.resolve("account_inactive");
+        const all = [...agents.values()];
+        if (agents.has(agent.id)) return Promise.resolve("id_taken");
+        if (all.some((a) => a.digest === agent.digest)) return Promise.resolve("digest_taken");
+        if (agent.createdBySessionId !== null) {
+          const source = sessions.get(agent.createdBySessionId);
+          if (
+            !source ||
+            source.accountId !== agent.accountId ||
+            source.revokedAt !== null ||
+            source.absoluteExpiresAt.getTime() <= limit.at.getTime()
+          ) {
+            return Promise.resolve("session_ended");
+          }
+        }
+        const live = all.filter(
+          (a) =>
+            a.accountId === agent.accountId &&
+            a.revokedAt === null &&
+            a.expiresAt.getTime() > limit.at.getTime(),
+        );
+        if (live.length >= limit.maxActive) return Promise.resolve("limit_reached");
+        agents.set(agent.id, copy(agent));
+        return Promise.resolve("inserted");
+      },
+      findByDigests(digests) {
+        const found = [...agents.values()].flatMap((record) => {
+          const account = accounts.get(record.accountId);
+          if (!digests.includes(record.digest) || !account) return [];
+          return [{ record: copy(record), accountStatus: account.status }];
+        });
+        return Promise.resolve(found);
+      },
+      findById(id) {
+        const found = agents.get(id);
+        return Promise.resolve(found ? copy(found) : null);
+      },
+      listByAccount(accountId, options) {
+        return Promise.resolve(
+          [...agents.values()]
+            .filter(
+              (a) =>
+                a.accountId === accountId &&
+                (options.includeEnded ||
+                  (a.revokedAt === null && a.expiresAt.getTime() > options.at.getTime())),
+            )
+            .toSorted(
+              (a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1),
+            )
+            .slice(0, options.limit)
+            .map(copy),
+        );
+      },
+      markUsed(id, at, notAfter) {
+        const found = agents.get(id);
+        if (
+          !found ||
+          found.revokedAt !== null ||
+          (found.lastUsedAt !== null && found.lastUsedAt.getTime() > notAfter.getTime())
+        ) {
+          return Promise.resolve(false);
+        }
+        found.lastUsedAt = at;
+        return Promise.resolve(true);
+      },
+      replaceDigest(id, accountId, oldDigest, next) {
+        const found = agents.get(id);
+        if (
+          !found ||
+          found.accountId !== accountId ||
+          found.revokedAt !== null ||
+          found.digest !== oldDigest
+        ) {
+          return Promise.resolve(false);
+        }
+        for (const other of agents.values()) {
+          if (other.id !== id && other.digest === next.digest) {
+            return Promise.reject(new Error("duplicate agent digest"));
+          }
+        }
+        found.digest = next.digest;
+        found.digestAlgorithm = next.digestAlgorithm;
+        return Promise.resolve(true);
+      },
+      revoke(id, accountId, at, reason) {
+        const found = agents.get(id);
+        if (!found || found.accountId !== accountId || found.revokedAt !== null) {
+          return Promise.resolve(false);
+        }
+        found.revokedAt = at;
+        found.revokeReason = reason;
+        return Promise.resolve(true);
+      },
+      revokeAllForAccount(accountId, at, reason) {
+        const revoked: string[] = [];
+        for (const agent of agents.values()) {
+          if (agent.accountId === accountId && agent.revokedAt === null) {
+            agent.revokedAt = at;
+            agent.revokeReason = reason;
+            revoked.push(agent.id);
+          }
+        }
+        return Promise.resolve(revoked);
+      },
+      delete(id, accountId) {
+        const found = agents.get(id);
+        if (!found || found.accountId !== accountId) return Promise.resolve(false);
+        agents.delete(id);
+        return Promise.resolve(true);
+      },
+      purge({ before, limit }) {
+        let deleted = 0;
+        for (const agent of agents.values()) {
+          if (deleted >= limit) break;
+          const ended =
+            (agent.revokedAt !== null && agent.revokedAt.getTime() <= before.getTime()) ||
+            agent.expiresAt.getTime() <= before.getTime();
+          if (ended) {
+            agents.delete(agent.id);
+            deleted += 1;
+          }
+        }
+        return Promise.resolve(deleted);
+      },
+    },
+    invitations: {
+      insert(invitation, at) {
+        const sameSlot = [...invitations.values()].filter(
+          (other) =>
+            isUnended(other) &&
+            other.addressDigest === invitation.addressDigest &&
+            other.ref === invitation.ref,
+        );
+        if (sameSlot.some((other) => isInvitationOpen(other, at))) {
+          return Promise.resolve({ status: "already_open" });
+        }
+        const [expired] = sameSlot;
+        if (expired) {
+          expired.endedAt = at;
+          expired.endReason = "replaced";
+        }
+        invitations.set(invitation.id, copy(invitation));
+        return Promise.resolve({ status: "inserted", replacedId: expired?.id ?? null });
+      },
+      findById(id) {
+        const found = invitations.get(id);
+        return Promise.resolve(found ? copy(found) : null);
+      },
+      listOpenByAddress(addressDigest, at) {
+        const open = [...invitations.values()].filter(
+          (invitation) =>
+            invitation.addressDigest === addressDigest && isInvitationOpen(invitation, at),
+        );
+        return Promise.resolve(open.toSorted(byCreation).map(copy));
+      },
+      list({ ref, addressDigest, at, includeEnded, limit }) {
+        const found = [...invitations.values()].filter(
+          (invitation) =>
+            (ref === null || invitation.ref === ref) &&
+            (addressDigest === null || invitation.addressDigest === addressDigest) &&
+            (includeEnded || isInvitationOpen(invitation, at)),
+        );
+        return Promise.resolve(found.toSorted(byCreation).slice(0, limit).map(copy));
+      },
+      replaceToken(id, oldDigest, next) {
+        const found = invitations.get(id);
+        if (!found || !isUnended(found) || found.tokenDigest !== oldDigest) {
+          return Promise.resolve(false);
+        }
+        found.tokenDigest = next.tokenDigest;
+        found.expiresAt = new Date(next.expiresAt);
+        found.lastSentAt = new Date(next.lastSentAt);
+        return Promise.resolve(true);
+      },
+      accept(id, tokenDigest, accountId, at) {
+        const found = invitations.get(id);
+        const account = accounts.get(accountId);
+        if (
+          !found ||
+          !isInvitationOpen(found, at) ||
+          found.tokenDigest !== tokenDigest ||
+          account?.status !== "active"
+        ) {
+          return Promise.resolve(false);
+        }
+        found.acceptedAt = at;
+        found.acceptedAccountId = accountId;
+        return Promise.resolve(true);
+      },
+      insertInvitedAccount(account, at, required) {
+        let invitation: InvitationRecord | null = null;
+        if (required) {
+          const found = invitations.get(required.id);
+          if (
+            !found ||
+            !isInvitationOpen(found, at) ||
+            found.tokenDigest !== required.tokenDigest ||
+            found.email !== account.email
+          ) {
+            return Promise.resolve({ status: "unavailable" });
+          }
+          invitation = found;
+        } else if (
+          ![...invitations.values()].some(
+            (other) => other.email === account.email && isInvitationOpen(other, at),
+          )
+        ) {
+          return Promise.resolve({ status: "not_invited" });
+        }
+        for (const existing of accounts.values()) {
+          if (existing.email === account.email) return Promise.resolve({ status: "email_taken" });
+        }
+        accounts.set(account.id, copy(account));
+        if (!invitation) return Promise.resolve({ status: "inserted", invitation: null });
+        invitation.acceptedAt = at;
+        invitation.acceptedAccountId = account.id;
+        return Promise.resolve({ status: "inserted", invitation: copy(invitation) });
+      },
+      end(id, at, reason) {
+        const found = invitations.get(id);
+        if (!found || !isUnended(found)) return Promise.resolve(false);
+        found.endedAt = at;
+        found.endReason = reason;
+        return Promise.resolve(true);
+      },
+      purge({ before, limit }) {
+        let deleted = 0;
+        const cutoff = before.getTime();
+        for (const [id, invitation] of invitations) {
+          if (deleted >= limit) break;
+          const done = [invitation.acceptedAt, invitation.endedAt, invitation.expiresAt].some(
+            (time) => time !== null && time.getTime() <= cutoff,
+          );
+          if (done) {
+            invitations.delete(id);
+            deleted += 1;
+          }
+        }
+        return Promise.resolve(deleted);
+      },
+    },
+    windowCounts: {
+      reserve(keys) {
+        for (const { key, windowStart, max } of keys) {
+          const stored = windowCounts.get(key);
+          if (!stored || stored.windowStart.getTime() < windowStart.getTime()) {
+            windowCounts.set(key, { windowStart: new Date(windowStart), count: 1 });
+          } else if (stored.count < max) {
+            stored.count += 1;
+          } else {
+            return Promise.resolve({ limitReached: key });
+          }
+        }
+        return Promise.resolve("reserved");
+      },
+      purge({ before, limit }) {
+        let deleted = 0;
+        for (const [key, stored] of windowCounts) {
+          if (deleted >= limit) break;
+          if (stored.windowStart.getTime() < before.getTime()) {
+            windowCounts.delete(key);
+            deleted += 1;
+          }
+        }
+        return Promise.resolve(deleted);
       },
     },
     oauth: {

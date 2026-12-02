@@ -3,7 +3,7 @@ import { addSeconds } from "../clock.js";
 import { randomToken } from "../crypto.js";
 import { InvalidArgumentError } from "../errors.js";
 import { utf8 } from "../bytes.js";
-import { isRecord } from "../oidc-jwt.js";
+import { isRecord } from "../records.js";
 import type { OAuthClientRecord } from "../storage/types.js";
 import {
   admits,

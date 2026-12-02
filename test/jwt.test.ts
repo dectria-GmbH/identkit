@@ -410,7 +410,7 @@ describe("jwt: audiences, lifetime and sources", () => {
     expect(result.expiresAt).toEqual(user.session.expiresAt);
   });
 
-  it("throws for a lifetime above maxTtlSeconds", async () => {
+  it("accepts only an integer ttlSeconds up to maxTtlSeconds; the source caps it", async () => {
     const t = jwtSetup();
     const user = await t.signIn();
     await expect(t.issued(user.token, "sync", { ttlSeconds: 3601 })).rejects.toThrow(
@@ -433,7 +433,7 @@ describe("jwt: audiences, lifetime and sources", () => {
     ).rejects.toThrow(InvalidArgumentError);
   });
 
-  it("refuses a source kind that the audience does not list, and sign needs a subject", async () => {
+  it("refuses an unlisted source kind; throws for one that is not configured", async () => {
     const t = jwtSetup();
     const user = await t.signIn();
     expect(
@@ -451,7 +451,7 @@ describe("jwt: audiences, lifetime and sources", () => {
     await expect(
       t.ik.jwt.sign({ audience: "sync", subject: { accountId: user.account.id } }),
     ).rejects.toThrow(NotConfiguredError);
-    // Allowed but not built yet: refused loudly, never minted.
+    // Allowed, but without the agents and devices options: refused loudly, never minted.
     await expect(
       t.ik.jwt.issue({ audience: "agents", source: { kind: "agent", token: "x" } }),
     ).rejects.toThrow(/not configured: agents/);
@@ -1153,6 +1153,35 @@ describe("jwt: input snapshot", () => {
     ).rejects.toThrow(InvalidArgumentError);
   });
 
+  it("sign reads each subject id once, so a getter cannot swap it after the check", async () => {
+    const t = jwtSetup();
+    const user = await t.signIn();
+    const reads = { accountId: 0, sessionId: 0, agentId: 0 };
+    const subject = {
+      get accountId() {
+        reads.accountId += 1;
+        return reads.accountId === 1 ? user.account.id : "";
+      },
+      get sessionId() {
+        reads.sessionId += 1;
+        return reads.sessionId === 1 ? "first-session" : "second-session";
+      },
+      get agentId() {
+        reads.agentId += 1;
+        return reads.agentId === 1 ? "first-agent" : "second-agent";
+      },
+    };
+    const result = await t.ik.jwt.sign({ audience: "service", subject });
+    if (result.status !== "issued") throw new Error(result.reason);
+    const { payload } = parts(result.token);
+    expect(payload["sub"]).toBe(user.account.id);
+    expect(payload["sid"]).toBe("first-session");
+    expect(payload["act"]).toEqual({ sub: "first-agent" });
+    const event = t.events.filter((e) => e.type === "jwt.issued").at(-1);
+    expect(event).toMatchObject({ sessionId: "first-session", agentId: "first-agent" });
+    expect(reads).toEqual({ accountId: 1, sessionId: 1, agentId: 1 });
+  });
+
   it("sign reads expiresNotAfter once, with Date's own getTime", async () => {
     const t = jwtSetup();
     const user = await t.signIn();
@@ -1169,5 +1198,44 @@ describe("jwt: input snapshot", () => {
     });
     if (result.status !== "issued") throw new Error(result.reason);
     expect(parts(result.token).payload["exp"]).toBe(end / 1000);
+  });
+
+  const fakeDates: [string, (end: number) => Date][] = [
+    ["has no Date internal slot", () => Object.create(Date.prototype) as Date],
+    ["is a Proxy of a real Date", (end) => new Proxy(new Date(end), {})],
+    [
+      "has its own getTime on a Date prototype",
+      (end) => Object.create(Date.prototype, { getTime: { value: () => end } }) as Date,
+    ],
+    [
+      "is a revoked Proxy of a Date",
+      (end) => {
+        const { proxy, revoke } = Proxy.revocable(new Date(end), {});
+        revoke();
+        return proxy;
+      },
+    ],
+    [
+      "is a Proxy whose getPrototypeOf trap throws",
+      (end) =>
+        new Proxy(new Date(end), {
+          getPrototypeOf: () => {
+            throw new RangeError("trap");
+          },
+        }),
+    ],
+  ];
+
+  it.each(fakeDates)("sign refuses an expiresNotAfter that %s", async (_, fake) => {
+    const t = jwtSetup();
+    const user = await t.signIn();
+    const expiresNotAfter = fake(t.clock.now().getTime() + 120_000);
+    await expect(
+      t.ik.jwt.sign({
+        audience: "service",
+        subject: { accountId: user.account.id },
+        expiresNotAfter,
+      }),
+    ).rejects.toThrow(InvalidArgumentError);
   });
 });

@@ -1,4 +1,5 @@
 import { toAccountView, type AccountView } from "./accounts.js";
+import { emitAgentsRevoked, revokeAllAgents } from "./agents.js";
 import { emitApiTokensRevoked, revokeAllApiTokens } from "./api-tokens.js";
 import { emitOAuthGrantsEnded, endAllOAuthGrants } from "./oauth/grant-end.js";
 import { addSeconds } from "./clock.js";
@@ -433,14 +434,15 @@ export function createTotp(
       // ends.
       const remove = async () => store.totp.delete(factor.id, factor.accountId);
       const removeAll = async () => store.totp.deleteAllForAccount(factor.accountId);
-      // As `accounts.disable`: the status, then the account's API tokens and its OAuth grants.
-      // A token or grant store error counts as a failed disable: an operator who enables the
-      // account again must know that its tokens or grants may still be live. What each attempt
+      // As `accounts.disable`: the status, then the account's API tokens, its OAuth grants and
+      // its agents. A token, grant or agent store error counts as a failed disable: an operator
+      // who enables the account again must know that they may still be live. What each attempt
       // ended is kept across the retry: a retry after a grant store error finds the tokens
       // revoked already, and their events must still be recorded.
-      const ended: { tokenIds: string[]; grants: OAuthGrantRecord[] } = {
+      const ended: { tokenIds: string[]; grants: OAuthGrantRecord[]; agentIds: string[] } = {
         tokenIds: [],
         grants: [],
+        agentIds: [],
       };
       const disable = async () => {
         await store.accounts.setStatus(factor.accountId, "disabled");
@@ -448,6 +450,7 @@ export function createTotp(
           ...(await revokeAllApiTokens(ctx, factor.accountId, "account_disabled")),
         );
         ended.grants.push(...(await endAllOAuthGrants(ctx, factor.accountId)));
+        ended.agentIds.push(...(await revokeAllAgents(ctx, factor.accountId, "account_disabled")));
       };
       // Removes the factor and revokes every session of the account. Returns the revocation, or
       // null and the store's error if the revocation failed, for `finishRollback`. If the factor
@@ -493,6 +496,9 @@ export function createTotp(
             "account_disabled",
           ).catch(() => undefined);
           await emitOAuthGrantsEnded(ctx, factor.accountId, ended.grants, "account_disabled").catch(
+            () => undefined,
+          );
+          await emitAgentsRevoked(ctx, factor.accountId, ended.agentIds, "account_disabled").catch(
             () => undefined,
           );
           cleanupFailure = { error };

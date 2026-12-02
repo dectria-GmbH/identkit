@@ -6,6 +6,7 @@ import type { Context } from "./context.js";
 import { randomId, randomToken } from "./crypto.js";
 import { InvalidArgumentError, NotConfiguredError, OperationRolledBackError } from "./errors.js";
 import { importPublicJwk, publicJwkOf, verifyJwsSignature, type PublicJwk } from "./jwt-signer.js";
+import { isRecord } from "./records.js";
 import type { SessionInternals } from "./sessions.js";
 import type {
   DeviceKeyAlgorithm,
@@ -346,9 +347,6 @@ function checkPlatform(value: unknown): string {
   }
   return value;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * The public JWK of a device key, rebuilt from its public members only, or null if it is not a

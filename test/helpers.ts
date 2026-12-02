@@ -3,12 +3,17 @@ import {
   createHmacHasher,
   createIdentkit,
   createMemoryStore,
+  type AgentOptions,
   type AllSessionsRevokedHook,
   type ApiTokenOptions,
   type DeviceOptions,
+  type InvitationOptions,
+  type SignInLinkOptions,
   type JwtOptions,
   type OAuthOptions,
   type OidcOptions,
+  type SecretHasher,
+  type SendLimitOptions,
   type SignInPolicy,
 } from "../src/index.js";
 import type { SecretSealer } from "../src/sealer.js";
@@ -96,16 +101,27 @@ export interface SetupOptions {
   oauth?: OAuthOptions;
   jwt?: JwtOptions;
   devices?: DeviceOptions;
+  agents?: AgentOptions;
+  sendLimits?: SendLimitOptions;
+  invitations?: InvitationOptions;
+  signInLinks?: SignInLinkOptions;
+  /** Give the recording mail sender a `defer` that collects tasks. */
+  deferMail?: boolean;
+  /** Wraps the hasher, for example to record what it digests. */
+  wrapHasher?: (hasher: SecretHasher) => SecretHasher;
+  /** The key of the hasher; default 32 random bytes. Pass one to share digests between setups. */
+  hashKey?: Uint8Array;
 }
 
 export function setup(options: SetupOptions = {}) {
   const clock = createFakeClock();
-  const mail = createRecordingMailSender();
+  const mail = createRecordingMailSender({ defer: options.deferMail === true });
   const audit = createRecordingAuditSink();
   const store = options.store ?? createMemoryStore();
   const policy = { current: options.policy ?? emailFirstPolicy };
   const idv = createFakeIdentityVerificationAdapter(options.idv ?? { outcome: "succeed" });
-  const hasher = createHmacHasher(randomBytes(32));
+  const baseHasher = createHmacHasher(options.hashKey ?? randomBytes(32));
+  const hasher = options.wrapHasher ? options.wrapHasher(baseHasher) : baseHasher;
   const testSealer = createTestSealer();
   const sealer = options.sealer ?? testSealer;
   const privileged = new Set(options.privilegedEmails ?? []);
@@ -126,6 +142,10 @@ export function setup(options: SetupOptions = {}) {
     ...(options.oauth ? { oauth: options.oauth } : {}),
     ...(options.jwt ? { jwt: options.jwt } : {}),
     ...(options.devices ? { devices: options.devices } : {}),
+    ...(options.agents ? { agents: options.agents } : {}),
+    ...(options.sendLimits ? { sendLimits: options.sendLimits } : {}),
+    ...(options.invitations ? { invitations: options.invitations } : {}),
+    ...(options.signInLinks ? { signInLinks: options.signInLinks } : {}),
   });
   const authenticator = createSoftwareAuthenticator({
     origin: ORIGIN,
@@ -315,4 +335,27 @@ export function hookedTotpStore() {
     },
   };
   return { inner, store, hooks };
+}
+
+/** A memory store that records every store method a call reaches, in order, with its arguments. */
+export function tracingStore() {
+  const inner = createMemoryStore();
+  const calls: string[] = [];
+  const log: { call: string; args: unknown[] }[] = [];
+  const wrap = <T extends object>(name: string, part: T): T =>
+    new Proxy(part, {
+      get(target, prop, receiver) {
+        const value: unknown = Reflect.get(target, prop, receiver);
+        if (typeof value !== "function") return value;
+        return (...args: unknown[]) => {
+          calls.push(`${name}.${String(prop)}`);
+          log.push({ call: `${name}.${String(prop)}`, args });
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    });
+  const store = Object.fromEntries(
+    Object.entries(inner).map(([name, part]) => [name, wrap(name, part as object)]),
+  ) as unknown as IdentkitStore;
+  return { store, calls, log };
 }

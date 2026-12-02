@@ -1,5 +1,12 @@
 import { createAccounts, type Accounts, type AccountView } from "./accounts.js";
 import {
+  createAgents,
+  parseAgentOptions,
+  unconfiguredAgents,
+  type AgentOptions,
+  type Agents,
+} from "./agents.js";
+import {
   createApiTokens,
   unconfiguredApiTokens,
   type ApiTokenOptions,
@@ -25,7 +32,16 @@ import {
   type IdentityVerification,
   type IdentityVerificationAdapter,
 } from "./identity-verification.js";
+import { parseInvitationOptions, type InvitationOptions } from "./invitation-records.js";
+import { createInvitations, unconfiguredInvitations, type Invitations } from "./invitations.js";
 import { createPasskeyCore } from "./passkey-core.js";
+import { parseSignInLinkOptions, type SignInLinkOptions } from "./sign-in-links.js";
+import {
+  createSendLimits,
+  parseSendLimitOptions,
+  type SendLimitOptions,
+  type SendLimits,
+} from "./send-limits.js";
 import { createPasskeys, type Passkeys } from "./passkeys.js";
 import { InvalidArgumentError, NotConfiguredError } from "./errors.js";
 import { createJwt, unconfiguredJwt, type Jwt, type JwtOptions } from "./jwt.js";
@@ -118,6 +134,42 @@ export interface IdentkitOptions {
    * interactive sessions.
    */
   devices?: DeviceOptions;
+  /**
+   * Delegated agents: identities that act for an account with their own token and scopes. Needs
+   * a store with `agents`; `createIdentkit` throws `NotConfiguredError` if it is missing, and
+   * `InvalidArgumentError` for invalid options or a prefix that overlaps `apiTokens.prefix`, an
+   * OAuth prefix or the device session prefix. Without this option, every `identkit.agents`
+   * call throws `NotConfiguredError`.
+   *
+   * Apply the migrations (PostgreSQL 0008, D1 0006) before you deploy this release.
+   */
+  agents?: AgentOptions;
+  /**
+   * Limits on the mails identkit sends. Every value has a default: sign-in mails are limited to
+   * 30 per `clientKey` per 15 minutes. Needs a store with `windowCounts` while a limit is on;
+   * `createIdentkit` throws `NotConfiguredError("store.windowCounts")` if it is missing, also if
+   * no call passes a `clientKey`, and `InvalidArgumentError` for invalid options.
+   *
+   * Apply the migrations (PostgreSQL 0009, D1 0007) before you deploy this release.
+   */
+  sendLimits?: SendLimitOptions;
+  /**
+   * Invitations: an administrator invites an address, identkit mails a single-use link, and its
+   * accept creates the account or asks the person to sign in first. Needs a store with
+   * `invitations` and `mail.sendInvitation`; `createIdentkit` throws `NotConfiguredError` if one
+   * is missing, and `InvalidArgumentError` for invalid options. Without this option, every
+   * `identkit.invitations` call throws `NotConfiguredError`.
+   *
+   * Apply the migrations (PostgreSQL 0010 and 0011, D1 0008) before you deploy this release.
+   */
+  invitations?: InvitationOptions;
+  /**
+   * Single-use sign-in links by e-mail, next to codes. Needs `mail.sendSignInLink`;
+   * `createIdentkit` throws `NotConfiguredError` if it is missing, and `InvalidArgumentError`
+   * for invalid options. Without this option, `requestLink`, `inspectLink` and `redeemLink`
+   * throw `NotConfiguredError`. Deploy this release to every instance before you set it.
+   */
+  signInLinks?: SignInLinkOptions;
 }
 
 export interface Identkit {
@@ -134,6 +186,9 @@ export interface Identkit {
   oauth: OAuth;
   jwt: Jwt;
   devices: Devices;
+  agents: Agents;
+  sendLimits: SendLimits;
+  invitations: Invitations;
 }
 
 export function createIdentkit(options: IdentkitOptions): Identkit {
@@ -178,6 +233,14 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
   };
 
   const otp = createOtpEngine(ctx);
+  const invitationSettings = options.invitations
+    ? parseInvitationOptions(options.invitations)
+    : null;
+  const { sendLimits, clientLimit, invitationLimit } = createSendLimits(
+    ctx,
+    parseSendLimitOptions(options.sendLimits),
+    { invitations: invitationSettings !== null },
+  );
   const onAllSessionsRevoked = options.onAllSessionsRevoked ?? null;
   if (onAllSessionsRevoked !== null && typeof onAllSessionsRevoked !== "function") {
     throw new TypeError("onAllSessionsRevoked must be a function");
@@ -195,6 +258,19 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
       );
     }
   }
+  const agentSettings = options.agents ? parseAgentOptions(options.agents) : null;
+  if (agentSettings) {
+    const others = [
+      ...(options.apiTokens?.prefix === undefined ? [] : [options.apiTokens.prefix]),
+      ...(options.oauth ? Object.values(parseOAuthOptions(options.oauth).prefixes) : []),
+      ...(deviceSettings ? [deviceSettings.prefix] : []),
+    ];
+    if (others.some((other) => prefixesOverlap([agentSettings.prefix, other]))) {
+      throw new InvalidArgumentError(
+        "agents: prefix must not overlap apiTokens.prefix, an OAuth prefix or devices.prefix",
+      );
+    }
+  }
   const { sessions, internals } = createSessions(ctx, onAllSessionsRevoked, {
     endDevicesOnCredentialChange: deviceSettings?.endOnCredentialChange ?? true,
   });
@@ -206,12 +282,24 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
     ? createOAuth(ctx, options.oauth, options.apiTokens?.prefix ?? null)
     : null;
   const devices = deviceSettings ? createDevices(ctx, internals, deviceSettings) : null;
+  const agents = agentSettings ? createAgents(ctx, sessions, agentSettings) : null;
+  const signInLinks = options.signInLinks ? parseSignInLinkOptions(options.signInLinks) : null;
+  if (signInLinks && !ctx.mail.sendSignInLink) {
+    throw new NotConfiguredError("mail.sendSignInLink");
+  }
+  const invitations = invitationSettings
+    ? createInvitations(ctx, internals, invitationLimit, invitationSettings)
+    : null;
   const jwt = options.jwt
-    ? createJwt(ctx, internals, options.jwt, devices?.internals ?? null)
+    ? createJwt(ctx, internals, options.jwt, devices?.internals ?? null, agents?.internals ?? null)
     : null;
 
   return {
-    emailSignIn: createEmailSignIn(ctx, otp, internals),
+    emailSignIn: createEmailSignIn(ctx, otp, internals, {
+      clientLimit,
+      invitations: invitations ? (ctx.store.invitations ?? null) : null,
+      signInLinks,
+    }),
     passkeys: createPasskeys(ctx, core, sessions, internals),
     stepUp: createStepUp(ctx, otp, core, totpEngine, internals),
     sessions,
@@ -224,5 +312,8 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
     oauth: oauth ?? unconfiguredOAuth(),
     jwt: jwt ?? unconfiguredJwt(),
     devices: devices?.devices ?? unconfiguredDevices(),
+    agents: agents?.agents ?? unconfiguredAgents(),
+    sendLimits,
+    invitations: invitations ?? unconfiguredInvitations(),
   };
 }

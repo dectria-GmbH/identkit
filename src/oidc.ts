@@ -18,7 +18,8 @@ import {
   type JwksCache,
   type OidcFetch,
 } from "./oidc-jwks.js";
-import { decodeJwt, isRecord, verifyJwtSignature, type IdTokenAlgorithm } from "./oidc-jwt.js";
+import { decodeJwt, verifyJwtSignature, type IdTokenAlgorithm } from "./oidc-jwt.js";
+import { isRecord } from "./records.js";
 import {
   isGuid,
   isValidSubject,

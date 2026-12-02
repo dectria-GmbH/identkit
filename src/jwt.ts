@@ -13,7 +13,9 @@ import {
   type JwtSigner,
   type PublicJwk,
 } from "./jwt-signer.js";
-import { decodeJwt, isRecord } from "./oidc-jwt.js";
+import { decodeJwt } from "./oidc-jwt.js";
+import { isRecord } from "./records.js";
+import type { AgentInternals } from "./agents.js";
 import type { DeviceInternals } from "./devices.js";
 import type { SessionInternals } from "./sessions.js";
 
@@ -34,6 +36,7 @@ export const RESERVED_JWT_CLAIMS: readonly string[] = [
   "sid",
   "act",
   "cnf",
+  "agent_token_binding",
 ];
 /** Nesting depth of custom claims. A deeper value, or a cycle, throws. */
 const MAX_CLAIM_DEPTH = 32;
@@ -153,7 +156,10 @@ export interface JwtSourceView {
   sessionId: string | null;
   /** For a device source: the consumer's device id and the platform; else null. */
   device: { id: string; platform: string | null } | null;
-  /** For an agent source (not built yet), else null. */
+  /**
+   * For an agent source: the agent id, its scopes that `allowedScopes` still lists, and its
+   * `ref`; else null.
+   */
   agent: { id: string; scopes: string[]; ref: string | null } | null;
   /** When the source ends; the token never outlives it. */
   expiresAt: Date;
@@ -198,7 +204,7 @@ export type VerifyJwtResult =
 export interface IssueJwtInput {
   /** One of the configured audiences. */
   audience: string;
-  /** The credential the token is minted from. `session` and `device` are built so far. */
+  /** The credential the token is minted from. */
   source:
     | { kind: "session"; token: string }
     | { kind: "device"; token: string }
@@ -240,8 +246,10 @@ export interface Jwt {
    * Reading an interactive session does not count as activity: it does not extend the idle
    * timeout.
    * A `device` source is a device session token and counts as a use of it, as at
-   * `devices.validate`; it needs the `devices` option. Without that option, and for `agent` (not
-   * built yet), `issue` throws `NotConfiguredError` after the `sources` check of the audience.
+   * `devices.validate`; it needs the `devices` option. An `agent` source is an agent token, counts
+   * as a use as at `agents.validate`, and mints `sub` (the principal) and `act.sub` (the agent
+   * id), without `sid`; it needs the `agents` option. Without the option of the source's kind,
+   * `issue` throws `NotConfiguredError` after the `sources` check of the audience.
    */
   issue(input: IssueJwtInput): Promise<IssueJwtResult>;
   /**
@@ -258,8 +266,11 @@ export interface Jwt {
    * named by `sub`) and refuses `source_ended` if it is no longer live. `checkSource` reads `sid`
    * as an identkit session or device session id (a device session only with the `devices`
    * option); a token from `sign` with a `sessionId` of your own system
-   * always refuses with it. A token with `act` throws `NotConfiguredError` under `checkSource`,
-   * because delegated agents are not built yet.
+   * always refuses with it. A token with `act` also needs the agent named by `act.sub` to be
+   * live, to act for `sub`, and a claim `agent_token_binding` of the agent's current token, so
+   * a rotation ends the tokens of the old token (it needs the `agents` option, else
+   * `NotConfiguredError`). A token from `sign` with an `agentId` has no binding and always
+   * refuses under `checkSource`, also if the id names a live identkit agent.
    */
   verify(
     token: string,
@@ -345,6 +356,21 @@ function requireSubjectId(value: unknown, what: string): string {
   return value;
 }
 
+/**
+ * The epoch milliseconds of a Date, read once with Date's own `getTime`, so a subclass cannot
+ * answer differently later. NaN for a value that is not a real Date, also one that only has
+ * `Date.prototype` as its prototype or is a Proxy of a Date, a revoked one included.
+ */
+function dateMillis(value: unknown): number {
+  try {
+    // `instanceof` runs a Proxy's getPrototypeOf, which can throw.
+    if (!(value instanceof Date)) return Number.NaN;
+    return Date.prototype.getTime.call(value);
+  } catch {
+    return Number.NaN;
+  }
+}
+
 const jsonPart = (value: unknown) => toBase64Url(utf8(JSON.stringify(value)));
 
 /** Checks the `jwt` option. Throws before any call is made. */
@@ -353,6 +379,7 @@ export function createJwt(
   sessions: SessionInternals,
   options: JwtOptions,
   devices: DeviceInternals | null = null,
+  agents: AgentInternals | null = null,
 ): Jwt {
   const settings = parseOptions(options);
   const { clock } = ctx;
@@ -431,6 +458,8 @@ export function createJwt(
     accountId: string;
     sessionId: string | null;
     agentId: string | null;
+    /** For an agent source: `AgentInternals.tokenBinding` of the agent's current token. */
+    agentBinding: string | null;
     method: JwtSourceKind;
     ttlSeconds: number;
     /** The source's end or `expiresNotAfter`, in epoch milliseconds. */
@@ -461,6 +490,7 @@ export function createJwt(
       jti: jwtId,
       ...(input.sessionId === null ? {} : { sid: input.sessionId }),
       ...(input.agentId === null ? {} : { act: { sub: input.agentId } }),
+      ...(input.agentBinding === null ? {} : { agent_token_binding: input.agentBinding }),
     };
     const signingInput = `${jsonPart(header)}.${jsonPart(payload)}`;
     const signature = await signer.sign(kid, utf8(signingInput));
@@ -556,8 +586,23 @@ export function createJwt(
   }
 
   async function sourceLive(payload: Record<string, unknown>): Promise<boolean> {
-    if (payload["act"] !== undefined) throw new NotConfiguredError("agents");
     const accountId = payload["sub"];
+    const act = payload["act"];
+    if (act !== undefined) {
+      if (!agents) throw new NotConfiguredError("agents");
+      const agentId = isRecord(act) ? act["sub"] : undefined;
+      if (typeof agentId !== "string" || typeof accountId !== "string") return false;
+      // The agent must pass the standing checks of `agents.validate` and act for the token's
+      // subject; a `sid` is checked as well.
+      const agent = await agents.loadById(agentId);
+      if (!agent || agent.accountId !== accountId) return false;
+      // And the token must be minted from the agent's current token: a rotation ends the
+      // tokens of the old one. A token from `sign` has no binding and refuses here.
+      const binding = payload["agent_token_binding"];
+      if (typeof binding !== "string" || binding !== (await agents.tokenBinding(agent))) {
+        return false;
+      }
+    }
     if (typeof accountId !== "string") return false;
     const sid = payload["sid"];
     if (sid !== undefined) {
@@ -597,8 +642,38 @@ export function createJwt(
       const claimsFunction = typeof claimsInput === "function" ? claimsInput : null;
       const staticClaims = claimsFunction ? null : checkClaims(claimsInput);
       if (!rule.sources.includes(kind)) return { status: "refused", reason: "source_not_allowed" };
-      // Built in a later release; until then the kind is refused loudly, never minted.
-      if (kind === "agent") throw new NotConfiguredError("agents");
+      if (kind === "agent") {
+        if (!agents) throw new NotConfiguredError("agents");
+        // As `agents.validate`: a use of the agent token.
+        const loaded = await agents.load(token);
+        if (!loaded) return { status: "refused", reason: "no_source" };
+        const { record, scopes } = loaded;
+        // Read before the claims function runs; it gets its own Date, so it cannot move exp.
+        const agentEndMs = record.expiresAt.getTime();
+        const agentView: JwtSourceView = {
+          kind: "agent",
+          accountId: record.accountId,
+          sessionId: null,
+          device: null,
+          agent: { id: record.id, scopes: [...scopes], ref: record.ref },
+          expiresAt: new Date(agentEndMs),
+        };
+        const agentClaims = claimsFunction
+          ? checkClaims(await claimsFunction(agentView))
+          : (staticClaims ?? {});
+        return mint({
+          audience: rule.name,
+          rule,
+          accountId: record.accountId,
+          sessionId: null,
+          agentId: record.id,
+          agentBinding: await agents.tokenBinding(record),
+          method: "agent",
+          ttlSeconds,
+          notAfterMs: agentEndMs,
+          claims: agentClaims,
+        });
+      }
       if (kind === "device") {
         if (!devices) throw new NotConfiguredError("devices");
         // As `devices.validate`: a use of the device token.
@@ -624,6 +699,7 @@ export function createJwt(
           accountId: view.accountId,
           sessionId: view.id,
           agentId: null,
+          agentBinding: null,
           method: "device",
           ttlSeconds,
           notAfterMs: deviceEndMs,
@@ -653,6 +729,7 @@ export function createJwt(
         accountId: view.accountId,
         sessionId: view.id,
         agentId: null,
+        agentBinding: null,
         method: "session",
         ttlSeconds,
         notAfterMs,
@@ -664,7 +741,7 @@ export function createJwt(
       if (typeof input !== "object" || input === null) {
         throw new InvalidArgumentError("sign needs an input object");
       }
-      // Each input field is read once (see issue).
+      // Each input field is read once.
       const audience: unknown = input.audience;
       const subject: unknown = input.subject;
       const ttlInput: unknown = input.ttlSeconds;
@@ -675,20 +752,18 @@ export function createJwt(
         throw new NotConfiguredError(`jwt.audiences["${rule.name}"].sources "subject"`);
       }
       if (!isRecord(subject)) throw new InvalidArgumentError("subject must be an object");
-      const accountId = requireSubjectId(subject["accountId"], "subject.accountId");
+      const rawAccountId = subject["accountId"];
+      const rawSessionId = subject["sessionId"];
+      const rawAgentId = subject["agentId"];
+      const accountId = requireSubjectId(rawAccountId, "subject.accountId");
       const sessionId =
-        subject["sessionId"] === undefined
-          ? null
-          : requireSubjectId(subject["sessionId"], "subject.sessionId");
+        rawSessionId === undefined ? null : requireSubjectId(rawSessionId, "subject.sessionId");
       const agentId =
-        subject["agentId"] === undefined
-          ? null
-          : requireSubjectId(subject["agentId"], "subject.agentId");
+        rawAgentId === undefined ? null : requireSubjectId(rawAgentId, "subject.agentId");
       const ttlSeconds = ttlFor(rule, ttlInput);
       let notAfterMs = Number.POSITIVE_INFINITY;
       if (notAfter !== undefined) {
-        // Read once, with Date's own getTime: a subclass cannot answer differently later.
-        const ms = notAfter instanceof Date ? Date.prototype.getTime.call(notAfter) : Number.NaN;
+        const ms = dateMillis(notAfter);
         if (!Number.isFinite(ms)) {
           throw new InvalidArgumentError("expiresNotAfter must be a valid Date");
         }
@@ -707,6 +782,7 @@ export function createJwt(
         accountId,
         sessionId,
         agentId,
+        agentBinding: null,
         method: "subject",
         ttlSeconds,
         notAfterMs,
@@ -730,7 +806,8 @@ export function createJwt(
       const { header, payload } = jwt;
       const kid = header["kid"];
       const headerAlg = header["alg"];
-      // An unknown critical extension must be refused (RFC 7515 section 4.1.11); identkit knows none.
+      // An unknown critical extension must be refused (RFC 7515 section 4.1.11). identkit
+      // knows none.
       if (
         typeof kid !== "string" ||
         typeof headerAlg !== "string" ||

@@ -16,6 +16,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { createPostgresStore, type IdentkitDatabase } from "../../src/postgres/index.js";
 import type {
+  AgentRecord,
   ApiTokenRecord,
   OAuthAccessTokenRecord,
   OAuthGrantRecord,
@@ -61,8 +62,11 @@ function scriptedStore(answer: Answer) {
   const store = createPostgresStore(db);
   const tokens = store.apiTokens;
   const oauth = store.oauth;
-  if (!tokens || !oauth) throw new Error("the PostgreSQL store has apiTokens and oauth");
-  return { tokens, oauth, sqls, steps };
+  const agents = store.agents;
+  if (!tokens || !oauth || !agents) {
+    throw new Error("the PostgreSQL store has apiTokens, oauth and agents");
+  }
+  return { tokens, oauth, agents, sqls, steps };
 }
 
 const sqlError = (code: string) => Object.assign(new Error(`sqlstate ${code}`), { code });
@@ -82,6 +86,19 @@ const tombstonedAnswer = (query: CompiledQuery): QueryResult<unknown> =>
     ? { rows: [{ id: "x" }] }
     : grantAnswer(query);
 
+/** Answers of an active account, no agents, and a creating session that is live or not. */
+const agentInsertAnswer =
+  (sessionLive: boolean) =>
+  (query: CompiledQuery): QueryResult<unknown> => {
+    if (query.sql.includes('from "identkit_accounts"')) return { rows: [{ status: "active" }] };
+    if (query.sql.includes('from "identkit_sessions"')) {
+      return { rows: sessionLive ? [{ id: "s1" }] : [] };
+    }
+    if (query.sql.includes("count(*)")) return { rows: [{ live: "0" }] };
+    if (query.sql.startsWith("insert")) return { rows: [{ id: "g1" }] };
+    return { rows: [] };
+  };
+
 describe("postgresql store without a database", () => {
   it("rule: markUsed treats a serialization failure or deadlock as a lost race", async () => {
     for (const code of ["40001", "40P01"]) {
@@ -93,6 +110,61 @@ describe("postgresql store without a database", () => {
     await expect(tokens.markUsed("t1", new Date(), new Date())).rejects.toThrow("sqlstate 57P01");
     const won = scriptedStore(() => ({ rows: [{ id: "t1" }] }));
     expect(await won.tokens.markUsed("t1", new Date(), new Date())).toBe(true);
+  });
+
+  it("rule: agents.replaceDigest treats a serialization failure or deadlock as a lost race", async () => {
+    const next = { digest: "d2", digestAlgorithm: "hmac-sha256" as const };
+    for (const code of ["40001", "40P01"]) {
+      const { agents } = scriptedStore(() => sqlError(code));
+      expect(await agents.replaceDigest("g1", "a1", "d1", next), code).toBe(false);
+    }
+    const { agents } = scriptedStore(() => sqlError("57P01"));
+    await expect(agents.replaceDigest("g1", "a1", "d1", next)).rejects.toThrow("sqlstate 57P01");
+    const won = scriptedStore(() => ({ rows: [{ id: "g1" }] }));
+    expect(await won.agents.replaceDigest("g1", "a1", "d1", next)).toBe(true);
+  });
+
+  it("rule: agents.insert locks the live creating session in its transaction, before the insert", async () => {
+    const at = new Date();
+    const agent: AgentRecord = {
+      id: "g1",
+      accountId: "a1",
+      name: "n",
+      scopes: ["s"],
+      ref: null,
+      digest: "d",
+      digestAlgorithm: "hmac-sha256",
+      source: "created",
+      createdBySessionId: "s1",
+      createdAt: at,
+      expiresAt: at,
+      lastUsedAt: null,
+      revokedAt: null,
+      revokeReason: null,
+    };
+    const live = scriptedStore(agentInsertAnswer(true));
+    expect(await live.agents.insert(agent, { maxActive: 5, at })).toBe("inserted");
+    const read = live.steps.findIndex((s) => s.includes('from "identkit_sessions"'));
+    const insert = live.steps.findIndex((s) => s.startsWith('insert into "identkit_agents"'));
+    expect(live.steps[read]).toMatch(
+      /"id" = \$1 and "account_id" = \$2 and "revoked_at" is null and "absolute_expires_at" > \$3 for no key update$/,
+    );
+    expect(live.steps.indexOf("BEGIN")).toBeLessThan(read);
+    expect(read).toBeLessThan(insert);
+    expect(live.steps.at(-1)).toBe("COMMIT");
+
+    const ended = scriptedStore(agentInsertAnswer(false));
+    expect(await ended.agents.insert(agent, { maxActive: 5, at })).toBe("session_ended");
+    expect(ended.sqls.some((s) => s.startsWith("insert"))).toBe(false);
+    // An import names no session: no session read.
+    const imported = scriptedStore(agentInsertAnswer(false));
+    expect(
+      await imported.agents.insert(
+        { ...agent, source: "import", createdBySessionId: null },
+        { maxActive: 5, at },
+      ),
+    ).toBe("inserted");
+    expect(imported.sqls.some((s) => s.includes('from "identkit_sessions"'))).toBe(false);
   });
 
   it("rule: insert locks the account row FOR NO KEY UPDATE before the count", async () => {

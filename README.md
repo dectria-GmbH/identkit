@@ -80,8 +80,8 @@ const identkit = createIdentkit({
   audit: { emit: (event) => auditLog.write(event) },
 });
 
-// Route "request code"
-const requested = await identkit.emailSignIn.requestCode({ email });
+// Route "request code": answer `rate_limited` with HTTP 429
+const requested = await identkit.emailSignIn.requestCode({ email, clientKey: clientIp });
 // Route "verify code"
 const result = await identkit.emailSignIn.verifyCode({ flowId, code });
 if (result.status === "signed_in") setSessionCookie(result.token);
@@ -94,7 +94,14 @@ const session = await identkit.sessions.validate(tokenFromCookie);
 
 `createIdentkit(options)` returns these services:
 
-- `emailSignIn`: `requestCode({ email })`, `verifyCode({ flowId, code })`.
+- `emailSignIn`: `requestCode({ email, clientKey? })`, `verifyCode({ flowId, code })`,
+  `requestLink({ email, clientKey? })`, `inspectLink(token)`, `redeemLink({ token })`. See
+  "Sign-in links".
+- `invitations`: `create({ email, displayName?, ref?, limitKey? })`, `inspect(token)`,
+  `accept({ token })`, `acceptForSession({ sessionToken, token })`,
+  `resend(invitationId, { limitKey? })`, `revoke(invitationId)`, `get(invitationId)`,
+  `list({ ref?, email?, includeEnded?, limit? })`, `purge({ limit? })`. See "Invitations".
+- `sendLimits`: `purge({ limit? })`. See "Send limits".
 - `passkeys`: `startRegistration(grant)`, `finishRegistration(grant, response)`,
   `startSignIn()`, `finishSignIn(response)`, `startSecondFactor(pendingToken)`,
   `finishSecondFactor(pendingToken, response)`, `list(accountId)`, `remove(sessionToken, id)`,
@@ -111,8 +118,8 @@ const session = await identkit.sessions.validate(tokenFromCookie);
   `verify({ sessionToken, payloadHash, levels?, response })` or
   `verify({ sessionToken, payloadHash, levels?, approvalId, code })`.
 - `accounts`: `create({ email })`, `get(id)`, `findByEmail(email)`, `disable(id)` (also revokes
-  the account's sessions, device sessions included, and API tokens and ends its OAuth grants), `unlock(id)`,
-  `unlockAddress(email)`.
+  the account's sessions, device sessions included, API tokens and agents, and ends its OAuth
+  grants), `unlock(id)`, `unlockAddress(email)`.
 - `identityVerification`: `start({ accountId, returnUrl })`, `handleCallback(payload)`,
   `refresh(verificationId)`, `get(verificationId)`.
 - `oidc`: `begin({ provider, loginHint? })`, `finish({ transaction, params })`,
@@ -134,17 +141,23 @@ const session = await identkit.sessions.validate(tokenFromCookie);
   `validate(token)`, `challenge(token)`, `refresh({ token, proof? })`, `signOut(token)`,
   `list(accountId, { limit? })`, `revoke({ accountId, sessionId, by })`,
   `revokeAll(accountId, { exceptSessionId? })`. See "Device sessions".
+- `agents`: `create({ sessionToken, name, scopes, expiresInDays, ref?, id? })`,
+  `validate(token)`, `rotateToken({ sessionToken, agentId })`,
+  `list(accountId, { includeEnded?, limit? })`, `get(agentId)`,
+  `revoke({ accountId, agentId, by })`, `revokeAll(accountId, { by? })`, `import(input)`,
+  `purge({ limit? })`. See "Delegated agents".
 
-Administrative calls take bare ids and trust their caller. Expose them only to privileged code,
-or check ownership yourself before you pass client input: all of `accounts`,
-`passkeys.list`, `passkeys.revoke`, `passkeys.issueEnrollmentToken`,
-`passkeys.revokeEnrollmentTokens`, `totp.get`, `totp.revoke`,
-`totp.reseal`, `sessions.revokeById`,
-`sessions.revokeAll`, `identityVerification.start`, `identityVerification.refresh`,
-`identityVerification.get`, `oidc.importLink`, `oidc.listLinks`, `oidc.removeLink`, every
-`apiTokens` call except `verify`, and `oauth.listGrants`, `oauth.revokeGrant`, `oauth.revokeAll`,
-`oauth.getClient`, `oauth.deleteClient`, `oauth.importClient`, `oauth.importGrant`,
-`oauth.purge`, `jwt.sign`, and `devices.list`, `devices.revoke` and `devices.revokeAll`.
+Administrative calls take bare ids and trust their caller. Expose them only to privileged code, or
+check ownership yourself before you pass client input: all of `accounts`, `passkeys.list`,
+`passkeys.revoke`, `passkeys.issueEnrollmentToken`, `passkeys.revokeEnrollmentTokens`, `totp.get`,
+`totp.revoke`, `totp.reseal`, `sessions.revokeById`, `sessions.revokeAll`,
+`identityVerification.start`, `identityVerification.refresh`, `identityVerification.get`,
+`oidc.importLink`, `oidc.listLinks`, `oidc.removeLink`, every `apiTokens` call except `verify`, and
+`oauth.listGrants`, `oauth.revokeGrant`, `oauth.revokeAll`, `oauth.getClient`, `oauth.deleteClient`,
+`oauth.importClient`, `oauth.importGrant`, `oauth.purge`, `sendLimits.purge`, `jwt.sign`,
+`devices.list`, `devices.revoke` and `devices.revokeAll`, every `agents` call except `create`,
+`validate` and `rotateToken`, and every `invitations` call except `inspect`, `accept` and
+`acceptForSession`.
 
 Standalone functions: `checkApprovalEvidence({ evidence, verifier | hasher })`, `hashPayload(payload)`,
 `hashPayloadAsync(payload)`, `approvalChallenge(nonce, payloadHash, accountId)`,
@@ -153,6 +166,8 @@ Standalone functions: `checkApprovalEvidence({ evidence, verifier | hasher })`, 
 `microsoftProvider(options)`, `googleProvider(options)`, `oidcProvider(options)`,
 `createJwksCache()`, `parseBearerToken(header)`, `apiTokenOptionsSchema`, `oauthOptionsSchema`,
 `createWebCryptoJwtSigner(options)`, `jwtOptionsSchema`, `deviceOptionsSchema`,
+`agentOptionsSchema`, `sendLimitOptionsSchema`, `signInLinkOptionsSchema`,
+`invitationOptionsSchema`,
 `deviceProofInput(sessionId, challenge)` and the constants `DEVICE_PROOF_CONTEXT`,
 `MICROSOFT_CONSUMER_TENANT_ID`, `JWT_ALGORITHMS` and `RESERVED_JWT_CLAIMS`. Constant `TOTP_INTEROPERABLE_PARAMETERS`
 (`{ algorithm: "SHA1", digits: 6 }`).
@@ -177,7 +192,10 @@ Subpath `identkit/d1`: `createD1Store(db, options?)`, `migrateIdentkitD1(db)`, `
 `D1_DEFAULT_THROTTLE_RETRIES`, `D1ThrottleContentionError` and the types `D1DatabaseLike`,
 `D1StoreOptions`, `D1Migration`.
 
-Subpath `identkit/testing`: `createFakeClock`, `createRecordingMailSender`,
+Subpath `identkit/testing`: `createFakeClock`, `createRecordingMailSender({ defer? })` (it
+records code mails in `sent`, link mails in `links` and invitation mails in `invitations`; with
+`defer: true` it collects deferred tasks; `runDeferred()` runs them and `assertSettled()` throws
+if one has not run, so a test cannot pass with a mail that never went out),
 `createRecordingAuditSink`, `createFakeIdentityVerificationAdapter`,
 `createSoftwareAuthenticator`, `createTestSealer`, `generateTotpCode`, `generateTotpCodeAsync`,
 `createFakeOidcProvider`, `createOAuthTestClient` (registers a client and drives the
@@ -193,7 +211,7 @@ Passkey options and responses use the WebAuthn JSON forms, so a browser can pass
 The operator chooses the methods. identkit enforces the policy on every call; it does not store
 the policy or decide who may change it. Pass a function to apply policy changes at once.
 
-Every field is required; there is no default.
+Every field is required, except `signInMailRecipients`, whose default is `any`.
 
 | Field                        | Values                                         | Effect                                                                                                                                                                                     |
 | ---------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -202,7 +220,25 @@ Every field is required; there is no default.
 | `secondFactorMethods`        | `passkey`, `totp` (one or both)                | Methods that may complete the pending state.                                                                                                                                               |
 | `stepUpMethods`              | `email_otp`, `passkey`, `totp`                 | Methods that may satisfy a step-up. `requireStepUp` can narrow the list, never widen it.                                                                                                   |
 | `approvalEvidenceLevels`     | `signature`, `code-confirmation` (one or both) | Approval evidence levels accepted, exactly as listed. `["signature"]` refuses code confirmations; a code-only list refuses signatures. A call can narrow it with `levels`, never widen it. |
-| `createAccountOnFirstSignIn` | `true`, `false`                                | If false, an e-mail code sign-in for an unknown address fails like a wrong code.                                                                                                           |
+| `createAccountOnFirstSignIn` | `true`, `false`                                | If false, an e-mail sign-in for an address without an account fails like a wrong code, unless the address has an open invitation.                                                          |
+| `signInMailRecipients`       | `any`, `known`                                 | `any` (default): a sign-in code or link goes to every valid address. `known`: only to an active account or to an invited address without one. The answer is the same.                      |
+
+Recipients of sign-in codes and links:
+
+- With `known`, a mail goes to an active account, or to an address without an account that has
+  an open invitation. A disabled account gets none, also with an open invitation. Every other
+  request still answers `sent`, runs the same store calls and records one audit event
+  (`otp.send_refused` with reason `not_eligible`). The flow it stores has the digest of a random
+  256-bit value, so no code or link verifies it.
+- With `known`, `createAccountOnFirstSignIn: true` creates no account for an address without an
+  account and without an open invitation: such an address never gets a mail. identkit accepts
+  the combination.
+- Without `mail.defer`, an eligible request waits for your mail provider and an ineligible one
+  does not, so the response time shows whether a mail went out. Use `known` with `mail.defer`
+  (see "Operator duties"), or with a sender that only queues the mail and returns.
+- The policy is the place for this, not an option: a policy function can switch it at once, for
+  example during a mail-bombing attack. Step-up codes are not affected; they go to the account
+  of a live session.
 
 Second factor after an e-mail code:
 
@@ -232,9 +268,10 @@ step-up: `sessions.requireStepUp(token, { methods: ["passkey"] })`.
 
 ## Configuration
 
-Every time and limit value is required configuration. identkit has no hidden defaults. The
-example values below are what the tests use. Values marked "assumption" are not confirmed by a
-standard or an owner decision; choose your own from your risk analysis.
+Every time and limit value is required configuration. identkit has no hidden defaults; the
+option `sendLimits` is the only option that is on when you do not pass it (see "Send limits"
+below). The example values below are what the tests use. Values marked "assumption" are not
+confirmed by a standard or an owner decision; choose your own from your risk analysis.
 
 | Setting                                          | Example | Bounds enforced                          | Source                                                                                                                                                                    |
 | ------------------------------------------------ | ------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -293,13 +330,42 @@ or `code-confirmation` in `approvalEvidenceLevels`). With a policy object, a mis
 `webauthn` also needs `rpId` (your host name), `rpName` and `origins` (full origins, https only,
 plain http only for `localhost`).
 
+### Send limits
+
+The option `createIdentkit({ sendLimits })` limits sign-in mails per client. Unlike the values
+above it has a default, so a deployment cannot forget it.
+
+- `sendLimits.perClient`: default `{ max: 30, windowSeconds: 900 }` (an assumption). Bounds:
+  `max` 1 to 10000, `windowSeconds` 60 to 86400. `null` turns the limit off.
+- `perClient` applies only when the call passes a `clientKey` to `emailSignIn.requestCode` or
+  `requestLink`; codes and links share one budget. The request after `max` in one window
+  answers `{ status: "rate_limited", retryAfterSeconds }`, before identkit reads or writes
+  anything for the address, so the answer is the same for every address. Answer it with
+  HTTP 429. The result type `RequestSignInCodeResult` adds this member, so an exhaustive
+  `switch` over `status` stops compiling. The store keeps a keyed hash of the `clientKey`, never
+  the key itself.
+- Everyone behind one address shares one budget: an office behind NAT, a carrier-grade NAT, or
+  every request if your proxy's IP reaches identkit instead of the client's. Pass the client IP
+  from a header that your own proxy sets, and the IPv6 /64, not the full address. Fixed windows
+  allow up to twice `max` across a window edge.
+- identkit offers no deployment-wide limit on sign-in mails. A limit that refuses requests locks
+  out every user once someone fills it; a limit that drops mails silently tells an attacker who
+  counts the mails to their own account which addresses can receive one. Your mail provider's
+  sending quota is the cost ceiling: alert on it.
+- Step-up codes are not counted: they need a live session of the account, and the per-address
+  cooldown and lockout apply.
+- Call `sendLimits.purge({ limit? })` on a schedule. It deletes counters whose window started
+  more than one day ago (a window is at most one day, so it never resets a running one), at most
+  `limit` rows (default 1000, at most 10000), and returns how many.
+
 ## How the rules work
 
 E-mail codes:
 
-- The request path never reads account data. A known and an unknown address get the same
-  answer and the same work: a code goes to both. An account is created or found only after a
-  correct code.
+- With `signInMailRecipients: "any"` (the default), the request path never reads account data.
+  With `known`, it reads the account of every address in the same way. A known and an unknown
+  address get the same answer and the same store calls; with `any` a code goes to both, with
+  `known` only to an active account. An account is created or found only after a correct code.
 - A code is stored as an HMAC over the flow id, purpose, address, session and code. It works
   once, for the flow that requested it, until it expires. Attempts are counted before the
   comparison, so concurrent guesses cannot exceed the limit. After the limit the flow locks.
@@ -332,16 +398,17 @@ E-mail codes:
   address (sign-in and step-up) and, for `unlock`, of the account's TOTP. It writes the audit
   event `lockout.released` before it clears anything, so a lock is never lifted without the
   event; if the call throws, some locks may be lifted and others not, so call it again. Restrict
-  it to an operator role: whoever can call it can guess without limit. A passkey sign-in is not
-  affected by the e-mail or TOTP locks.
+  it to an operator role: whoever can call it can guess without limit. A passkey sign-in and a
+  sign-in link are not affected by the e-mail or TOTP locks (see "Sign-in links").
 - A person who can request codes for an address can trigger a lock: it trades a denial of
   service for brute-force protection. Escalation makes the brute-force bound stronger and a
   lasting lockout cheaper: once the consecutive limit is reached, two attempts at the end of
   each lock keep the address locked. Set `maxLockSeconds` equal to `lockSeconds` to turn
   escalation off; the consecutive limit still applies.
-- identkit limits per address only. Add rate limits per client and in total in your HTTP layer:
-  an attacker who guesses against many addresses at once is not limited by the per-address
-  count.
+- identkit limits guesses per address, and sign-in mails per client when you pass a `clientKey`
+  (see "Send limits"). Add rate limits per client and in total for the verify routes in your
+  HTTP layer: an attacker who guesses against many addresses at once is not limited by the
+  per-address count.
 - A new code for the same address and purpose supersedes the previous one. The resend cooldown
   applies per address and purpose. Both apply to every address, so they reveal no account, but a
   `cooldown` answer shows that someone requested a code for the address in the last seconds. The
@@ -376,9 +443,9 @@ Sessions:
   (see below). Some calls cannot be repeated (a finished
   passkey registration or TOTP enrolment, a `totp.remove` whose factor is gone), so re-run the
   hook with `sessions.revokeAll(error.accountId, error.revokeAllOptions)`. One exception: if
-  the error's `tokenRevocationError` or `grantRevocationError` is set (only `accounts.disable`
-  sets them), call `accounts.disable` again instead; it also runs the hook again (see "Personal
-  API tokens").
+  the error's `tokenRevocationError`, `grantRevocationError` or `agentRevocationError` is set
+  (only `accounts.disable` sets them), call `accounts.disable` again instead; it also runs the
+  hook again (see "Personal API tokens").
   `revokeAll` is idempotent and calls the hook also when no session was live. Make the hook
   idempotent too. On such a re-run `revokedSessionIds` is empty, because the sessions are already
   revoked: do not depend on it to find the sessions to end.
@@ -451,10 +518,11 @@ Passkeys:
   `OperationRolledBackError`). A crash in between leaves an unusable pending row.
 - If the store fails on both deletes of that passkey, identkit tries twice to disable the
   account, ends all its sessions and throws: the passkey may still be active without a valid
-  grant. The disable, as `accounts.disable`, also revokes the account's API tokens and ends its
-  OAuth grants. The audit event `passkey.registration_failed` says
+  grant. The disable, as `accounts.disable`, also revokes the account's API tokens and agents
+  and ends its OAuth grants. The audit event `passkey.registration_failed` says
   `cleanup_failed_account_disabled` (with an `account.disabled` event, an `api_token.revoked`
-  event per token and an `oauth.grant_ended` event per grant) or, if the disable failed too,
+  event per token, an `oauth.grant_ended` event per grant and an `agent.revoked` event per
+  agent) or, if the disable failed too,
   `cleanup_failed_disable_failed`. In the second case the account may still be active, so the
   passkey can sign in, or its API tokens or OAuth grants may not be ended;
   `finishRegistration` then throws `PasskeyCleanupError`, which names the account and the
@@ -494,10 +562,11 @@ TOTP:
   and then lost its reply. If the store fails on every delete (two tries, then a delete of all
   the account's factors), identkit tries twice to disable the account, ends all its sessions
   and throws: the factor may still be active, and someone without the grant may know its
-  secret. The disable, as `accounts.disable`, also revokes the account's API tokens and ends its
-  OAuth grants. The audit event `totp.enrolment_failed` says `cleanup_failed_account_disabled`
-  (with an `account.disabled` event, an `api_token.revoked` event per token and an
-  `oauth.grant_ended` event per grant) or, if the disable failed too,
+  secret. The disable, as `accounts.disable`, also revokes the account's API tokens and agents
+  and ends its OAuth grants. The audit event `totp.enrolment_failed` says
+  `cleanup_failed_account_disabled` (with an `account.disabled` event, an `api_token.revoked`
+  event per token, an `oauth.grant_ended` event per grant and an `agent.revoked` event per
+  agent) or, if the disable failed too,
   `cleanup_failed_disable_failed`: the account may still be active, or its API tokens or OAuth
   grants may not be ended. On the error paths no enrolment grant may have been lost; the account
   is disabled all the same. An operator removes the factor with `totp.revoke(accountId)` and
@@ -615,6 +684,228 @@ One account per person:
 - A verification reads `verified` only after the person is linked. If the link fails, it reads
   `pending` and the next `refresh` completes it. Such a verification does not time out: it waits
   for the vendor to report success again.
+
+## Sign-in links
+
+A sign-in link is a single-use alternative to the 6-digit code. Turn it on with the option
+`signInLinks` and give the mail sender `sendSignInLink`:
+
+```ts
+const identkit = createIdentkit({
+  ...options,
+  signInLinks: { ttlSeconds: 600 }, // 60 to 600, default 600
+  mail: { ...mailSender, sendSignInLink: (message) => mailLink(message) },
+});
+```
+
+`createIdentkit` throws `NotConfiguredError("mail.sendSignInLink")` if the sender lacks the
+method, and `InvalidArgumentError` for invalid options. Without the option, `requestLink`,
+`inspectLink` and `redeemLink` throw `NotConfiguredError("signInLinks")`.
+
+- `signInLinks.ttlSeconds`: default 600, bounds 60 to 600. Upper bound: OWASP ASVS 5.0.0 6.5.5
+  (out-of-band secrets at most 10 minutes, as codes). Value: assumption at the bound.
+
+Route pattern:
+
+1. `requestLink({ email, clientKey? })` answers `sent`, `cooldown` or `rate_limited`, like
+   `requestCode`. It returns no token and no flow id: only the mailbox gets the link.
+2. Your sender builds the link with the token in the URL fragment
+   (`https://app.example/sign-in/link#<token>`), so the token is not sent to a server, not logged
+   and not in a `Referer` header.
+3. The GET of that page renders a page with a button. Its script reads the fragment, removes it
+   with `history.replaceState`, and may call your route for `inspectLink(token)` to show "Sign in
+   as person@example.org?". Serve the page with `Referrer-Policy: no-referrer`.
+4. The button sends the token in a POST body to your route, which calls `redeemLink({ token })`
+   and sets the session cookie. Never redeem on the GET and never submit the form
+   automatically.
+
+Send the token to the `inspectLink` and `redeemLink` routes in a POST body or a header, never in
+a query string: servers, proxies and browsers log URLs.
+
+`inspectLink` reads only: it never consumes the link and writes nothing. It answers `valid` with
+the address and `expiresAt`, or `invalid`. If the policy does not allow `email_otp`, it throws
+`MethodNotAllowedError`, as `redeemLink` does. Show the address, so a person who got a link from an
+attacker sees whose account it signs in to.
+
+`redeemLink` answers like `verifyCode`: `signed_in`, `second_factor_required`,
+`second_factor_unavailable`, or `{ status: "failed", reason: "invalid" | "expired" }`. A link
+works once. The session records an `email_otp` step-up, as after a code. A disabled account, or
+an unknown address when no account may be created, answers `failed` with reason `invalid`.
+
+The device that calls `redeemLink` gets the session. A link opened on another device signs in
+that device, not the one that asked for it: identkit has no mode that signs in the waiting
+device (see "Not built").
+
+Mail scanners: a scanner that only fetches the page changes nothing. A scanner that runs scripts
+and clicks the button redeems the link, and the scanner's client gets a live session for the
+account, or a pending second-factor step if the account has one, as with an invitation. The
+person then requests a new link.
+
+Rules that differ from codes:
+
+- The address lock applies to codes only. A 6-digit code can be guessed, a 256-bit link cannot,
+  and a lock on links would let anyone who types wrong codes for an address also block its
+  links. `accounts.unlock` has nothing to reset for links.
+- The resend cooldown is shared: one sign-in mail per address and cooldown, code or link. A new
+  link ends the earlier open link of the address, and a new code the earlier code. A link does
+  not end a code and a code does not end a link, so after a cooldown both can be open; each
+  works once.
+- `sendLimits.perClient` counts codes and links together.
+- The recipient policy `signInMailRecipients` applies to links as to codes.
+- A wrong secret writes nothing, so someone who knows a link id (the `flowId` of its audit
+  events) cannot end the link. Limit the `redeemLink` route in your HTTP layer like every verify
+  route.
+
+Device apps: pass the session token from `redeemLink` to `devices.create`. With
+`endSourceSession` (the default) that call ends the interactive session.
+
+A disabled account cannot redeem a link. `sessions.revokeAll` does not end open links: a link
+lives at most `signInLinks.ttlSeconds` and goes to the account's mailbox, and whoever controls
+the mailbox can request a new one anyway.
+
+Rolling deploy: a release without sign-in links fails a request that reads a link row. Deploy
+this release to every instance before you set `signInLinks`.
+
+## Invitations
+
+`identkit.invitations` invites a person by e-mail. identkit stores the invitation, mails its link
+through `mail.sendInvitation`, and creates the account when the person accepts. An invited person
+has no account before that: the invitation is the only state.
+
+```ts
+const identkit = createIdentkit({
+  ...options, // a store with invitations: the memory, PostgreSQL and D1 stores have it
+  invitations: { existingAccounts: "sign_in_required", onAccepted: grantMembership },
+  mail: {
+    ...mailSender,
+    sendInvitation: (message) => mailInvitation(message),
+  },
+});
+
+// Route "invite": an administrator, or a member you allow to invite.
+const created = await identkit.invitations.create({
+  email: "person@example.org",
+  displayName: "Person", // optional, shown in the mail and on the accept page
+  ref: teamId, // optional: your own grouping, for example a team
+  limitKey: inviterId, // optional: your id of the inviter, for the per-inviter limit
+});
+```
+
+`createIdentkit` throws `NotConfiguredError("store.invitations")` for a store without
+`invitations`, `NotConfiguredError("mail.sendInvitation")` for a sender without the method, and
+`InvalidArgumentError` for invalid options. Without the option, every `identkit.invitations` call
+throws `NotConfiguredError`.
+
+- `invitations.ttlSeconds`: lifetime of an invitation and of each resent link. Default 7 days,
+  bounds 1 hour to 30 days. Assumption.
+- `invitations.existingAccounts`: `refuse` (default) or `sign_in_required`; see below.
+- `invitations.resendCooldownSeconds`: seconds between two mails of one invitation. Default 60,
+  bounds 1 to 3600. Assumption.
+- `invitations.retentionDays`: `purge` deletes invitations accepted, ended or expired this many
+  days ago. Default 30, bounds 1 to 3650. Assumption.
+- `invitations.onAccepted`: optional hook; without it, read `invitations.get`.
+
+`create` answers `created`, `account_exists` (with `existingAccounts: "refuse"` and an account
+for the address), `already_open` (an open invitation for this address and `ref` exists; use
+`resend`) or `rate_limited`. If the mail throws, the call throws and the invitation stays open;
+`resend` sends it after the cooldown. If the open invitation of the address changes twice during
+the call, it throws `InvitationChangedError` (code `invitation_changed`) and creates nothing;
+call `create` again. The failed call still counts against the invitation limits.
+
+`existingAccounts` decides only what `create` does with an address that has an account:
+`refuse` answers `account_exists`; `sign_in_required` creates the invitation, and its `accept`
+answers `sign_in_required`.
+
+If people who are not administrators can invite, set `existingAccounts: "sign_in_required"`.
+Every address then takes the same path: an invitation and a mail. With `refuse`, the invite form
+tells the inviter who has an account. Mapping `account_exists` to the `created` answer hides the
+status but not the time: `account_exists` stores nothing and sends no mail, so it answers
+faster.
+
+Route pattern for the link:
+
+1. Your sender puts the token into the URL fragment (`https://app.example/invitation#<token>`).
+   The page removes it with `history.replaceState`, is served with `Referrer-Policy:
+no-referrer`, and may call `invitations.inspect(token)` to show who is invited and when the
+   invitation ends. `inspect` reads only. Its `invitationId` is for display and support: no call
+   accepts an invitation by its id.
+2. A button sends the token in a POST body to your route, which calls
+   `invitations.accept({ token })`. Never accept on the GET and never submit automatically.
+
+`accept` handles the invitation of this token and only that one:
+
+- No account for the address: identkit creates the account, marks the invitation accepted,
+  records `invitation.accepted`, runs `onAccepted`, and then signs the person in (`signed_in`,
+  `second_factor_required` or `second_factor_unavailable`). The session records no step-up. If
+  the policy does not allow `email_otp`, it answers `accepted` without a session; onboard the
+  account with a passkey enrollment token.
+- An active account holds the address: identkit writes nothing and answers
+  `sign_in_required`. Keep the token, sign the person in as usual, then accept with
+  `acceptForSession`.
+- A disabled account: the invitation ends, and the answer is `failed` with reason `invalid`.
+- A wrong, used or ended token answers `failed` with reason `invalid`; an expired one `expired`.
+  A second submit of the same token answers `invalid`; the person then signs in.
+
+`acceptForSession({ sessionToken, token })` accepts for a signed-in person whose account holds
+the invitation's address. It creates no session. It answers `accepted` (also for a second
+submit by the same account), `no_session` (no live interactive session, or the account is not
+active), or `failed` (`invalid` for a wrong token or another address, `expired`).
+
+The consent step is yours:
+
+- Keep the invitation token from the URL fragment across the sign-in, and never accept an
+  invitation from an id in a URL or a query parameter. Store the token in `localStorage` with an
+  expiry (delete it after use or at the invitation's `expiresAt`), or in server-side state of the
+  not-yet-signed-in visit. `sessionStorage` is not enough: a sign-in link opens a new tab.
+- After the sign-in, show the invitation again (who invites, to what) and call
+  `acceptForSession` only when the person clicks to accept. Never call it automatically after a
+  sign-in: that undoes the consent step. A person who is already signed in when they open the
+  invitation link accepts on the same page, with `acceptForSession`.
+- Call `acceptForSession` only from a POST route with your CSRF protection: it acts on the
+  session of the browser that sends it.
+
+`onAccepted({ invitation, account, accountCreated })` runs once per invitation, in the call that
+won, after the event `invitation.accepted`. It runs before the sign-in, so a role it grants
+counts in `isPrivilegedAccount`. If it throws, the call throws `InvitationHookError` (code
+`invitation_hook_failed`, with `accountId`, `invitationId` and `cause`). Any other error after the
+accept is stored reaches the caller unchanged. In every case the account and the acceptance stand
+and the call returns no session. What ran depends on where the error came from:
+
+- The audit sink refused `account.created` or `invitation.accepted`: `onAccepted` did not run.
+  Run your logic from `invitations.get(id)`.
+- `onAccepted` threw: run your logic again from `invitations.get(id)`.
+- The policy source or the sign-in of the new account failed (`accept` only): `onAccepted` ran.
+  Ask the person to sign in. A retry of `accept` answers `failed`.
+
+An account is created at the first e-mail sign-in (code or link) if `createAccountOnFirstSignIn`
+is true or the address has an open invitation. The sign-in accepts no invitation: the person
+accepts each one with its link or with `invitations.acceptForSession`.
+
+Why `accept` writes nothing for an existing account: an invitation lives for days, and a mail
+scanner that runs scripts may click the button. A session or an acceptance from that click would
+make the invitation a multi-day credential. For an address without an account, a scanner that
+opens the invitation and clicks the button creates the account and accepts the invitation; the
+session goes to the scanner's client, as with a sign-in link. The invitation then has the effect
+the inviter asked for. The person signs in with a code or a link.
+
+Administration: `resend(invitationId, { limitKey? })` mails a new link with a new lifetime; the
+old link stops working. It answers `sent`, `not_open`, `cooldown` or `rate_limited`. `revoke`,
+`get`, `list({ ref?, email?, includeEnded?, limit? })` and `purge({ limit? })` complete the set.
+When an inviter loses the right to invite, revoke the open invitations you created for them
+(keep the invitation ids by inviter).
+
+Send limits for invitation mails (`create` and `resend`), in the option `sendLimits`. Each is a
+fixed window like `perClient`; `null` turns it off. The values are assumptions.
+
+| Option                   | Default        | Applies to                              |
+| ------------------------ | -------------- | --------------------------------------- |
+| `invitationsPerLimitKey` | 50 per 3600 s  | calls that pass a `limitKey`            |
+| `invitationsPerRef`      | 200 per 3600 s | invitations with a `ref`                |
+| `invitationsCap`         | `null` (off)   | every invitation mail of the deployment |
+
+The limits count before the account read and before the invitation is stored, so an
+`account_exists` or `already_open` answer uses budget too, and the limit also caps probing for
+accounts. They need the store member `windowCounts`, as `perClient` does.
 
 ## External sign-in (OpenID Connect)
 
@@ -1408,16 +1699,19 @@ Calls:
   device session token (see "Device sessions"), checked as `devices.validate` checks it, and
   needs the option `devices` (without it `issue` throws `NotConfiguredError`). It refuses
   `no_source` (unknown, revoked or expired source; a source of a disabled account counts as
-  revoked) and `source_not_allowed` (the audience does not list the kind in `sources`). The kind
-  `agent` is part of the type for a later release; if the audience lists it, `issue` throws
-  `NotConfiguredError` and mints nothing. Reading an interactive session does not count as
-  activity: it does not extend the idle timeout; a device token counts as used, as at
-  `devices.validate`. `claims` may be a function; it runs after the source check and receives a
-  copy of the source (`kind`, `accountId`, `sessionId`, `device` with `id` and `platform` for a
-  device source, `expiresAt`), so a claim can name only the source's own session or device. A
-  change to that copy does not change the token's `exp`. If the function awaits I/O, a revoke
-  during that wait still gets a token; that is the same exposure as a revoke one second after
-  `issue`.
+  revoked) and `source_not_allowed` (the audience does not list the kind in `sources`). `"agent"`
+  is an agent token (see "Delegated agents"), checked as `agents.validate` checks it (a refused
+  agent is `no_source`), and needs the option `agents` (without it `issue` throws
+  `NotConfiguredError` and mints nothing). An agent token mints `sub` (the principal),
+  `act: { sub: <agent id> }` and `agent_token_binding`, without `sid`. Reading an interactive
+  session does not count as activity: it does not extend the idle timeout; a device token counts
+  as used, as at `devices.validate`, and an agent token as at `agents.validate`. `claims` may be
+  a function; it runs after the source check and receives a copy of the source (`kind`,
+  `accountId`, `sessionId`, `device` with `id` and `platform` for a device source, `agent` with
+  `id`, the scopes still in `allowedScopes` and `ref` for an agent source, `expiresAt`), so a
+  claim can name only the source's own session or device. A change to that copy does not change
+  the token's `exp`. If the function awaits I/O, a revoke during that wait still gets a token;
+  that is the same exposure as a revoke one second after `issue`.
 - `sign({ audience, subject, expiresNotAfter?, ttlSeconds?, claims? })` is administrative: it signs
   for a bare subject (`accountId`, and optional `sessionId` and `agentId` of your own system) and
   trusts its caller, like `apiTokens.create`. Authenticate the subject yourself first. The audience
@@ -1432,9 +1726,13 @@ The token:
 
 - Header: `alg` (`EdDSA` or `ES256`), `typ` (the audience's, default `JWT`) and `kid`.
 - Claims: `iss`, `sub` (the account id), `aud` (the audience), `iat`, `exp`, `jti` (16 random
-  bytes), `sid` (the session or device session id) and, from `sign` with an `agentId`, `act: { sub }` (RFC 8693,
-  section 4.1). Your custom claims come first; a custom claim named `iss`, `sub`, `aud`, `exp`,
-  `nbf`, `iat`, `jti`, `sid`, `act` or `cnf` throws `InvalidArgumentError`, and so does a member
+  bytes), `sid` (the session or device session id) and, for an agent source or from `sign` with
+  an `agentId`, `act: { sub }` (RFC 8693, section 4.1). A token from an agent source also has
+  `agent_token_binding`: 32 hex characters of a keyed digest (purpose `agent-jwt-binding`) of
+  the agent's current token digest. It reveals nothing about the token; `verify` with
+  `checkSource` compares it, so a rotation ends the tokens of the old agent token. Your custom
+  claims come first; a custom claim named `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`, `sid`,
+  `act`, `cnf` or `agent_token_binding` throws `InvalidArgumentError`, and so does a member
   named `__proto__` at any depth.
 - `jti` is the token's identity: key a deny list, a replay cache or a log on `jti`, not on the
   token string. `verify` refuses a non-canonical base64url form of a token, but other verifiers
@@ -1493,7 +1791,7 @@ DER), `publicKeys()` returns the public JWKs. identkit publishes only the public
 `publicKeys()` returns. identkit calls `publicKeys()` on every `verify` and every `jwks()`, so it
 must be cheap: cache the list in your implementation, do not call the key service each time.
 `createWebCryptoJwtSigner` builds its list once. `jwks()` throws if a returned key is not a
-public key of its `alg` (for example an `x` that is not 32 bytes).
+public key of its `alg` (for example an `x` that is not 32 bytes or not canonical base64url).
 
 ### Key rotation
 
@@ -1520,7 +1818,8 @@ same rules. `verify`:
   as secret, and an algorithm swap are refused (`bad_signature` or `malformed`). It reads and
   imports only the key named by `kid`; if that key is listed twice or is not a valid public key,
   it refuses `unknown_key`. A signer bug in the active key therefore shows as `unknown_key` on
-  every `verify` and as a throw in `jwks()`. It keeps up to 64 imported keys per identkit instance;
+  every `verify` of a token it signed and as a throw in `jwks()`. It keeps up to 64 imported
+  keys per identkit instance;
 - refuses a segment that is not canonical base64url (padding, `+` or `/`, or set unused bits) as
   `malformed`, so one token has one string;
 - refuses a header with `crit` (`malformed`), an unknown `kid` (`unknown_key`), a wrong signature
@@ -1535,18 +1834,26 @@ expired: at most the audience's `maxTtlSeconds` plus `clockSkewSeconds` later (3
 the defaults; 360 seconds for a token of the default lifetime). "A token never outlives its
 source" holds for `exp`; `verify` accepts it up to `clockSkewSeconds` after that. New tokens are
 refused at once. With `checkSource: true`, `verify` reads the session or device session named by
-`sid` (or, for a
-token without `sid`, the account named by `sub`) and refuses `source_ended` if it is no longer
-live; that costs a store read per call. `checkSource` reads `sid` as an identkit session or device
-session id: a
-token from `sign` with a `sessionId` of your own system always refuses with it. A token with
-`act` throws `NotConfiguredError` under `checkSource`, because delegated agents are not built.
+`sid` (or, for a token without `sid`, the account named by `sub`) and refuses `source_ended` if it
+is no longer live; that costs a store read per call. `checkSource` reads `sid` as an identkit
+session or device session id: a token from `sign` with a `sessionId` of your own system always
+refuses with it. A token with
+`act` also needs the agent named by `act.sub` to pass the checks of `agents.validate` (not
+revoked, not expired, account active, one stored scope still in `allowedScopes`, and no legacy
+digest while `acceptLegacyDigests` is off), to act for `sub`, and an `agent_token_binding` that
+matches the agent's current token, so a `rotateToken` ends the tokens minted from the old token.
+`checkSource` does not check custom claims again: any scopes that your claims function copied at
+issue stay in the token until it expires. If you need the current set, take the stored scopes from
+`agents.get` and keep only those still in the `allowedScopes` of the `agents` option.
+This needs the option `agents` (without it, `NotConfiguredError`). A token from `sign` with an
+`agentId` has no binding and always refuses, also if the id names a live identkit agent of the
+same account.
 
 ### Audit
 
 `jwt.issued` is recorded for every token from `issue` and `sign`, with `accountId`, `sessionId`
-(if any), `agentId` (if any), `audience`, `keyId`, `jwtId` and `method` (`session`, `device` or
-`subject`).
+(if any), `agentId` (if any), `audience`, `keyId`, `jwtId` and `method` (`session`, `device`,
+`agent` or `subject`).
 It never carries the token, its signature or the custom claims. By default it is strict: the
 event goes to the sink before the token is returned, and if the sink refuses it, the call throws
 the sink's error and no token leaves. With `auditIssued: "best_effort"`, a refused event goes to
@@ -1771,6 +2078,186 @@ Audit: `device_session.created` (`deviceId`, `method`: the key algorithm or `non
 session records `session.expired` with `deviceId`. Device events never carry a token, a challenge,
 a signature, the public key, the name or the platform.
 
+## Delegated agents
+
+`identkit.agents` gives an automated agent (a script, a service or an AI assistant) its own
+identity that acts for an account, the principal. An agent has a stable id, a name, opaque
+scopes, an optional reference to your own grant (`ref`) and its own bearer token. The principal
+creates it from a signed-in session with a fresh step-up; identkit checks the token on every
+request and returns the principal and the agent apart, so no code path can take an agent for
+its person.
+
+```ts
+const identkit = createIdentkit({
+  ...options, // a store with agents: the memory, PostgreSQL and D1 stores have it
+  agents: { prefix: "agt_", allowedScopes: ["jobs:read", "jobs:write"] },
+});
+
+// Route "register agent": the person is signed in and stepped up within stepUp.validitySeconds.
+const created = await identkit.agents.create({
+  sessionToken,
+  name: "Nightly sync",
+  scopes: ["jobs:read"],
+  expiresInDays: 30,
+  ref: grantId, // optional: your own grant behind the agent
+});
+if (created.status === "created") showOnce(created.token);
+
+// Every request with an agent token:
+const result = await identkit.agents.validate(bearerToken);
+if (result.status !== "valid") return new Response(null, { status: 401 });
+// result.principal.accountId, result.agent.id, result.scopes, result.ref
+```
+
+Without the option `agents`, every `identkit.agents` call throws `NotConfiguredError`.
+`createIdentkit` throws `NotConfiguredError` if the store has no `agents`, and
+`InvalidArgumentError` for an invalid option or a `prefix` that overlaps `apiTokens.prefix`, an
+OAuth prefix or `devices.prefix` (equal, or one starts the other).
+
+Options (configurable; the defaults are design choices, not values from a standard):
+
+| Option                    | Default  | Bounds                                                       |
+| ------------------------- | -------- | ------------------------------------------------------------ |
+| `prefix`                  | required | a letter, then letters, digits or `_`; at most 32 characters |
+| `allowedScopes`           | required | 1 or more, no repeats; each 1 to 128 visible ASCII, no space |
+| `maxExpiryDays`           | 30       | 1 to 365; `expiresInDays` is an integer from 1 to this       |
+| `maxActivePerAccount`     | 20       | 1 to 1000                                                    |
+| `stepUpMethods`           | policy's | narrows the policy's `stepUpMethods`, never widens them      |
+| `requireStepUp`           | `true`   | `false` only if you check a fresh step-up before the call    |
+| `admit`                   | none     | `(request) => boolean`, at `create` and `rotateToken` only   |
+| `lastUsedIntervalSeconds` | 3600     | 0 to 86400                                                   |
+| `acceptLegacyDigests`     | `false`  | see "Import"                                                 |
+| `retentionDays`           | 90       | 1 to 3650; see `purge`                                       |
+| `onAuditError`            | none     | a function; receives a refused `agent.used`                  |
+| `onStoreError`            | none     | a function; receives a failed `lastUsedAt` write             |
+
+The prefix has no default: a consumer that imports the tokens of an earlier system sets that
+system's prefix, so its tokens keep working.
+
+Why a module of its own and not an API token with a flag: `apiTokens.verify` keeps its answers,
+so a consumer that does not know agents cannot accept an agent token as its person by
+omission; the agent id stays when the token rotates, so your audit trail and your grant can
+refer to it; and the step-up at create, the cap and the revoke reasons differ.
+
+Calls:
+
+- `create({ sessionToken, name, scopes, expiresInDays, ref?, id? })` needs a live interactive
+  session of the principal with a step-up within `stepUp.validitySeconds` by a method of
+  `stepUpMethods` (`no_session`, `step_up_required`). identkit checks both itself, through the
+  same rules as `sessions.requireStepUp`. A device session or an agent token is no interactive
+  session. Then `admit`, then one guarded insert: the account must be active and hold fewer than
+  `maxActivePerAccount` live agents (`limit_reached`; every store checks it atomically, so
+  parallel creates never pass it), and the creating session must still be unrevoked and before
+  its absolute expiry (else `no_session`; checked in the same atomic step, see "Accounts and
+  sessions"). `id` is your own id (1 to 128 visible ASCII characters), for example to log a
+  decision before the effect (`id_taken` if it exists); default random. An id is unique over all
+  accounts, so generate it or put your own namespace in it; never take it from the client.
+  `ref` is 1 to 128 visible ASCII characters. `name` follows the API token name rule. Invalid input
+  throws `InvalidArgumentError`. The token comes back once; the store keeps only its HMAC
+  (purpose `agent-token`).
+- `validate(token)`: refuses a value of another format (`malformed`) before any digest or read.
+  Then one indexed read with the account status, and a compare in constant time against the
+  digest of the row's own algorithm. Refusals: `unknown`, `ambiguous` (one token stored twice by
+  imports), `revoked`, `expired`, `account_disabled` and `no_allowed_scope`. It returns the
+  stored scopes that `allowedScopes` still lists (fewer rights, never more), the `ref` and
+  `expiresAt`. It writes `lastUsedAt` and records `agent.used` at most once per
+  `lastUsedIntervalSeconds`, both best effort (see "Audit").
+- `rotateToken({ sessionToken, agentId })`: a new token for the same agent id, with the same
+  session and step-up rules as `create`, and `admit`. It is a compare-and-set on the current
+  token: of parallel rotations one answers `rotated`, the others `conflict`, and only the
+  winner's token works. Other answers: `not_found` (no such agent of this account), `ended`
+  (revoked or expired), `account_disabled` and `refused_by_policy`. A rotation of an imported
+  legacy digest stores the HMAC of the new token. A rotation also ends the JWTs minted from the
+  old token for `jwt.verify` with `checkSource`; without `checkSource` they stay valid until
+  their `exp` (see "JWT issuance"). After a leak, revoke the agent, or rotate and verify its
+  JWTs with `checkSource`.
+- Administrative, bare ids: `list(accountId, { includeEnded?, limit? })` (live agents, or all
+  with `includeEnded`, oldest first; `limit` 1 to 1000, default `maxActivePerAccount`),
+  `get(agentId)`, `revoke({ accountId, agentId, by })` (`by` is `principal` or `administrator`;
+  an account can end only its own agents) and `revokeAll(accountId, { by? })`.
+- `purge({ limit? })` deletes agents that ended (revoked or expired) at least `retentionDays`
+  ago, at most `limit` per call (1 to 10000, default 1000). Call it on a schedule, and again
+  while it deletes `limit` rows.
+
+Scopes and rights: identkit cannot know the principal's rights. It guarantees only that an
+agent's scopes are a subset of `allowedScopes`. Check in `admit` that the principal holds what
+it delegates, and intersect the agent's scopes (or your grant behind `ref`) with the
+principal's current rights on every decision, so an agent loses a right when its person does.
+
+Accounts and sessions:
+
+- `accounts.disable`, and a passkey or TOTP cleanup that disables the account, revoke every
+  agent of the account (reason `account_disabled`), also when the option `agents` is not set, if
+  the store has `agents`. `validate` refuses agents of an account that is not active, also one
+  that a parallel `create` stored after the revocation. The order in `disable`: API tokens,
+  OAuth grants, agents, then sessions. If the agent revocation throws, the sessions still end;
+  the error goes up by the rules under "Personal API tokens" (after the token and grant store
+  errors), and `AllSessionsRevokedHookError` carries it as `agentRevocationError`. Call
+  `accounts.disable` again until it succeeds.
+- `sessions.revokeAll` (sign-out everywhere) does not end agents, as it does not end API tokens
+  and OAuth grants, and `onAllSessionsRevoked` is not called for them. Call
+  `agents.revokeAll(accountId)` where a sign-out everywhere must also end agents, after
+  `sessions.revokeAll` or from `onAllSessionsRevoked`, never before it. In that order no
+  `create` in flight leaves a live agent: its insert checks the creating session in the same
+  atomic step, so it either finds the session revoked (`no_session`) or is stored before the
+  session revoke and then ended by `agents.revokeAll`. In the other order, a `create` can store
+  its agent between the two calls. A `rotateToken` in flight leaves no live agent in either
+  order: its compare-and-set matches only an unrevoked agent, so it lands before
+  `agents.revokeAll` (which then ends the agent) or answers `conflict`.
+- Ending the session that created an agent does not end the agent: an agent outlives the
+  session by design.
+
+Audit:
+
+- `agent.created` (`agentId`, `sessionId` of the creating session, `scopes`, `method`: the
+  step-up method, or `none` with `requireStepUp: false`), `agent.imported` (`agentId`, `scopes`,
+  `method`: the digest algorithm), `agent.token_rotated` (`agentId`, `sessionId`),
+  `agent.revoked` (`agentId`, `reason`: `revoked_by_principal`, `revoked_by_administrator`,
+  `revoked_all` or `account_disabled`; `method`: `by` of `revoke` and `revokeAll`) and
+  `agent.used` (`agentId`). Agent events never carry the token, its digest, the name or the
+  `ref`.
+- If the sink refuses `agent.created` or `agent.imported`, identkit deletes the new agent and
+  throws `OperationRolledBackError` (`hookFailed` false). If it refuses `agent.token_rotated`,
+  identkit writes the old token back (compare-and-set on the new one, which nobody holds) and
+  throws `OperationRolledBackError`; if that write fails, the store's error goes up and the
+  agent has a token nobody holds until the next rotation. If a concurrent rotation or revoke
+  changed the agent first, nothing is written back and the sink's error goes up: the old token
+  stays ended, and only the other rotation's token works. If it refuses `agent.revoked`, the
+  revocation stands and the sink's error goes up.
+- `agent.used` is best effort, as `api_token.used`: a refusal goes to `onAuditError` and
+  `validate` still answers `valid`. The `lastUsedAt` write is best effort too: a store error goes
+  to `onStoreError(error, { kind: "agent_last_used", agentId })`. Every other step of `validate`
+  fails closed on a store error.
+
+Import:
+
+- `import({ id, accountId, name, scopes, ref?, createdAt?, lastUsedAt?, expiresAt, token |
+sha256Digest })` records an agent of an earlier system and keeps its `id` (1 to 128 visible
+  ASCII characters), so ids that your logs name stay valid. `token` is the plaintext in the
+  configured format (prefix plus 43 base64url characters); identkit stores its HMAC.
+  `sha256Digest` is the unkeyed SHA-256 hex of the whole token and needs
+  `acceptLegacyDigests: true` (else `NotConfiguredError`). Dates follow the rules of
+  `apiTokens.import`; `expiresAt` is at most `maxExpiryDays` from now.
+- Results: `imported`, `already_imported` (the same id, account and token, live), `revoked` (it
+  stays revoked), `id_taken` (the id exists with another account or another token, for example
+  after a rotation), `digest_taken` (the token exists under another id or account), `expired`,
+  `limit_reached`, `no_account` and `account_disabled`. Imports count against
+  `maxActivePerAccount`; raise it for the migration if accounts hold more agents.
+- A legacy digest is weaker than the HMAC, as for API tokens. Rotate those tokens with
+  `rotateToken` (`list` marks them `legacyDigest: true`), then set `acceptLegacyDigests: false`.
+- `purge` deletes revoked rows after `retentionDays`. An import of the same agent after that
+  finds no row and imports it again. Finish the imports of an earlier system before its revoked
+  agents reach `retentionDays`, or keep `retentionDays` above the time you import.
+
+Deploy: apply PostgreSQL migration 0008 or D1 migration 0006 before this release, also if you do
+not use agents: `accounts.disable` revokes agents in every store that has `agents`, and the
+built-in stores all have it. The migration only adds a table, so the previous release runs on
+the new schema. But the previous release does not know agents: if you roll the code back,
+`accounts.disable` in that window revokes no agent. `validate` refuses those agents only while
+the account stays disabled: if an operator enables the account again in the store after the roll
+forward, they become valid again.
+After a rollback window, call `agents.revokeAll(accountId)` for every account disabled in it.
+
 ## Identity verification port
 
 Implement `IdentityVerificationAdapter` for a vendor: `start`, `parseCallback` (authenticate the
@@ -1783,10 +2270,11 @@ nobody. Without `callbackSecret` it signs callbacks with a random secret per ins
 ## Audit events
 
 identkit awaits `audit.emit` for every security-relevant event. If the sink throws, the call
-throws, but what identkit wrote before the event stands (two exceptions: `api_token.used` and
-`oauth.token_refreshed` are best effort, see "Personal API tokens" and "OAuth authorization
-server"; `jwt.issued` is best effort only if you choose it, see "JWT issuance"): a refused event undoes no revocation and
-no factor change (see Sessions; only `OperationRolledBackError` means that nothing took effect).
+throws, but what identkit wrote before the event stands (three exceptions: `api_token.used`,
+`oauth.token_refreshed` and `agent.used` are best effort, see "Personal API tokens", "OAuth
+authorization server" and "Delegated agents"; `jwt.issued` is best effort only if you choose
+it, see "JWT issuance"): a refused event undoes no revocation and no factor change (see
+Sessions; only `OperationRolledBackError` means that nothing took effect).
 `accounts.disable` records `account.disabled` only if the account was still active, so a retry
 does not record it twice; a refused `account.disabled` is then missing. Events carry ids and
 reasons, never a code, token, challenge, key, person key, TOTP secret, sealed secret,
@@ -1812,6 +2300,37 @@ option `jwt.auditIssued` is `best_effort` (see "JWT issuance"). The types `Audit
 Device session events carry `deviceId`, never a token, a challenge, a signature, the device's
 public key, its name or its platform: `device_session.created`, `device_session.refreshed` and
 `device_session.proof_failed` (see "Device sessions"). `AuditEvent` gains the field `deviceId`.
+
+Agent events carry `agentId`, never the token, its digest, the agent's name or its `ref`:
+`agent.created`, `agent.imported`, `agent.token_rotated`, `agent.revoked` and `agent.used` (see
+"Delegated agents"). `agent.used` is the third best-effort event: a refusal goes to
+`agents.onAuditError`, and `agents.validate` still answers `valid`. `AuditEvent.agentId`, added
+for `jwt.issued`, names the agent.
+
+E-mail code events carry `flowId` where a flow exists, `addressDigest` and `purpose`, never the
+code or the address: `otp.sent`, `otp.send_refused` (reason `locked`, `cooldown`, `client_limit`
+or `not_eligible`) and `otp.send_failed`. With `signInMailRecipients: "known"`, a sender error
+records `otp.send_failed` instead of `otp.sent`; with `mail.defer`, `otp.sent` means "accepted for
+delivery", and a sender error in the deferred task adds `otp.send_failed` later for the same
+flow. That event runs after the response: a sink error there is dropped. The reasons
+`client_limit` and `not_eligible` and the type `otp.send_failed` are new: an exhaustive `switch`
+stops compiling.
+
+Sign-in link events are the same `otp.*` events with `purpose: "sign_in_link"`; `flowId` is the
+link id. They never carry the token. `otp.verify_failed` reasons for links: `malformed_token`,
+`unknown_flow`, `flow_mismatch`, `wrong_token`, `expired`, `not_open`, `no_account` and
+`account_disabled`. `account.created` gains the reason `invitation`.
+
+Invitation events carry `invitationId` (a new `AuditEvent` field), never the token, its digest,
+the address, the display name or `ref`: `invitation.created` (with `addressDigest`),
+`invitation.sent` (reason `created` or `resent`), `invitation.send_refused` (reason `cooldown`,
+`limit_key_limit`, `ref_limit` or `invitations_limit`), `invitation.accepted` (with `accountId`
+and `method`: `invitation_link` or `session`), `invitation.accept_failed` (reason
+`malformed_token`, `unknown`, `wrong_token`, `not_open`, `expired`, `account_disabled`,
+`address_mismatch` or `race`) and `invitation.ended` (reason `revoked`, `account_disabled` or
+`replaced`). `accept` for an existing active account writes nothing and records no event. The
+types `AuditEventType` and `HashPurpose` and the reasons grow: an exhaustive `switch` stops
+compiling.
 
 ## Cookies
 
@@ -1922,6 +2441,56 @@ current token. `refresh` is compare-and-set on the current and previous digests 
 the same atomic step, retires one digest, which `findByAnyDigest` must find (`retired`) for the
 life of the session. A store without the member gets one revoke-all without a kind filter, so it
 ends every kind.
+
+Migration `0008_agents.sql` (D1: `0006_agents.sql`) adds the table `identkit_agents` and two
+indexes on `account_id` (one partial, for live agents). It changes nothing else, so the previous
+release runs on the new schema. Revoked agents stay until `agents.purge` deletes them; an account
+delete removes its agents. Upgrade note: apply it before you deploy this release, also if you do
+not use agents: `accounts.disable` revokes the agents of the account in every store that has
+`agents`, and the built-in stores all have it. Without the table, every `accounts.disable`
+disables the account, revokes its sessions and runs `onAllSessionsRevoked`, and then throws the
+database error, until the migration runs.
+
+Migration `0009_window_counts.sql` (D1: `0007_window_counts.sql`) adds the table
+`identkit_window_counts`: one row per counter key with its window start and count. Keys hold a
+keyed hash, never a client key in plain text. It changes nothing else, so the previous release
+runs on the new schema. Upgrade note: apply it before you deploy this release. The per-client
+limit is on by default, so without the table every `requestCode` with a `clientKey` throws the
+database error until the migration runs.
+
+A custom store needs the member `windowCounts` (`reserve`, `purge`) for the send limits. It is
+optional in the type; because `sendLimits.perClient` is on by default, `createIdentkit` throws
+`NotConfiguredError("store.windowCounts")` for a store without it, also if you never pass a
+`clientKey`, unless you set `sendLimits.perClient: null`. `reserve` takes keys in order and
+stops at the first key at its `max`: earlier keys keep their count. A key whose stored window is
+older starts again at 1. Each key is one atomic step.
+
+Migration `0010_invitations_and_sign_in_links.sql` (D1: `0008_invitations.sql`) adds the table
+`identkit_invitations` and, in PostgreSQL only, replaces the purpose CHECK of
+`identkit_otp_flows` with one that allows `sign_in_link`, as `NOT VALID`. Migration
+`0011_validate_otp_purpose.sql` (PostgreSQL only) validates that CHECK. They are two files
+because `migrateIdentkit` runs each file in one transaction: in one file, the lock of the
+`ALTER` would last through the full table scan of the validation. If you apply the SQL files
+with your own migration tool, run `0010` and `0011` in separate transactions. D1 has no CHECK
+on the purpose. The previous release runs on the new schema. Upgrade note: migrate first, then
+deploy, and set `signInLinks` only after every instance runs this release.
+
+A custom store must read and store the `OtpPurpose` value `sign_in_link`. It needs the member
+`invitations` (`insert`, `findById`, `listOpenByAddress`, `list`, `replaceToken`, `accept`,
+`insertInvitedAccount`, `end`, `purge`) to use invitations. It is optional in the type;
+`createIdentkit` throws `NotConfiguredError("store.invitations")` if the option `invitations` is
+set without it. `insert` refuses a second open invitation for the same address and `ref`;
+`replaceToken` and `accept` are compare-and-set steps on the token digest, and `accept` also
+requires an active account in the same step. `insertInvitedAccount` inserts the account and,
+when it gets an invitation, marks that invitation accepted, in one atomic step; without one, it
+inserts only if an open invitation of the address exists.
+
+A custom store needs the member `agents` (`insert`, `findByDigests`, `findById`,
+`listByAccount`, `markUsed`, `replaceDigest`, `revoke`, `revokeAllForAccount`, `delete`,
+`purge`) to use delegated agents. It is optional in the type; `createIdentkit` throws
+`NotConfiguredError("store.agents")` if the option `agents` is set without it. `insert` checks
+the account status and the live-agent cap atomically, `findByDigests` returns the account
+status from the same read, and `replaceDigest` is a compare-and-set on the current digest.
 
 A custom store needs the member `apiTokens` (`insert`, `findByDigests`, `listByAccount`,
 `markUsed`, `revoke`, `revokeAllForAccount`, `delete`) to use personal API tokens. It is
@@ -2050,9 +2619,13 @@ identkit leaves these to the consumer:
 - Purge old rows. identkit does not delete them (see "Storage"), revoked and expired API tokens
   included. The OAuth tables are the exception: call `oauth.purge()` on a schedule, for example
   daily; it deletes expired grants, codes and access tokens, old registration counts and unused
-  or idle clients, and records the ends. Each `passkeys.startSignIn` and
-  each `emailSignIn.requestCode` writes rows without authentication (a challenge; a flow, a send
-  gate and a mail), so without a scheduled job these tables grow with every call.
+  or idle clients, and records the ends. Call `agents.purge()` on a schedule too, if you use
+  agents; it deletes agents that ended `retentionDays` ago. Call `sendLimits.purge()` on a
+  schedule; it deletes old send counters. Call `invitations.purge()` on a schedule, if you use
+  invitations; it deletes invitations accepted, ended or expired `retentionDays` ago. Each
+  `passkeys.startSignIn` and each `emailSignIn.requestCode` or `requestLink` writes rows without
+  authentication (a challenge; a flow, a send gate and a mail, in both recipient modes), so
+  without a scheduled job these tables grow with every call.
 - Purge `identkit_throttles` only by this rule, or not at all. A deleted row resets the failure
   counts and the lock length of its address or account, and gives an attacker a fresh set of
   guesses. The rule deletes rows that are idle: their last window started and their last lock
@@ -2093,11 +2666,48 @@ identkit leaves these to the consumer:
   deadlock (SQLSTATE 40001 or 40P01) as a lost race: no write, no event, and `verify` still
   returns `valid`.
 
-- Limit unauthenticated calls in your HTTP layer: per client and in total, for `requestCode`,
-  `startSignIn`, every verify route, every route that calls `apiTokens.verify`, and the OAuth
-  token, revocation and authorization routes. identkit limits per address and per account
-  only, and for OAuth only registrations. Pass `addressKey` to `oauth.register` (for example the
+- Pass a `clientKey` to every `emailSignIn.requestCode` and `requestLink` (the client IP or its
+  IPv6 /64, see "Send limits"). identkit then limits sign-in mails per client; there is no total
+  limit, so alert on your mail provider's quota. Limit the other unauthenticated calls in your
+  HTTP layer, per client and in total: `startSignIn`, every verify route, every route that calls
+  `apiTokens.verify` or `agents.validate`, and the OAuth token, revocation and authorization
+  routes. identkit limits guesses per address and per account, sign-in mails per client, and
+  for OAuth only registrations. Pass `addressKey` to `oauth.register` (for example the
   IPv4 address or the IPv6 /64) so the per-address limit applies.
+- With `signInMailRecipients: "known"`, give the mail sender a `defer(task)`. identkit records
+  the audit event first, then calls `defer` once for every address and returns. Your `defer`
+  must keep the task and start it one macrotask after the handler returns: collect the tasks of
+  a request, then pass them to `ctx.waitUntil` behind `scheduler.wait(0)` in a Worker, or to
+  `setImmediate` in Node. A task that starts inside `defer` makes the response time show whether
+  a mail went out. The task never throws (a sender error becomes `otp.send_failed`) and sends at
+  most once. Tasks run in no fixed order, so a superseded code can arrive after the newer one
+  (only the newest works). A task that never runs, because the process ends first, loses the mail
+  without a trace; use a durable queue if that matters. In a Worker, collect the tasks of the
+  request, create identkit per request (it holds no state of its own), and pass the tasks to
+  `waitUntil` after the handler, also when it throws:
+
+  ```ts
+  export default {
+    async fetch(request, env, ctx) {
+      const tasks: (() => Promise<void>)[] = [];
+      const identkit = createIdentkit({
+        ...options(env),
+        mail: { ...mailSender(env), defer: (task) => void tasks.push(task) },
+      });
+      try {
+        return await handle(request, identkit);
+      } finally {
+        // Start the sends one macrotask later, so no synchronous sender work runs before the
+        // handler settles.
+        ctx.waitUntil(scheduler.wait(0).then(() => Promise.all(tasks.map((task) => task()))));
+      }
+    },
+  } satisfies ExportedHandler<Env>;
+  ```
+
+  identkit uses `defer` only in this mode. With `any`, the sender is awaited and its error goes
+  up, as before.
+
 - OAuth: set a static `issuer` (your public URL) in production, never one from the request.
   Cap request bodies before you read them. To move from an earlier system, import clients and
   grants before the switch, at low traffic (a re-run is safe), set `legacy.until` to the latest
@@ -2113,6 +2723,15 @@ identkit leaves these to the consumer:
   claims `email` and `xms_edov` to a Microsoft app registration if addresses should bind. Pass one
   `createJwksCache()` from module scope. Limit `oidc.begin` and the callback route in your HTTP
   layer like every unauthenticated route. Before a switch-over, import the existing links.
+- Invitations: expose `create`, `resend`, `revoke`, `get`, `list` and `purge` only to the people
+  you allow to invite, and pass their id as `limitKey`. Keep the token across the sign-in and
+  accept only on an explicit click (see "Invitations"); never accept from an id in a URL.
+- Sign-in links and invitations: serve the link pages with `Referrer-Policy: no-referrer`,
+  redeem and accept only from a POST, and limit those routes like every verify route.
+- Agents: check in `agents.admit` that the principal holds the scopes it delegates, and check
+  the principal's current rights on every agent request; identkit knows only `allowedScopes`.
+  Decide whether a sign-out everywhere ends agents, and call `agents.revokeAll` there if it
+  should. Apply the migration (PostgreSQL 0008, D1 0006) before you deploy.
 
 ## Development
 
@@ -2148,12 +2767,14 @@ After a change in `migrations-d1/`, run `pnpm generate:d1-migrations`. A test fa
   the client credentials and device grants, token exchange (RFC 8693) and client ID metadata
   documents. Sign-in through an external provider is built (see "External sign-in (OpenID
   Connect)").
-- Delegated access to provider APIs (refresh tokens for Microsoft Graph or Google APIs), SMS codes
-  and delegated agent identities.
+- Delegated access to provider APIs (refresh tokens for Microsoft Graph or Google APIs) and SMS
+  codes.
+- For delegated agents: an agent as the actor of an OAuth grant (an MCP client that acts as a
+  registered agent), a check of the principal's rights (identkit knows only `allowedScopes`;
+  use `admit` and your own check per request), and an end of agents on `sessions.revokeAll`.
 - For device sessions: a proof of possession per request (DPoP, RFC 9449), step-up and approvals
   from a device session, and a rule that binds a device id to its first account for good (only the
-  opt-in `exclusiveDeviceIds` check of live sessions is built). API token scopes are opaque strings, so a later grant for an
-  agent can narrow them.
+  opt-in `exclusiveDeviceIds` check of live sessions is built).
 - Replacing a legacy API token digest with the HMAC on use.
 - For sign-in through an external provider: OpenID Connect discovery, `private_key_jwt` client
   authentication, `form_post` response mode and the `iss` callback parameter (RFC 9207).
@@ -2165,6 +2786,18 @@ After a change in `migrations-d1/`, run `pnpm generate:d1-migrations`. A test fa
   account.
 - A rule that requires a second factor at step-up for privileged accounts: the hook applies to
   sign-in after an e-mail code only.
+- A deployment-wide limit on sign-in mails. A limit that refuses locks out every user once it is
+  full; a limit that drops mails silently tells an attacker who counts the mails to their own
+  account which addresses can receive one. Your mail provider's quota is the cost ceiling.
+- A send limit for step-up codes.
+- A sign-in link that signs in the device that requested it (the waiting device). It invites
+  cross-device phishing: an attacker starts the request with the victim's address and the
+  victim's click signs in the attacker's device.
+- An invitation link returned to the caller instead of mailed.
+- Accepting a pending invitation by its id from inside the app (a list of "your invitations").
+  If it is added later, it must show the inviter and `ref`, require an explicit click by the
+  signed-in person, and never take the id from a URL.
+- Invitations at the first OIDC sign-in.
 - Tests with real authenticator apps and real devices. The TOTP code is checked against the RFC
   test vectors and a software generator only.
 
