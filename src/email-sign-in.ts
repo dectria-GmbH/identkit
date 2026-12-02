@@ -6,6 +6,7 @@ import { NotConfiguredError } from "./errors.js";
 import { completeFirstFactor } from "./first-factor.js";
 import {
   assertMethodAllowed,
+  flowFields,
   type CodeFailure,
   type MailLimited,
   type OtpEngine,
@@ -114,6 +115,7 @@ export function createEmailSignIn(
       type: "otp.send_refused",
       addressDigest: await hasher.digest("address", email),
       purpose,
+      clientDigest: await hasher.digest("otp-client-key", clientKey),
       reason: "client_limit",
     });
     return { status: "rate_limited", retryAfterSeconds: limited.retryAfterSeconds };
@@ -131,9 +133,7 @@ export function createEmailSignIn(
       // Only the holder of a valid code or link reaches this point; the answer stays generic.
       await ctx.emit({
         type: "otp.verify_failed",
-        flowId: flow.id,
-        addressDigest: flow.addressDigest,
-        purpose: flow.purpose,
+        ...flowFields(flow),
         reason: found ? "account_disabled" : "no_account",
       });
       return { status: "failed", reason: "invalid" };

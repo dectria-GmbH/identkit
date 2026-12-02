@@ -663,3 +663,57 @@ describe("rule: no account enumeration", () => {
     expect(t.audit.ofType("otp.verify_failed")).toHaveLength(1);
   });
 });
+
+describe("audit: client digest", () => {
+  it("sign-in code events carry the keyed hash of the clientKey, never the key; step-up events none", async () => {
+    const t = setup({ sendLimits: { perClient: { max: 3, windowSeconds: 900 } } });
+    const email = "person@example.org";
+    const digest = await t.hasher.digest("otp-client-key", CLIENT);
+    const { flowId, code } = await t.codeFor(email);
+    await t.ik.emailSignIn.requestCode({ email, clientKey: CLIENT });
+    await t.ik.emailSignIn.verifyCode({ flowId, code: otherCode(code) });
+    const session = await t.ik.emailSignIn.verifyCode({ flowId, code });
+    await t.ik.emailSignIn.requestCode({ email: "x@example.org", clientKey: CLIENT });
+    await t.ik.emailSignIn.requestCode({ email: "y@example.org", clientKey: CLIENT });
+    expect(t.audit.ofType("otp.send_refused").map((e) => e.reason)).toEqual([
+      "cooldown",
+      "client_limit",
+    ]);
+    const signIn = t.audit.events.filter((e) => e.type.startsWith("otp."));
+    expect(signIn.map((e) => e.type).toSorted()).toEqual([
+      "otp.send_refused",
+      "otp.send_refused",
+      "otp.sent",
+      "otp.sent",
+      "otp.verified",
+      "otp.verify_failed",
+    ]);
+    for (const event of signIn) expect(event.clientDigest, event.type).toBe(digest);
+    expect(JSON.stringify(t.audit.events)).not.toContain(CLIENT);
+
+    if (session.status !== "signed_in") throw new Error(session.status);
+    const before = t.audit.events.length;
+    const stepUp = await t.ik.stepUp.requestEmailCode(session.token);
+    if (stepUp.status !== "sent") throw new Error(stepUp.status);
+    await t.ik.stepUp.verifyEmailCode(session.token, {
+      flowId: stepUp.flowId,
+      code: t.mail.last()?.code ?? "",
+    });
+    const stepUpEvents = t.audit.events.slice(before).filter((e) => e.type.startsWith("otp."));
+    expect(stepUpEvents.map((e) => e.type)).toEqual(["otp.sent", "otp.verified"]);
+    for (const event of stepUpEvents) expect(event).not.toHaveProperty("clientDigest");
+  });
+
+  it("a flow written before 0.6.0 reports the client none", async () => {
+    const t = setup();
+    const { flowId, code } = await t.codeFor("person@example.org");
+    const stored = await t.store.otp.findById(flowId);
+    if (!stored) throw new Error("no flow");
+    const old = { ...stored, id: `${flowId}old`, clientDigest: null };
+    await t.store.otp.insert(old);
+    await t.ik.emailSignIn.verifyCode({ flowId: old.id, code: otherCode(code) });
+    expect(t.audit.ofType("otp.verify_failed")).toEqual([
+      expect.objectContaining({ flowId: old.id, clientDigest: "none" }),
+    ]);
+  });
+});

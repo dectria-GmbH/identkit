@@ -85,7 +85,33 @@ export function signInLinkDigest(
   );
 }
 
-type FlowEvent = { flowId: string; addressDigest: string; purpose: OtpPurpose };
+/**
+ * The client field of an audit event: the client digest of a sign-in flow, `none` for a flow
+ * written before 0.6.0, nothing for step-up.
+ */
+export function clientField(
+  purpose: OtpPurpose,
+  clientDigest: string | null,
+): { clientDigest?: string } {
+  return purpose === "step_up" ? {} : { clientDigest: clientDigest ?? "none" };
+}
+
+/** The audit fields of a flow. */
+export function flowFields(flow: OtpFlowRecord) {
+  return {
+    flowId: flow.id,
+    addressDigest: flow.addressDigest,
+    purpose: flow.purpose,
+    ...clientField(flow.purpose, flow.clientDigest),
+  };
+}
+
+type FlowEvent = {
+  flowId: string;
+  addressDigest: string;
+  purpose: OtpPurpose;
+  clientDigest?: string;
+};
 
 export interface OtpEngine {
   /** Sign-in mails count against the address caps of `sendLimits`; step-up mails do not. */
@@ -165,9 +191,7 @@ export function createOtpEngine(ctx: Context, addressLimit: AddressSendLimit): O
   ): Promise<CodeFailure> {
     await ctx.emit({
       type: "otp.verify_failed",
-      ...(flow
-        ? { flowId: flow.id, addressDigest: flow.addressDigest, purpose: flow.purpose }
-        : {}),
+      ...(flow ? flowFields(flow) : {}),
       reason: detail,
     });
     return { status: "failed", reason };
@@ -228,17 +252,25 @@ export function createOtpEngine(ctx: Context, addressLimit: AddressSendLimit): O
   function issueFlow(spec: FlowSpec, now: Date): Promise<IssuedFlow | MailLimited>;
   async function issueFlow(spec: FlowSpec, now: Date): Promise<IssuedFlow | MailLimited> {
     const { purpose, addressDigest, clientDigest } = spec;
+    const refused = (reason: string) =>
+      ctx.emit({
+        type: "otp.send_refused",
+        addressDigest,
+        purpose,
+        ...clientField(purpose, clientDigest),
+        reason,
+      });
     const slot = await store.otp.claimSendSlot(
       sendGateKey(spec.gate, addressDigest, clientDigest),
       now,
       rules.resendCooldownSeconds,
     );
     if (!slot.claimed) {
-      await ctx.emit({ type: "otp.send_refused", addressDigest, purpose, reason: "cooldown" });
+      await refused("cooldown");
       return { status: "cooldown", retryAfterSeconds: secondsUntil(now, slot.nextAllowedAt) };
     }
     if (clientDigest !== null && !(await addressLimit.reserve({ addressDigest, clientDigest }))) {
-      await ctx.emit({ type: "otp.send_refused", addressDigest, purpose, reason: "mail_limit" });
+      await refused("mail_limit");
       return { status: "mail_limited" };
     }
 
@@ -262,7 +294,7 @@ export function createOtpEngine(ctx: Context, addressLimit: AddressSendLimit): O
     };
     await store.otp.insert(flow);
     const send = () => spec.send(flow, secret, Math.floor(spec.ttlSeconds / 60));
-    const event = { flowId: flow.id, addressDigest, purpose };
+    const event = flowFields(flow);
     if (spec.deliver) {
       await sendToKnownRecipient(send, event, decision);
     } else {
@@ -282,19 +314,20 @@ export function createOtpEngine(ctx: Context, addressLimit: AddressSendLimit): O
     clientDigest: string | null,
     now: Date,
   ): Promise<{ status: "locked" } | null> {
-    if (await store.throttle.peek(lockoutKey(purpose, addressDigest, clientDigest), now)) {
-      await ctx.emit({ type: "otp.send_refused", addressDigest, purpose, reason: "locked" });
-      return { status: "locked" };
-    }
-    if (!(await budget.available(purpose, addressDigest))) {
+    const refused = async (reason: "locked" | "address_budget") => {
       await ctx.emit({
         type: "otp.send_refused",
         addressDigest,
         purpose,
-        reason: "address_budget",
+        ...clientField(purpose, clientDigest),
+        reason,
       });
-      return { status: "locked" };
+      return { status: "locked" } as const;
+    };
+    if (await store.throttle.peek(lockoutKey(purpose, addressDigest, clientDigest), now)) {
+      return refused("locked");
     }
+    if (!(await budget.available(purpose, addressDigest))) return refused("address_budget");
     return null;
   }
 
@@ -449,12 +482,7 @@ export function createOtpEngine(ctx: Context, addressLimit: AddressSendLimit): O
       const lastAttempt = attempt.attempts >= flow.maxAttempts;
       const failure = await fail(lastAttempt ? "locked" : "invalid", "wrong_code", flow);
       if (lastAttempt) {
-        await ctx.emit({
-          type: "otp.locked",
-          flowId: flow.id,
-          addressDigest: flow.addressDigest,
-          purpose: flow.purpose,
-        });
+        await ctx.emit({ type: "otp.locked", ...flowFields(flow) });
       }
       return failure;
     }
@@ -463,12 +491,7 @@ export function createOtpEngine(ctx: Context, addressLimit: AddressSendLimit): O
       return fail("invalid", "not_open", flow);
     }
     await store.throttle.reset(failureKey);
-    await ctx.emit({
-      type: "otp.verified",
-      flowId: flow.id,
-      addressDigest: flow.addressDigest,
-      purpose: flow.purpose,
-    });
+    await ctx.emit({ type: "otp.verified", ...flowFields(flow) });
     return { status: "verified", flow };
   }
 
