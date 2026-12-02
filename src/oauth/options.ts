@@ -52,7 +52,7 @@ function urlProblem(value: string): string | null {
 
 const absoluteUrl = z.string().superRefine((value, context) => {
   const problem = urlProblem(value);
-  if (problem) context.addIssue({ code: z.ZodIssueCode.custom, message: problem });
+  if (problem) context.addIssue({ code: "custom", message: problem });
 });
 
 const scope = z
@@ -101,7 +101,7 @@ export const oauthOptionsSchema = z
         revoke: endpoint.default("/oauth/revoke"),
       })
       .strict()
-      .default({}),
+      .prefault({}),
     /** Granted on every grant. Opaque strings for identkit. */
     defaultScopes: z
       .array(scope)
@@ -166,7 +166,7 @@ export const oauthOptionsSchema = z
           .default([...AUTH_METHODS]),
       })
       .strict()
-      .default({}),
+      .prefault({}),
     redirectUris: z
       .object({
         /** Accept `http://[::1]` redirect URIs. Default false. */
@@ -175,7 +175,7 @@ export const oauthOptionsSchema = z
         allowPrivateUseSchemes: z.boolean().default(false),
       })
       .strict()
-      .default({}),
+      .prefault({}),
     clientRetention: z
       .object({
         /**
@@ -190,7 +190,7 @@ export const oauthOptionsSchema = z
         idleDays: z.number().int().min(1).max(3650).default(180),
       })
       .strict()
-      .default({}),
+      .prefault({}),
     /** Starts of the issued strings. A distinct prefix lets secret scanners find leaks. */
     prefixes: z
       .object({
@@ -201,7 +201,7 @@ export const oauthOptionsSchema = z
         refreshToken: prefix("ikrt_"),
       })
       .strict()
-      .default({}),
+      .prefault({}),
     /**
      * A policy that can refuse a grant: called at `authorize.begin`, at `approve`, at the code
      * exchange and at a refresh. Must return a boolean; anything else fails the call.
@@ -285,7 +285,7 @@ export const oauthOptionsSchema = z
   })
   .strict()
   .superRefine((value, context) => {
-    const issue = (message: string) => context.addIssue({ code: z.ZodIssueCode.custom, message });
+    const issue = (message: string) => context.addIssue({ code: "custom", message });
     if (value.optInScopes.some((s) => value.defaultScopes.includes(s))) {
       issue("optInScopes must not repeat a default scope");
     }

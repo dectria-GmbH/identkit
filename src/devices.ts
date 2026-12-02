@@ -82,7 +82,7 @@ export const deviceOptionsSchema = z
         maxChainSeconds: z.number().int().min(3600).max(7_776_000).default(2_592_000),
       })
       .strict()
-      .default({}),
+      .prefault({}),
     /** Lifetime of a proof challenge, in seconds. Default 120. */
     challengeSeconds: z.number().int().min(30).max(600).default(120),
     /** `validate` writes `lastSeenAt` at most once per this many seconds. Default 300. */
@@ -104,14 +104,14 @@ export const deviceOptionsSchema = z
   .superRefine((value, context) => {
     if (value.idleTimeoutSeconds !== null && value.idleTimeoutSeconds > value.lifetimeSeconds) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["idleTimeoutSeconds"],
         message: "must be at most lifetimeSeconds",
       });
     }
     if (value.refresh.maxChainSeconds < value.lifetimeSeconds) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["refresh", "maxChainSeconds"],
         message: "must be at least lifetimeSeconds",
       });
