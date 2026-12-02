@@ -173,6 +173,10 @@ Standalone functions: `checkApprovalEvidence({ evidence, verifier | hasher })`, 
 `MICROSOFT_CONSUMER_TENANT_ID`, `JWT_ALGORITHMS` and `RESERVED_JWT_CLAIMS`. Constant `TOTP_INTEROPERABLE_PARAMETERS`
 (`{ algorithm: "SHA1", digits: 6 }`).
 
+The exported option schemas (`identkitConfigSchema`, `signInPolicySchema` and the `*OptionsSchema`
+values above) are [zod](https://zod.dev) 4 schemas. identkit validates with zod 4 internally, so
+your own code may use another zod version. See [ADR 0001](docs/adr/0001-zod-4.md).
+
 `checkApprovalEvidence` returns an object with a `status`. Switch on the exact status and
 accept only the one you mean: the object is always truthy, so never use it as a boolean, and
 never accept on `status !== "invalid"`. It takes exactly one options object and throws
