@@ -266,8 +266,10 @@ export function createRecoveryCodes(
   }
 
   /** The redemption still holds after its writes: grant session, active account, a factor. */
-  async function redemptionHolds(record: SessionRecord): Promise<boolean> {
+  async function redemptionHolds(record: SessionRecord, setId: string): Promise<boolean> {
     if (!(await internals.loadById(record.id, record.state))) return false;
+    // A revocation or a regeneration that ran meanwhile removed the spent code's set.
+    if ((await codes.summary(record.accountId))?.setId !== setId) return false;
     return (await enrolledSecondFactors(ctx, record.accountId)).length > 0;
   }
 
@@ -342,6 +344,10 @@ export function createRecoveryCodes(
         }
         throw new RecoveryCodeNotifyError(accountId, "generated", { cause });
       }
+      // The notice took time: a generate or a revoke that ran meanwhile removed this set.
+      if ((await codes.summary(accountId))?.setId !== setId) {
+        return { status: "denied", reason: "superseded" };
+      }
       return { status: "ok", codes: plain.map(grouped), setId, createdAt };
     },
 
@@ -381,7 +387,7 @@ export function createRecoveryCodes(
       });
       // Again after the writes: a factor removal, a revocation or a disable that ran meanwhile
       // ends the redemption. The code stays spent; the token was never shown.
-      if (!(await redemptionHolds(record))) {
+      if (!(await redemptionHolds(record, spent.setId))) {
         await store.enrollment.revokeAllForAccount(accountId, clock.now());
         return failRedeem("invalid", "factor_removed", record);
       }

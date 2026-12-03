@@ -20,9 +20,16 @@ function hookedRecoveryStore() {
     beforeReplaceSet: (() => Promise<void>) | null;
     /** Runs once, right after a set was replaced. */
     afterReplaceSet: (() => Promise<void>) | null;
+    /** Runs once, right before an enrollment token is issued. */
+    beforeEnrollmentIssue: (() => Promise<void>) | null;
     /** Runs once, right after an enrollment token was issued. */
     afterEnrollmentIssue: (() => Promise<void>) | null;
-  } = { beforeReplaceSet: null, afterReplaceSet: null, afterEnrollmentIssue: null };
+  } = {
+    beforeReplaceSet: null,
+    afterReplaceSet: null,
+    beforeEnrollmentIssue: null,
+    afterEnrollmentIssue: null,
+  };
   const take = <K extends keyof typeof hooks>(key: K) => {
     const hook = hooks[key];
     hooks[key] = null;
@@ -33,6 +40,7 @@ function hookedRecoveryStore() {
     enrollment: {
       ...inner.enrollment,
       issue: async (token) => {
+        await take("beforeEnrollmentIssue")?.();
         await inner.enrollment.issue(token);
         await take("afterEnrollmentIssue")?.();
       },
@@ -172,6 +180,60 @@ describe("recovery code races", () => {
     expect(await t.ik.recoveryCodes.status(user.accountId)).toBeNull();
   });
 
+  it("a revoke between the spend and the token leaves no usable token", async () => {
+    const t = raceSetup();
+    const user = await t.passkeyUser("person@example.org");
+    const { codes } = await t.generated(user.token);
+    const pending = await t.pendingSignIn("person@example.org");
+    t.hooks.beforeEnrollmentIssue = async () => {
+      expect(await t.ik.recoveryCodes.revoke(user.accountId)).toBe(10);
+    };
+    const before = t.enrollmentTokens.length;
+    expect(
+      await t.ik.recoveryCodes.redeem({ pendingToken: pending }, { code: codes[0] ?? "" }),
+    ).toEqual({ status: "failed", reason: "invalid" });
+    const issued = t.enrollmentTokens.slice(before);
+    expect(issued).toHaveLength(1);
+    expect(await t.ik.passkeys.startRegistration({ enrollmentToken: issued[0] ?? "" })).toEqual({
+      status: "denied",
+      reason: "invalid_enrollment",
+    });
+  });
+
+  it("a generate replaced by another generate during notify is superseded", async () => {
+    const t = raceSetup();
+    const user = await t.passkeyUser("person@example.org");
+    let other: Awaited<ReturnType<typeof t.generated>> | null = null;
+    t.notifier.current = async () => {
+      t.notifier.current = null;
+      other = await t.generated(user.token);
+    };
+    expect(await t.ik.recoveryCodes.generate(user.token)).toEqual({
+      status: "denied",
+      reason: "superseded",
+    });
+    const stored = other as Awaited<ReturnType<typeof t.generated>> | null;
+    if (!stored) throw new Error("no concurrent generate");
+    expect(await t.store.recoveryCodes?.summary(user.accountId)).toMatchObject({
+      setId: stored.setId,
+      unused: 10,
+    });
+  });
+
+  it("a generate whose set a revoke removed during notify is superseded", async () => {
+    const t = raceSetup();
+    const user = await t.passkeyUser("person@example.org");
+    t.notifier.current = async () => {
+      t.notifier.current = null;
+      expect(await t.ik.recoveryCodes.revoke(user.accountId)).toBe(10);
+    };
+    expect(await t.ik.recoveryCodes.generate(user.token)).toEqual({
+      status: "denied",
+      reason: "superseded",
+    });
+    expect(await t.ik.recoveryCodes.status(user.accountId)).toBeNull();
+  });
+
   it("two concurrent generates leave one whole set", async () => {
     const t = raceSetup();
     const user = await t.passkeyUser("person@example.org");
@@ -190,7 +252,7 @@ describe("recovery code races", () => {
     ).toEqual({ status: "failed", reason: "invalid" });
   });
 
-  it("a redemption during a regeneration spends a code of the earlier set, then the set goes", async () => {
+  it("a redemption during a regeneration spends a code of the earlier set", async () => {
     const t = raceSetup();
     const user = await t.passkeyUser("person@example.org");
     const earlier = await t.generated(user.token);

@@ -135,7 +135,7 @@ const firstOf = (codes: string[]) => {
 };
 
 describe("recovery codes: generate", () => {
-  it("returns the configured number of distinct grouped codes and stores only digests", async () => {
+  it("returns the configured count of distinct grouped codes and stores only digests", async () => {
     const t = recoverySetup();
     const { accountId, codes, setId } = await t.userWithCodes("person@example.org");
     expect(codes).toHaveLength(testRecoveryCodeConfig.count);
@@ -210,7 +210,7 @@ describe("recovery codes: generate", () => {
 });
 
 describe("recovery codes: redeem", () => {
-  it("a code and a pending sign-in yield an enrollment token that registers a passkey", async () => {
+  it("a code and a pending sign-in yield a token that registers a passkey", async () => {
     const t = recoverySetup();
     const { accountId, codes } = await t.userWithCodes("person@example.org");
     const pending = await t.pendingSignIn("person@example.org");
@@ -247,7 +247,7 @@ describe("recovery codes: redeem", () => {
     expect(await t.ik.passkeys.list(accountId)).toHaveLength(2);
   });
 
-  it("a full session works as the grant, for accounts without a second-factor sign-in", async () => {
+  it("a full session works as the grant for accounts without a second-factor sign-in", async () => {
     const t = recoverySetup({ policy: emailFirstPolicy });
     const { codes } = await t.userWithCodes("person@example.org");
     t.clock.advanceSeconds(testConfig.emailOtp.resendCooldownSeconds);
@@ -468,7 +468,7 @@ describe("recovery codes: factor removal", () => {
     ]);
   });
 
-  it("an administrative revoke of the last passkey deletes the codes, not of an earlier factor", async () => {
+  it("an administrative revoke of the last passkey deletes the codes", async () => {
     const t = recoverySetup();
     const user = await t.userWithCodes("person@example.org");
     await t.enrolTotp(user.token);
@@ -574,7 +574,7 @@ describe("recovery codes: secrets", () => {
 });
 
 describe("recovery codes: setup", () => {
-  it("without the option every call throws NotConfiguredError, and factor removal works without the table", async () => {
+  it("without the option every call throws NotConfiguredError, no table needed", async () => {
     const inner = createMemoryStore();
     const store: IdentkitStore = {
       ...inner,
@@ -737,6 +737,23 @@ describe("recovery codes: lockdown ends enrollment tokens", () => {
   });
 });
 
+describe("recovery codes: totp.remove without a factor", () => {
+  it("keeps an issued enrollment token for a session without a step-up", async () => {
+    const t = recoverySetup();
+    const user = await t.userWithCodes("person@example.org");
+    expect(await t.ik.passkeys.remove(user.token, user.credentialId)).toEqual({
+      status: "removed",
+    });
+    const issued = await t.ik.passkeys.issueEnrollmentToken(user.accountId);
+    t.clock.advanceSeconds(testConfig.stepUp.validitySeconds + 1);
+    expect(await t.ik.totp.remove(user.token)).toEqual({
+      status: "denied",
+      reason: "step_up_required",
+    });
+    expect(await registrationStart(t, issued.token)).toBe("ok");
+  });
+});
+
 /** A fresh set for a session; the codes of the set. */
 async function generatedCodes(t: RecoveryT, token: string) {
   const generated = await t.ik.recoveryCodes.generate(token);
@@ -802,7 +819,7 @@ describe("recovery codes: codes never come back with a later factor", () => {
     expect(await t.ik.recoveryCodes.status(user.accountId)).toBeNull();
   });
 
-  it("a TOTP removal that lost the delete race to another removal still runs the cleanup", async () => {
+  it("a TOTP removal that lost the delete race still runs the cleanup", async () => {
     const base = createMemoryStore();
     const racing: IdentkitStore = {
       ...base,
@@ -847,24 +864,40 @@ const failSinkFor = (t: RecoveryT, type: string) => {
   };
 };
 
+/** The messages of the errors in an `AggregateError`, in order. */
+const aggregated = (error: unknown) => {
+  expect(error).toBeInstanceOf(AggregateError);
+  return (error as AggregateError).errors.map((e: Error) => e.message);
+};
+
 describe("recovery codes: a failing cleanup does not hide the audit error", () => {
-  it("passkeys.remove throws the sink's error first", async () => {
+  it("passkeys.remove throws both errors, the sink's first", async () => {
     const { store, failures } = failingCodeCleanup();
     const t = recoverySetup({ store });
     const user = await t.userWithCodes("person@example.org");
     failSinkFor(t, "passkey.removed");
     failures.deleteAll = 1;
-    await expect(t.ik.passkeys.remove(user.token, user.credentialId)).rejects.toThrow("sink down");
+    const error = await t.ik.passkeys.remove(user.token, user.credentialId).catch((e) => e);
+    expect(aggregated(error)).toEqual(["sink down", "code store down"]);
     expect(failures.deleteAll).toBe(0);
   });
 
-  it("totp.remove throws the sink's error first", async () => {
+  it("totp.remove throws both errors, the sink's first", async () => {
     const { store, failures } = failingCodeCleanup();
     const t = recoverySetup({ store });
     const user = await totpUserWithCodes(t);
     failSinkFor(t, "totp.removed");
     failures.deleteAll = 1;
-    await expect(t.ik.totp.remove(user.token)).rejects.toThrow("sink down");
+    const error = await t.ik.totp.remove(user.token).catch((e) => e);
+    expect(aggregated(error)).toEqual(["sink down", "code store down"]);
     expect(failures.deleteAll).toBe(0);
+  });
+
+  it("a sink error alone is thrown as it is", async () => {
+    const t = recoverySetup();
+    const user = await totpUserWithCodes(t);
+    failSinkFor(t, "totp.removed");
+    await expect(t.ik.totp.remove(user.token)).rejects.toThrow("sink down");
+    expect(await t.ik.recoveryCodes.status(user.accountId)).toBeNull();
   });
 });

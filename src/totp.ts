@@ -660,14 +660,15 @@ export function createTotp(
       if (!loaded) return { status: "denied", reason: "no_session" };
       const { record } = loaded;
       const factor = await store.totp.findActive(record.accountId);
-      // A retry after a failed cleanup finds no factor: it still runs the cleanup.
-      if (!factor) {
-        await factorHooks.removed(record.accountId);
-        return { status: "denied", reason: "not_found" };
-      }
       const enrolled = await enrolledSecondFactors(ctx, record.accountId);
       if (!(await hasFreshStepUp(ctx, record, factorChangeStepUp(enrolled)))) {
         return { status: "denied", reason: "step_up_required" };
+      }
+      // A retry after a failed cleanup finds no factor: it still runs the cleanup, but only
+      // for a session that passed the step-up check.
+      if (!factor) {
+        await factorHooks.removed(record.accountId);
+        return { status: "denied", reason: "not_found" };
       }
       if (!(await store.totp.delete(factor.id, record.accountId))) {
         await factorHooks.removed(record.accountId);
