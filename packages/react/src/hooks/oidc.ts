@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAuthClient } from "../context.js";
-import { limitedUntil, useSecondsUntil, useTask } from "../task.js";
+import { limitedUntil, steps, useSecondsUntil, useTask } from "../task.js";
 import type { AuthHookError } from "../types.js";
 
 export type OidcSignInState =
@@ -37,7 +37,7 @@ function isHttps(url: string): boolean {
  */
 export function useOidcSignIn(options: OidcSignInOptions = {}): UseOidcSignIn {
   const client = useAuthClient();
-  const { run } = useTask();
+  const { run } = useTask(client.now);
   const { navigate } = options;
   const [model, setModel] = useState<{
     state: OidcSignInState;
@@ -47,34 +47,39 @@ export function useOidcSignIn(options: OidcSignInOptions = {}): UseOidcSignIn {
   const retryAfter = useSecondsUntil(model.limitedUntil, client.now);
 
   const begin = useCallback(
-    (provider: string, loginHint?: string) =>
-      run(async (signal) => {
-        setModel((m) => ({ ...m, state: { status: "starting" }, error: null }));
-        const body = loginHint === undefined ? { provider } : { provider, loginHint };
-        const result = await client.oidcBegin(body, { signal });
-        if (signal.aborted) return;
-        if (!result.ok || !isHttps(result.data.authorizationUrl)) {
-          const error: AuthHookError = result.ok
-            ? { code: "unexpected_response", status: 200 }
-            : result.error;
-          setModel((m) => ({
-            state: { status: "idle" },
-            error,
-            limitedUntil: limitedUntil(error, client.now) ?? m.limitedUntil,
-          }));
-          return;
-        }
-        setModel((m) => ({ ...m, state: { status: "redirecting" } }));
-        try {
-          (navigate ?? ((url: string) => globalThis.location.assign(url)))(
-            result.data.authorizationUrl,
-          );
-        } catch (error) {
-          setModel((m) => ({ ...m, state: { status: "idle" } }));
-          throw error;
-        }
-      }),
-    [client, run, navigate],
+    (provider: string, loginHint?: string) => {
+      const step = steps(setModel, model.state);
+      return run(
+        async (signal) => {
+          step.enter({ status: "starting" });
+          const body = loginHint === undefined ? { provider } : { provider, loginHint };
+          const result = await client.oidcBegin(body, { signal });
+          if (signal.aborted) return;
+          if (!result.ok || !isHttps(result.data.authorizationUrl)) {
+            const error: AuthHookError = result.ok
+              ? { code: "unexpected_response", status: 200 }
+              : result.error;
+            setModel((m) => ({
+              state: { status: "idle" },
+              error,
+              limitedUntil: limitedUntil(error, client.now) ?? m.limitedUntil,
+            }));
+            return;
+          }
+          setModel((m) => ({ ...m, state: { status: "redirecting" } }));
+          try {
+            (navigate ?? ((url: string) => globalThis.location.assign(url)))(
+              result.data.authorizationUrl,
+            );
+          } catch (error) {
+            setModel((m) => ({ ...m, state: { status: "idle" } }));
+            throw error;
+          }
+        },
+        { undo: step.undo, limitedUntil: model.limitedUntil },
+      );
+    },
+    [model.state, model.limitedUntil, client, run, navigate],
   );
 
   // Back from the provider through the back-forward cache, the page is restored as it was

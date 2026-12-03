@@ -2,7 +2,7 @@ import type { MailSentResponse, SignInResponse } from "@identkit/web/contract";
 import { useCallback, useState } from "react";
 import type { AuthClient } from "../client.js";
 import { useAuthClient } from "../context.js";
-import { limitedUntil, timeOf, useSecondsUntil, useTask } from "../task.js";
+import { limitedUntil, steps, useSecondsUntil, useTask } from "../task.js";
 import type { AuthHookError, AuthResult } from "../types.js";
 
 /** What the hook knows about the last mail: the same for every address. */
@@ -19,10 +19,16 @@ interface Model<State> {
 }
 
 /** Seconds until a resend can succeed: the later of `resendAfter` and a rate limit. */
-function useCooldown(sent: MailSent | null, limited: number | null, now: () => number) {
-  const retryAfter = useSecondsUntil(limited, now);
-  const untilResend = useSecondsUntil(sent === null ? null : timeOf(sent.resendAfter), now);
+function useCooldown(client: AuthClient, sent: MailSent | null, limited: number | null) {
+  const retryAfter = useSecondsUntil(limited, client.now);
+  const resendAt = sent === null ? null : client.clientTime(sent.resendAfter);
+  const untilResend = useSecondsUntil(resendAt, client.now);
   return { retryAfter, cooldown: Math.max(retryAfter, untilResend) };
+}
+
+/** True if a new mail to `email` must wait: the last one went to the same address. */
+function waitsForCooldown(sent: MailSent | null, email: string, cooldown: number): boolean {
+  return sent !== null && sent.email === email && cooldown > 0;
 }
 
 function mailSent(email: string, data: MailSentResponse): MailSent {
@@ -44,7 +50,10 @@ export interface UseEmailSignIn {
   retryAfter: number;
   /** Seconds until `resend()` can succeed, 0 if it can now. */
   cooldown: number;
-  /** Sends a code. The answer is the same for every address. From `idle` or `code_sent`. */
+  /**
+   * Sends a code. The answer is the same for every address. From `idle` or `code_sent`; for
+   * the address of the last code only once `cooldown` is 0.
+   */
   requestCode(email: string): Promise<void>;
   /** Sends a new code to the same address. From `code_sent`, once `cooldown` is 0. */
   resend(): Promise<void>;
@@ -68,7 +77,7 @@ function useMailRequest<State extends { status: string }>(
   requestingState: (email: string) => State,
 ) {
   const client = useAuthClient();
-  const { run, cancel } = useTask();
+  const { run, cancel } = useTask(client.now);
   const [model, setModel] = useState<Model<State>>({
     state: initial,
     error: null,
@@ -76,22 +85,27 @@ function useMailRequest<State extends { status: string }>(
   });
 
   const request = useCallback(
-    (email: string, back: State) =>
-      run(async (signal) => {
-        setModel((m) => ({ ...m, state: requestingState(email), error: null }));
-        const result = await send(client, email, signal);
-        if (signal.aborted) return;
-        setModel((m) =>
-          result.ok
-            ? { state: sentState(mailSent(email, result.data)), error: null, limitedUntil: null }
-            : {
-                state: back,
-                error: result.error,
-                limitedUntil: limitedUntil(result.error, client.now) ?? m.limitedUntil,
-              },
-        );
-      }),
-    [client, run, send, sentState, requestingState],
+    (email: string, back: State) => {
+      const step = steps(setModel, back);
+      return run(
+        async (signal) => {
+          step.enter(requestingState(email));
+          const result = await send(client, email, signal);
+          if (signal.aborted) return;
+          setModel((m) =>
+            result.ok
+              ? { state: sentState(mailSent(email, result.data)), error: null, limitedUntil: null }
+              : {
+                  state: back,
+                  error: result.error,
+                  limitedUntil: limitedUntil(result.error, client.now) ?? m.limitedUntil,
+                },
+          );
+        },
+        { undo: step.undo, limitedUntil: model.limitedUntil },
+      );
+    },
+    [client, run, send, sentState, requestingState, model.limitedUntil],
   );
 
   const reset = useCallback(() => {
@@ -116,15 +130,16 @@ export function useEmailSignIn(): UseEmailSignIn {
   const { client, run, model, setModel, request, reset } = mail;
   const sent =
     model.state.status === "code_sent" || model.state.status === "verifying" ? model.state : null;
-  const { retryAfter, cooldown } = useCooldown(sent, model.limitedUntil, client.now);
+  const { retryAfter, cooldown } = useCooldown(client, sent, model.limitedUntil);
 
   const requestCode = useCallback(
     async (email: string) => {
       const { state } = model;
       if (state.status !== "idle" && state.status !== "code_sent") return;
+      if (waitsForCooldown(sent, email, cooldown)) return;
       await request(email, state);
     },
-    [model, request],
+    [model, sent, cooldown, request],
   );
 
   const resend = useCallback(async () => {
@@ -142,23 +157,27 @@ export function useEmailSignIn(): UseEmailSignIn {
         expiresAt: state.expiresAt,
         resendAfter: state.resendAfter,
       };
-      await run(async (signal) => {
-        setModel((m) => ({ ...m, state: { status: "verifying", ...sentInfo }, error: null }));
-        const result = await client.emailVerify({ code }, { signal });
-        if (signal.aborted) return;
-        if (result.ok) {
-          setModel({ state: result.data, error: null, limitedUntil: null });
-          return;
-        }
-        // An expired or locked flow has no cookie any more: start again.
-        const { error } = result;
-        const flowGone = error.code === "expired" || error.code === "rate_limited";
-        setModel((m) => ({
-          state: flowGone ? IDLE : { status: "code_sent", ...sentInfo },
-          error,
-          limitedUntil: limitedUntil(error, client.now) ?? m.limitedUntil,
-        }));
-      });
+      const step = steps(setModel, state);
+      await run(
+        async (signal) => {
+          step.enter({ status: "verifying", ...sentInfo });
+          const result = await client.emailVerify({ code }, { signal });
+          if (signal.aborted) return;
+          if (result.ok) {
+            setModel({ state: result.data, error: null, limitedUntil: null });
+            return;
+          }
+          // An expired or locked flow has no cookie any more: start again.
+          const { error } = result;
+          const flowGone = error.code === "expired" || error.code === "rate_limited";
+          setModel((m) => ({
+            state: flowGone ? IDLE : { status: "code_sent", ...sentInfo },
+            error,
+            limitedUntil: limitedUntil(error, client.now) ?? m.limitedUntil,
+          }));
+        },
+        { undo: step.undo, limitedUntil: model.limitedUntil },
+      );
     },
     [model, client, run, setModel],
   );
@@ -185,7 +204,10 @@ export interface UseLinkRequest {
   error: AuthHookError | null;
   retryAfter: number;
   cooldown: number;
-  /** Sends a sign-in link. The answer is the same for every address. */
+  /**
+   * Sends a sign-in link. The answer is the same for every address. For the address of the
+   * last link only once `cooldown` is 0.
+   */
   requestLink(email: string): Promise<void>;
   /** Sends a new link to the same address. From `link_sent`, once `cooldown` is 0. */
   resend(): Promise<void>;
@@ -201,15 +223,15 @@ export function useLinkRequest(): UseLinkRequest {
   const mail = useMailRequest<LinkRequestState>(sendLink, IDLE, linkSent, requestingLink);
   const { client, model, request, reset } = mail;
   const sent = model.state.status === "link_sent" ? model.state : null;
-  const { retryAfter, cooldown } = useCooldown(sent, model.limitedUntil, client.now);
+  const { retryAfter, cooldown } = useCooldown(client, sent, model.limitedUntil);
 
   const requestLink = useCallback(
     async (email: string) => {
       const { state } = model;
-      if (state.status === "requesting") return;
+      if (state.status === "requesting" || waitsForCooldown(sent, email, cooldown)) return;
       await request(email, state);
     },
-    [model, request],
+    [model, sent, cooldown, request],
   );
 
   const resend = useCallback(async () => {

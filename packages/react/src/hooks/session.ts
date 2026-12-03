@@ -90,14 +90,18 @@ export interface UseSignOut {
 
 export function useSignOut(): UseSignOut {
   const client = useAuthClient();
-  const { run } = useTask();
+  const { run } = useTask(client.now);
   const [state, setState] = useState<SignOutState>({ status: "idle" });
   const [error, setError] = useState<AuthHookError | null>(null);
 
-  const signOut = useCallback(
-    () =>
-      run(async (signal) => {
-        setState({ status: "signing_out" });
+  const signOut = useCallback(() => {
+    const signingOut: SignOutState = { status: "signing_out" };
+    const before = state;
+    // Hidden, not unmounted (React Activity): the abort leaves the hook as before.
+    const undo = () => setState((s) => (s === signingOut ? before : s));
+    return run(
+      async (signal) => {
+        setState(signingOut);
         setError(null);
         const result = await client.signOut({ signal });
         if (signal.aborted) return;
@@ -107,9 +111,10 @@ export function useSignOut(): UseSignOut {
           setState({ status: "idle" });
           setError(result.error);
         }
-      }),
-    [client, run],
-  );
+      },
+      { undo },
+    );
+  }, [state, client, run]);
 
   return { state, error, signOut };
 }

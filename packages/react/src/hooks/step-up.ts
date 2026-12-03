@@ -1,7 +1,7 @@
 import type { SessionInfo, StepUpGrantedResponse } from "@identkit/web/contract";
 import { useCallback, useState } from "react";
 import { useAuthClient } from "../context.js";
-import { limitedUntil, timeOf, useSecondsUntil, useTask } from "../task.js";
+import { limitedUntil, steps, useSecondsUntil, useTask } from "../task.js";
 import type { AuthHookError, AuthResult } from "../types.js";
 import { getAssertion } from "../webauthn.js";
 
@@ -37,17 +37,25 @@ interface Model {
 
 const IDLE: StepUpState = { status: "idle" };
 
+/** Errors after which the e-mail flow has no cookie any more, or no session to confirm. */
+const FLOW_GONE: ReadonlySet<AuthHookError["code"]> = new Set([
+  "expired",
+  "rate_limited",
+  "no_session",
+]);
+
 /**
  * Confirms the person again before a sensitive operation. A `step_up_required` error of
  * another call is the cue to show it.
  */
 export function useStepUp(): UseStepUp {
   const client = useAuthClient();
-  const { run, cancel } = useTask();
+  const { run, cancel } = useTask(client.now);
   const [model, setModel] = useState<Model>({ state: IDLE, error: null, limitedUntil: null });
   const retryAfter = useSecondsUntil(model.limitedUntil, client.now);
   const sent = model.state.status === "code_sent" ? model.state : null;
-  const untilResend = useSecondsUntil(sent === null ? null : timeOf(sent.resendAfter), client.now);
+  const resendAt = sent === null ? null : client.clientTime(sent.resendAfter);
+  const untilResend = useSecondsUntil(resendAt, client.now);
   const cooldown = Math.max(retryAfter, untilResend);
 
   /** `back` is the state to return to on an error that leaves the flow open. */
@@ -73,68 +81,83 @@ export function useStepUp(): UseStepUp {
     const { state } = model;
     if (state.status !== "idle" && state.status !== "code_sent") return;
     if (state.status === "code_sent" && cooldown > 0) return;
-    await run(async (signal) => {
-      setModel((m) => ({ ...m, state: { status: "requesting" }, error: null }));
-      const result = await client.stepUpEmailRequest({ signal });
-      if (signal.aborted) return;
-      if (result.ok) {
-        const { expiresAt, resendAfter } = result.data;
-        setModel({
-          state: { status: "code_sent", expiresAt, resendAfter },
-          error: null,
-          limitedUntil: null,
-        });
-      } else {
-        fail(result.error, state);
-      }
-    });
+    const step = steps(setModel, state);
+    await run(
+      async (signal) => {
+        step.enter({ status: "requesting" });
+        const result = await client.stepUpEmailRequest({ signal });
+        if (signal.aborted) return;
+        if (result.ok) {
+          const { expiresAt, resendAfter } = result.data;
+          setModel({
+            state: { status: "code_sent", expiresAt, resendAfter },
+            error: null,
+            limitedUntil: null,
+          });
+        } else {
+          fail(result.error, state);
+        }
+      },
+      { undo: step.undo, limitedUntil: model.limitedUntil },
+    );
   }, [model, cooldown, client, run, fail]);
 
   const verifyEmailCode = useCallback(
     async (code: string) => {
       const { state } = model;
       if (state.status !== "code_sent") return;
-      await run(async (signal) => {
-        setModel((m) => ({
-          ...m,
-          state: { status: "verifying", method: "email_otp" },
-          error: null,
-        }));
-        const result = await client.stepUpEmailVerify({ code }, { signal });
-        if (signal.aborted) return;
-        // A wrong code keeps the flow; an expired or locked one has no cookie any more.
-        const open = !result.ok && result.error.code === "invalid_code";
-        finish(result, open ? state : IDLE);
-      });
+      const step = steps(setModel, state);
+      await run(
+        async (signal) => {
+          step.enter({ status: "verifying", method: "email_otp" });
+          const result = await client.stepUpEmailVerify({ code }, { signal });
+          if (signal.aborted) return;
+          // A wrong code or a failed request keeps the flow: the same code can work again.
+          const gone = !result.ok && FLOW_GONE.has(result.error.code);
+          finish(result, gone ? IDLE : state);
+        },
+        { undo: step.undo, limitedUntil: model.limitedUntil },
+      );
     },
     [model, client, run, finish],
   );
 
   const verifyPasskey = useCallback(async () => {
     const back = model.state.status === "code_sent" ? model.state : IDLE;
-    await run(async (signal) => {
-      setModel((m) => ({ ...m, state: { status: "verifying", method: "passkey" }, error: null }));
-      const options = await client.stepUpPasskeyOptions({ signal });
-      if (signal.aborted) return;
-      if (!options.ok) return fail(options.error, back);
-      const assertion = await getAssertion(options.data.options, { signal });
-      if (signal.aborted) return;
-      if (!assertion.ok) return fail(assertion.error, back);
-      const result = await client.stepUpPasskeyVerify({ response: assertion.response }, { signal });
-      if (!signal.aborted) finish(result, back);
-    });
-  }, [model.state, client, run, fail, finish]);
+    const step = steps(setModel, model.state);
+    await run(
+      async (signal) => {
+        step.enter({ status: "verifying", method: "passkey" });
+        const options = await client.stepUpPasskeyOptions({ signal });
+        if (signal.aborted) return;
+        if (!options.ok) return fail(options.error, back);
+        const assertion = await getAssertion(options.data.options, { signal });
+        if (signal.aborted) return;
+        if (!assertion.ok) return fail(assertion.error, back);
+        const result = await client.stepUpPasskeyVerify(
+          { response: assertion.response },
+          { signal },
+        );
+        if (!signal.aborted) finish(result, back);
+      },
+      { undo: step.undo, limitedUntil: model.limitedUntil },
+    );
+  }, [model.state, model.limitedUntil, client, run, fail, finish]);
 
   const verifyTotp = useCallback(
     async (code: string) => {
       const back = model.state.status === "code_sent" ? model.state : IDLE;
-      await run(async (signal) => {
-        setModel((m) => ({ ...m, state: { status: "verifying", method: "totp" }, error: null }));
-        const result = await client.stepUpTotp({ code }, { signal });
-        if (!signal.aborted) finish(result, back);
-      });
+      const step = steps(setModel, model.state);
+      await run(
+        async (signal) => {
+          step.enter({ status: "verifying", method: "totp" });
+          const result = await client.stepUpTotp({ code }, { signal });
+          if (!signal.aborted) finish(result, back);
+        },
+        { undo: step.undo, limitedUntil: model.limitedUntil },
+      );
     },
-    [model.state, client, run, finish],
+    [model.state, model.limitedUntil, client, run, finish],
   );
 
   const reset = useCallback(() => {

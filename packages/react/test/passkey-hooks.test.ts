@@ -1,7 +1,10 @@
 import { act, waitFor } from "@testing-library/react";
 import { AUTH_ROUTES } from "@identkit/web/contract";
+import { createElement, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import {
+  AuthClientProvider,
+  createAuthClient,
   useOidcSignIn,
   usePasskeyEnrollment,
   usePasskeySignIn,
@@ -395,6 +398,33 @@ describe("useStepUp", () => {
       status: "granted",
       session: { stepUp: { method: "totp" } },
     });
+  });
+
+  it("keeps code_sent after a failed request and takes the same code again", async () => {
+    const f = await fixture();
+    const page = await f.signedInPage(EMAIL);
+    f.clock.advanceSeconds(31);
+    let offline = false;
+    const client = createAuthClient({
+      fetch: (input, init) =>
+        offline
+          ? Promise.reject(new TypeError("Failed to fetch"))
+          : page.browser.fetch(input, init),
+      now: () => f.clock.now().getTime(),
+    });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(AuthClientProvider, { client }, children);
+    const hook = track({ ...page, client, wrapper }, useStepUp);
+    await act(() => hook.result.current.requestEmailCode());
+
+    offline = true;
+    await act(() => hook.result.current.verifyEmailCode(f.codeFor(EMAIL)));
+    expect(hook.result.current.state.status).toBe("code_sent");
+    expect(hook.result.current.error).toEqual({ code: "network_error" });
+
+    offline = false;
+    await act(() => hook.result.current.verifyEmailCode(f.codeFor(EMAIL)));
+    expect(hook.result.current.state.status).toBe("granted");
   });
 
   it("shows no_session without a session", async () => {

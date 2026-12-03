@@ -1,7 +1,10 @@
 import { act, waitFor } from "@testing-library/react";
 import { AUTH_ROUTES } from "@identkit/web/contract";
+import { createElement, type ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 import {
+  AuthClientProvider,
+  createAuthClient,
   useEmailSignIn,
   useLinkRequest,
   useLinkSignIn,
@@ -13,6 +16,7 @@ import { basePolicy, fixture } from "./harness.js";
 import { start, track } from "./track.js";
 
 const EMAIL = "person@example.com";
+const OTHER = "other@example.com";
 
 describe("useEmailSignIn", () => {
   it("goes from idle to signed_in through code_sent", async () => {
@@ -75,13 +79,36 @@ describe("useEmailSignIn", () => {
     });
   });
 
-  it("shows a 429 as rate_limited with a counting retryAfter", async () => {
+  it("sends no second code to the same address within the cooldown", async () => {
     const f = await fixture();
-    const hook = track(f.page(), useEmailSignIn);
+    const page = f.page();
+    const hook = track(page, useEmailSignIn);
     await act(() => hook.result.current.requestCode(EMAIL));
-    // A second request for the same address within the cooldown.
+    const sent = page.browser.requests.length;
+
     await act(() => hook.result.current.requestCode(EMAIL));
-    expect(hook.result.current.state.status).toBe("code_sent");
+    expect(page.browser.requests.length).toBe(sent);
+    expect(hook.result.current.error).toBeNull();
+
+    await act(() => hook.result.current.requestCode(OTHER));
+    expect(page.browser.requests.length).toBe(sent + 1);
+    expect(hook.result.current.state).toMatchObject({ status: "code_sent", email: OTHER });
+  });
+
+  it("shows a 429 as rate_limited with a counting retryAfter and sends nothing until then", async () => {
+    let limited = false;
+    const f = await fixture({
+      handler: {
+        rateLimit: ({ route }) =>
+          limited && route === "emailRequest" ? { retryAfterSeconds: 300 } : null,
+      },
+    });
+    const page = f.page();
+    const hook = track(page, useEmailSignIn);
+    await act(() => hook.result.current.requestCode(EMAIL));
+    limited = true;
+    await act(() => hook.result.current.requestCode(OTHER));
+    expect(hook.result.current.state).toMatchObject({ status: "code_sent", email: EMAIL });
     expect(hook.result.current.error).toEqual({
       code: "rate_limited",
       status: 429,
@@ -90,10 +117,52 @@ describe("useEmailSignIn", () => {
     expect(hook.result.current.retryAfter).toBe(300);
     expect(hook.result.current.cooldown).toBe(300);
 
+    limited = false;
+    const sent = page.browser.requests.length;
+    await act(() => hook.result.current.requestCode(OTHER));
+    await act(() => hook.result.current.verifyCode(f.codeFor(EMAIL)));
+    expect(page.browser.requests.length).toBe(sent);
+
     f.clock.advanceSeconds(100);
     await waitFor(() => expect(hook.result.current.retryAfter).toBe(200), { timeout: 3000 });
     f.clock.advanceSeconds(200);
     await waitFor(() => expect(hook.result.current.cooldown).toBe(0), { timeout: 3000 });
+    await act(() => hook.result.current.requestCode(OTHER));
+    expect(page.browser.requests.length).toBe(sent + 1);
+    expect(hook.result.current.state).toMatchObject({ status: "code_sent", email: OTHER });
+  });
+
+  it.each([
+    ["ahead", 60_000],
+    ["behind", -60_000],
+  ])("counts the cooldown on the handler's clock with a page clock 60 s %s", async (_, skew) => {
+    const f = await fixture();
+    const base = f.page();
+    const client = createAuthClient({
+      // The platform adds the `Date` header to every answer.
+      fetch: async (input, init) => {
+        const response = await base.browser.fetch(input, init);
+        const headers = new Headers(response.headers);
+        headers.set("date", f.clock.now().toUTCString());
+        return new Response(response.body, { status: response.status, headers });
+      },
+      now: () => f.clock.now().getTime() + skew,
+    });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(AuthClientProvider, { client }, children);
+    const hook = track({ ...base, client, wrapper }, useEmailSignIn);
+
+    await act(() => hook.result.current.requestCode(EMAIL));
+    expect(hook.result.current.cooldown).toBe(30);
+    const sent = base.browser.requests.length;
+    await act(() => hook.result.current.resend());
+    expect(base.browser.requests.length).toBe(sent);
+
+    f.clock.advanceSeconds(31);
+    await waitFor(() => expect(hook.result.current.cooldown).toBe(0), { timeout: 3000 });
+    await act(() => hook.result.current.resend());
+    expect(base.browser.requests.length).toBe(sent + 1);
+    expect(hook.result.current.error).toBeNull();
   });
 
   it("renders the same states for a known and an unknown address", async () => {
@@ -224,7 +293,11 @@ describe("useLinkRequest and useLinkSignIn", () => {
     expect(hook.result.current.state.status).toBe("valid");
     expect(hook.result.current.error?.code).toBe("rate_limited");
 
+    // While the limit runs, confirm() sends nothing.
     limited = false;
+    await act(() => hook.result.current.confirm());
+    expect(hook.result.current.state.status).toBe("valid");
+    f.clock.advanceSeconds(30);
     await act(() => hook.result.current.confirm());
     expect(hook.result.current.state.status).toBe("signed_in");
   });

@@ -1,7 +1,7 @@
 import type { SessionInfo, SignInResponse } from "@identkit/web/contract";
 import { useCallback, useState } from "react";
 import { useAuthClient } from "../context.js";
-import { limitedUntil, useSecondsUntil, useTask } from "../task.js";
+import { limitedUntil, steps, useSecondsUntil, useTask } from "../task.js";
 import type { AuthHookError, AuthResult } from "../types.js";
 import { getAssertion } from "../webauthn.js";
 
@@ -35,7 +35,7 @@ interface Model {
  */
 export function useSecondFactor(): UseSecondFactor {
   const client = useAuthClient();
-  const { run } = useTask();
+  const { run } = useTask(client.now);
   const [model, setModel] = useState<Model>({
     state: { status: "idle" },
     error: null,
@@ -66,19 +66,25 @@ export function useSecondFactor(): UseSecondFactor {
   );
 
   const verifyTotp = useCallback(
-    (code: string) =>
-      run(async (signal) => {
-        setModel((m) => ({ ...m, state: { status: "verifying", method: "totp" }, error: null }));
-        const result = await client.secondFactorTotp({ code }, { signal });
-        if (!signal.aborted) finish(result);
-      }),
-    [client, run, finish],
+    (code: string) => {
+      const step = steps(setModel, model.state);
+      return run(
+        async (signal) => {
+          step.enter({ status: "verifying", method: "totp" });
+          const result = await client.secondFactorTotp({ code }, { signal });
+          if (!signal.aborted) finish(result);
+        },
+        { undo: step.undo, limitedUntil: model.limitedUntil },
+      );
+    },
+    [model.state, model.limitedUntil, client, run, finish],
   );
 
-  const verifyPasskey = useCallback(
-    () =>
-      run(async (signal) => {
-        setModel((m) => ({ ...m, state: { status: "verifying", method: "passkey" }, error: null }));
+  const verifyPasskey = useCallback(() => {
+    const step = steps(setModel, model.state);
+    return run(
+      async (signal) => {
+        step.enter({ status: "verifying", method: "passkey" });
         const options = await client.secondFactorPasskeyOptions({ signal });
         if (signal.aborted) return;
         if (!options.ok) return fail(options.error);
@@ -90,9 +96,10 @@ export function useSecondFactor(): UseSecondFactor {
           { signal },
         );
         if (!signal.aborted) finish(result);
-      }),
-    [client, run, fail, finish],
-  );
+      },
+      { undo: step.undo, limitedUntil: model.limitedUntil },
+    );
+  }, [model.state, model.limitedUntil, client, run, fail, finish]);
 
   return { state: model.state, error: model.error, retryAfter, verifyTotp, verifyPasskey };
 }

@@ -48,14 +48,14 @@ interface Model {
 /**
  * The page that a sign-in link opens. It checks the token on mount without effect and signs
  * in only on `confirm()`, a POST that the person starts. The token stays out of the state.
- * Read it from the URL once (for example in a `useState` initializer), pass it on every
- * render and remove it from the address bar with `history.replaceState`. From `confirm()`
- * on, the hook is bound to that token: it checks no other token, and after a limit or a
- * network error `confirm()` tries the same token again.
+ * Read it from the URL once in an effect, pass it on every render and remove it from the
+ * address bar with `history.replaceState`. From `confirm()` on, the hook is bound to that
+ * token: it checks no other token, and after a limit or a network error `confirm()` tries the
+ * same token again.
  */
 export function useLinkSignIn(token: string | null): UseLinkSignIn {
   const client = useAuthClient();
-  const { run } = useTask();
+  const { run } = useTask(client.now);
   // True from `confirm()` on: the token is used, a new check would only answer `invalid`.
   const bound = useRef(false);
   // The token of `confirm()` while a retry can still use it. A ref, never rendered.
@@ -81,8 +81,7 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
     const controller = new AbortController();
     const { signal } = controller;
     void client.linkInspect({ token }, { signal }).then((result) => {
-      // After confirm() an older check must not replace its result.
-      if (signal.aborted || bound.current) return;
+      if (signal.aborted) return;
       setModel((m) =>
         result.ok
           ? { ...m, key, state: result.data, error: null }
@@ -116,39 +115,42 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
     const linkToken = model.confirmed ? confirmedToken.current : token;
     if (linkToken === null) return;
     const link = { email: model.state.email, expiresAt: model.state.expiresAt };
-    await run(async (signal) => {
-      bound.current = true;
-      confirmedToken.current = linkToken;
-      setModel((m) => ({
-        ...m,
-        confirmed: true,
-        state: { status: "redeeming", ...link },
-        error: null,
-      }));
-      const result = await client.linkRedeem({ token: linkToken }, { signal });
-      if (signal.aborted) {
-        // Hidden, not unmounted (React Activity): offer confirm() again instead of
-        // `redeeming`. A used token then answers `invalid`.
-        setModel((m) => ({ ...m, state: { status: "valid", ...link } }));
-        return;
-      }
-      if (result.ok) {
-        confirmedToken.current = null;
-        setModel((m) => ({ ...m, state: result.data, error: null, limitedUntil: null }));
-        return;
-      }
-      const failure = result.error;
-      // A limit, a network error or a server error leaves the link unused: `confirm()` can
-      // try it again. Every other answer is final.
-      const retry = RETRYABLE.has(failure.code);
-      if (!retry) confirmedToken.current = null;
-      setModel((m) => ({
-        ...m,
-        state: retry ? { status: "valid", ...link } : { status: "invalid" },
-        error: failure,
-        limitedUntil: limitedUntil(failure, client.now) ?? m.limitedUntil,
-      }));
-    });
+    await run(
+      async (signal) => {
+        bound.current = true;
+        confirmedToken.current = linkToken;
+        setModel((m) => ({
+          ...m,
+          confirmed: true,
+          state: { status: "redeeming", ...link },
+          error: null,
+        }));
+        const result = await client.linkRedeem({ token: linkToken }, { signal });
+        if (signal.aborted) {
+          // Hidden, not unmounted (React Activity): offer confirm() again instead of
+          // `redeeming`. A used token then answers `invalid`.
+          setModel((m) => ({ ...m, state: { status: "valid", ...link } }));
+          return;
+        }
+        if (result.ok) {
+          confirmedToken.current = null;
+          setModel((m) => ({ ...m, state: result.data, error: null, limitedUntil: null }));
+          return;
+        }
+        const failure = result.error;
+        // A limit, a network error or a server error leaves the link unused: `confirm()` can
+        // try it again. Every other answer is final.
+        const retry = RETRYABLE.has(failure.code);
+        if (!retry) confirmedToken.current = null;
+        setModel((m) => ({
+          ...m,
+          state: retry ? { status: "valid", ...link } : { status: "invalid" },
+          error: failure,
+          limitedUntil: limitedUntil(failure, client.now) ?? m.limitedUntil,
+        }));
+      },
+      { limitedUntil: model.limitedUntil },
+    );
   }, [model, current, token, client, run]);
 
   return { state, error, retryAfter, confirm, inspect };

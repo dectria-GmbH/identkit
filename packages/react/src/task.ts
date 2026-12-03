@@ -1,11 +1,27 @@
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import {
+  useCallback,
+  useEffect,
+  useReducer,
+  useRef,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import type { AuthHookError } from "./types.js";
+
+export interface RunOptions {
+  /** Runs if the action ends aborted: unmount, `cancel()`, or a hide by React `<Activity>`. */
+  undo?: () => void;
+  /** While a rate limit runs until this time (ms, client clock), the action sends nothing. */
+  limitedUntil?: number | null;
+}
 
 /**
  * One running action per hook. `start` answers null while an action runs, so a double click
  * does not send twice. Unmount aborts the running action; its result is then dropped.
+ * `<Activity mode="hidden">` aborts it too; `undo` then takes back its transient state, so
+ * the hook works again when it shows.
  */
-export function useTask() {
+export function useTask(now: () => number = Date.now) {
   const running = useRef<AbortController | null>(null);
   // False after unmount, so a late callback cannot start a request that nothing aborts.
   // The effect sets it again when StrictMode mounts the hook a second time.
@@ -31,18 +47,27 @@ export function useTask() {
     if (running.current?.signal === signal) running.current = null;
   }, []);
 
-  /** Runs `action` as the hook's one action. Does nothing while another action runs. */
+  /**
+   * Runs `action` as the hook's one action. Does nothing while another action runs or while
+   * `limitedUntil` is ahead.
+   */
   const run = useCallback(
-    async (action: (signal: AbortSignal) => Promise<void>): Promise<void> => {
+    async (
+      action: (signal: AbortSignal) => Promise<void>,
+      options: RunOptions = {},
+    ): Promise<void> => {
+      const { limitedUntil: until = null, undo } = options;
+      if (until !== null && until > now()) return;
       const signal = start();
       if (signal === null) return;
       try {
         await action(signal);
       } finally {
         finish(signal);
+        if (signal.aborted) undo?.();
       }
     },
-    [start, finish],
+    [start, finish, now],
   );
 
   const cancel = useCallback(() => {
@@ -70,15 +95,30 @@ export function useSecondsUntil(until: number | null, now: () => number): number
   return Math.ceil(left / 1000);
 }
 
+/**
+ * The transient states of one action. `enter` shows one and clears the error; `undo` brings
+ * back `before` if the hook still shows a state that this action entered. Pass `undo` to
+ * `run`, so an aborted action does not leave the hook busy.
+ */
+export function steps<M extends { state: object; error: AuthHookError | null }>(
+  setModel: Dispatch<SetStateAction<M>>,
+  before: M["state"],
+) {
+  const entered = new Set<M["state"]>();
+  return {
+    enter: (state: M["state"]): void => {
+      entered.add(state);
+      setModel((m) => ({ ...m, state, error: null }));
+    },
+    undo: (): void => {
+      setModel((m) => (entered.has(m.state) ? { ...m, state: before } : m));
+    },
+  };
+}
+
 /** The time until which a `rate_limited` error asks to wait, or null. */
 export function limitedUntil(error: AuthHookError, now: () => number): number | null {
   return error.code === "rate_limited" && error.retryAfter !== null
     ? now() + error.retryAfter * 1000
     : null;
-}
-
-/** Milliseconds since the epoch of an ISO time from the handler, or null. */
-export function timeOf(iso: string): number | null {
-  const time = Date.parse(iso);
-  return Number.isNaN(time) ? null : time;
 }

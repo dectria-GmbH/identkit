@@ -2,7 +2,7 @@ import type { SignInResponse } from "@identkit/web/contract";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AuthClient } from "../client.js";
 import { useAuthClient } from "../context.js";
-import { limitedUntil, useSecondsUntil, useTask } from "../task.js";
+import { limitedUntil, steps, useSecondsUntil, useTask } from "../task.js";
 import type { AuthHookError } from "../types.js";
 import { conditionalMediationAvailable, createCredential, getAssertion } from "../webauthn.js";
 
@@ -102,7 +102,7 @@ async function passkeyCeremony(
 export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskeySignIn {
   const autofillWanted = options.autofill === true;
   const client = useAuthClient();
-  const { run } = useTask();
+  const { run } = useTask(client.now);
   const conditional = useRef<AbortController | null>(null);
   // True while the handler checks a passkey from autofill. A ref, so a click in the same
   // frame, before `verifying` renders, sees it too.
@@ -187,40 +187,43 @@ export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskey
     // A running autofill check finishes first; aborting it could lose a sign-in. After a
     // sign-in result the hook is done.
     if (busy || signedIn || checking.current !== null) return;
-    await run(async (signal) => {
-      // The browser refuses a second request while the autofill request is pending.
-      if (conditional.current !== null) {
-        conditional.current.abort();
-        conditional.current = null;
-        setPhase((p) => (p?.autofill === "listening" ? { ...p, autofill: "ended" } : p));
-      }
-      const unlessFinished = (state: PasskeySignInState, error?: null) =>
-        setModel((m) =>
-          finished(m.state) ? m : { ...m, state, ...(error === undefined ? {} : { error }) },
+    await run(
+      async (signal) => {
+        // The browser refuses a second request while the autofill request is pending.
+        if (conditional.current !== null) {
+          conditional.current.abort();
+          conditional.current = null;
+          setPhase((p) => (p?.autofill === "listening" ? { ...p, autofill: "ended" } : p));
+        }
+        const unlessFinished = (state: PasskeySignInState, error?: null) =>
+          setModel((m) =>
+            finished(m.state) ? m : { ...m, state, ...(error === undefined ? {} : { error }) },
+          );
+        unlessFinished({ status: "waiting" }, null);
+        const result = await passkeyCeremony(client, signal, false, () =>
+          unlessFinished({ status: "verifying" }),
         );
-      unlessFinished({ status: "waiting" }, null);
-      const result = await passkeyCeremony(client, signal, false, () =>
-        unlessFinished({ status: "verifying" }),
-      );
-      if (signal.aborted) {
-        // Hidden, not unmounted (React Activity): do not leave `waiting` behind.
-        unlessFinished(IDLE);
-        return;
-      }
-      if (result === null) {
-        unlessFinished(IDLE);
-      } else {
-        settle(result);
-      }
-      if (
-        result === null ||
-        rejected(result) ||
-        (!result.ok && BROWSER_ENDED.has(result.error.code))
-      ) {
-        setAutofillRun((count) => count + 1);
-      }
-    });
-  }, [busy, signedIn, client, run, settle]);
+        if (signal.aborted) {
+          // Hidden, not unmounted (React Activity): do not leave `waiting` behind.
+          unlessFinished(IDLE);
+          return;
+        }
+        if (result === null) {
+          unlessFinished(IDLE);
+        } else {
+          settle(result);
+        }
+        if (
+          result === null ||
+          rejected(result) ||
+          (!result.ok && BROWSER_ENDED.has(result.error.code))
+        ) {
+          setAutofillRun((count) => count + 1);
+        }
+      },
+      { limitedUntil: model.limitedUntil },
+    );
+  }, [busy, signedIn, model.limitedUntil, client, run, settle]);
 
   // A browser without autofill stays `unavailable`; a new run cannot change that answer.
   const autofill: PasskeyAutofill = !autofillWanted
@@ -246,6 +249,8 @@ export interface UsePasskeyEnrollment {
   retryAfter: number;
   /** Creates a passkey and registers it. From `idle`. */
   register(): Promise<void>;
+  /** Back to `idle`, for example to add one more passkey. Cancels a running registration. */
+  reset(): void;
 }
 
 export interface PasskeyEnrollmentOptions {
@@ -262,7 +267,7 @@ export interface PasskeyEnrollmentOptions {
  */
 export function usePasskeyEnrollment(options: PasskeyEnrollmentOptions = {}): UsePasskeyEnrollment {
   const client = useAuthClient();
-  const { run } = useTask();
+  const { run, cancel } = useTask(client.now);
   const tokenRef = useRef(options.enrollmentToken ?? undefined);
   const [model, setModel] = useState<{
     state: PasskeyEnrollmentState;
@@ -277,35 +282,44 @@ export function usePasskeyEnrollment(options: PasskeyEnrollmentOptions = {}): Us
 
   const register = useCallback(async () => {
     if (model.state.status !== "idle") return;
-    await run(async (signal) => {
-      const grant = tokenRef.current === undefined ? {} : { enrollmentToken: tokenRef.current };
-      const fail = (error: AuthHookError) =>
-        setModel((m) => ({
-          state: { status: "idle" },
-          error,
-          limitedUntil: limitedUntil(error, client.now) ?? m.limitedUntil,
-        }));
-      setModel((m) => ({ ...m, state: { status: "waiting" }, error: null }));
-      const started = await client.passkeyRegisterOptions(grant, { signal });
-      if (signal.aborted) return;
-      if (!started.ok) return fail(started.error);
-      const created = await createCredential(started.data.options, { signal });
-      if (signal.aborted) return;
-      if (!created.ok) return fail(created.error);
-      setModel((m) => ({ ...m, state: { status: "verifying" } }));
-      const done = await client.passkeyRegisterVerify(
-        { response: created.response, ...grant },
-        { signal },
-      );
-      if (signal.aborted) return;
-      if (!done.ok) return fail(done.error);
-      setModel({
-        state: { status: "registered", credentialId: done.data.credentialId },
-        error: null,
-        limitedUntil: null,
-      });
-    });
-  }, [model.state.status, client, run]);
+    const step = steps(setModel, model.state);
+    await run(
+      async (signal) => {
+        const grant = tokenRef.current === undefined ? {} : { enrollmentToken: tokenRef.current };
+        const fail = (error: AuthHookError) =>
+          setModel((m) => ({
+            state: { status: "idle" },
+            error,
+            limitedUntil: limitedUntil(error, client.now) ?? m.limitedUntil,
+          }));
+        step.enter({ status: "waiting" });
+        const started = await client.passkeyRegisterOptions(grant, { signal });
+        if (signal.aborted) return;
+        if (!started.ok) return fail(started.error);
+        const created = await createCredential(started.data.options, { signal });
+        if (signal.aborted) return;
+        if (!created.ok) return fail(created.error);
+        step.enter({ status: "verifying" });
+        const done = await client.passkeyRegisterVerify(
+          { response: created.response, ...grant },
+          { signal },
+        );
+        if (signal.aborted) return;
+        if (!done.ok) return fail(done.error);
+        setModel({
+          state: { status: "registered", credentialId: done.data.credentialId },
+          error: null,
+          limitedUntil: null,
+        });
+      },
+      { undo: step.undo, limitedUntil: model.limitedUntil },
+    );
+  }, [model.state, model.limitedUntil, client, run]);
 
-  return { state: model.state, error: model.error, retryAfter, register };
+  const reset = useCallback(() => {
+    cancel();
+    setModel((m) => ({ ...m, state: { status: "idle" }, error: null }));
+  }, [cancel]);
+
+  return { state: model.state, error: model.error, retryAfter, register, reset };
 }
