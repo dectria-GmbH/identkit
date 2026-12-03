@@ -7,17 +7,21 @@ import type { AuthHookError } from "./types.js";
  */
 export function useTask() {
   const running = useRef<AbortController | null>(null);
+  // False after unmount, so a late callback cannot start a request that nothing aborts.
+  // The effect sets it again when StrictMode mounts the hook a second time.
+  const mounted = useRef(true);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
       running.current?.abort();
       running.current = null;
-    },
-    [],
-  );
+    };
+  }, []);
 
   const start = useCallback((): AbortSignal | null => {
-    if (running.current !== null) return null;
+    if (!mounted.current || running.current !== null) return null;
     const controller = new AbortController();
     running.current = controller;
     return controller.signal;

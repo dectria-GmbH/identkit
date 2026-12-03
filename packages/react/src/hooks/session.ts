@@ -1,5 +1,5 @@
 import type { SessionInfo } from "@identkit/web/contract";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuthClient } from "../context.js";
 import { useTask } from "../task.js";
 import type { AuthHookError } from "../types.js";
@@ -33,9 +33,18 @@ export function useSession(): UseSession {
   const { run } = useTask();
   const [model, setModel] = useState<Model>({ state: { status: "loading" }, error: null });
 
+  // The newest read wins: a refresh aborts the read before it, so an older answer cannot
+  // land last.
+  const latest = useRef<AbortController | null>(null);
+
   const read = useCallback(
-    (signal: AbortSignal) =>
-      client.session({ signal }).then((result) => {
+    async (outer: AbortSignal) => {
+      latest.current?.abort();
+      const controller = new AbortController();
+      latest.current = controller;
+      outer.addEventListener("abort", () => controller.abort(), { once: true });
+      const { signal } = controller;
+      await client.session({ signal }).then((result) => {
         if (signal.aborted) return;
         setModel((previous) =>
           result.ok
@@ -45,7 +54,8 @@ export function useSession(): UseSession {
                 error: result.error,
               },
         );
-      }),
+      });
+    },
     [client],
   );
 

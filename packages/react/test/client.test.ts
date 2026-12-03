@@ -140,7 +140,7 @@ describe("client contract", () => {
     for (const { init } of page.browser.requests) {
       expect(init.credentials).toBe("same-origin");
       expect(init.cache).toBe("no-store");
-      expect(new Headers(init.headers).has("cookie")).toBe(false);
+      expect(init.redirect).toBe("error");
     }
   });
 
@@ -151,6 +151,20 @@ describe("client contract", () => {
     expect(() => createAuthClient({ baseUrl: "//other.example/api/auth" })).toThrow(TypeError);
     expect(() => createAuthClient({ baseUrl: "api/auth" })).toThrow(TypeError);
     expect(() => createAuthClient({ baseUrl: `${ORIGIN}/api/auth/` })).not.toThrow();
+    expect(() => createAuthClient({ baseUrl: "/" })).not.toThrow();
+  });
+
+  it("refuses a base URL that a URL parser would read as another origin", () => {
+    for (const baseUrl of [
+      "/\\other.example/api",
+      "\\\\other.example/api",
+      "/\t/other.example/api",
+      "/\n/other.example/api",
+      "/api/auth?next=x",
+      "/api/auth#x",
+    ]) {
+      expect(() => createAuthClient({ baseUrl }), baseUrl).toThrow(TypeError);
+    }
   });
 
   it("drops fields that the contract does not name, such as a token", async () => {

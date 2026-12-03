@@ -95,15 +95,23 @@ function pageOrigin(): string | null {
  * would not send the `__Host-` cookies there, and a typo must not post codes to another site.
  */
 function resolveBaseUrl(baseUrl: string): string {
+  // A URL parser reads `\` as `/` and drops tabs and newlines, so `/\evil.example` would
+  // leave the origin. A query or fragment would break the route paths.
+  // oxlint-disable-next-line no-control-regex
+  if (/[\\\u0000-\u001f\u007f?#]/.test(baseUrl)) {
+    throw new TypeError("baseUrl must not contain a backslash, a control character, ? or #");
+  }
   const trimmed = baseUrl.replace(/\/+$/, "");
-  if (/^[a-z][a-z\d+.-]*:/i.test(trimmed) || trimmed.startsWith("//")) {
-    const origin = pageOrigin();
-    const target = new URL(trimmed, origin ?? undefined).origin;
-    if (origin === null || target !== origin) {
-      throw new TypeError("baseUrl must be a path or a URL on the origin of the page");
-    }
-  } else if (!trimmed.startsWith("/")) {
+  const origin = pageOrigin();
+  const absolute = /^[a-z][a-z\d+.-]*:/i.test(trimmed) || trimmed.startsWith("//");
+  if (!absolute && !baseUrl.startsWith("/")) {
     throw new TypeError("baseUrl must start with a slash");
+  }
+  if (absolute && origin === null) {
+    throw new TypeError("baseUrl must be a path outside a browser page");
+  }
+  if (origin !== null && new URL(baseUrl, origin).origin !== origin) {
+    throw new TypeError("baseUrl must be a path or a URL on the origin of the page");
   }
   return trimmed;
 }
@@ -180,7 +188,7 @@ export function createAuthClient(options: AuthClientOptions = {}): AuthClient {
 
   // Each body names its fields, so an object with more fields sends only the contract's.
   const enrollment = (token: string | undefined) =>
-    token === undefined ? {} : { enrollmentToken: token };
+    token === undefined || token === "" ? {} : { enrollmentToken: token };
 
   return {
     now,
@@ -233,7 +241,9 @@ export function createAuthClient(options: AuthClientOptions = {}): AuthClient {
         AUTH_ROUTES.oidcBegin,
         {
           provider: body.provider,
-          ...(body.loginHint === undefined ? {} : { loginHint: body.loginHint }),
+          ...(body.loginHint === undefined || body.loginHint === ""
+            ? {}
+            : { loginHint: body.loginHint }),
         },
         readOidcBegin,
         call,

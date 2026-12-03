@@ -47,6 +47,25 @@ interface Model {
 
 type Ceremony = { ok: true; data: SignInResponse } | { ok: false; error: AuthHookError };
 
+/**
+ * Errors after which autofill is offered again. Each one needs the person to pick a passkey
+ * first, so a new request cannot loop. A limit, a network error or a broken browser request
+ * ends autofill until the next mount; the button still works.
+ */
+const OFFER_AUTOFILL_AGAIN: ReadonlySet<string> = new Set([
+  "invalid_credential",
+  "expired",
+  "no_passkey",
+  "not_allowed",
+]);
+
+/** After the button flow, also a closed or failed browser dialog offers autofill again. */
+const OFFER_AFTER_BUTTON: ReadonlySet<string> = new Set([
+  ...OFFER_AUTOFILL_AGAIN,
+  "webauthn_cancelled",
+  "webauthn_failed",
+]);
+
 /** Options, the browser's assertion, then the check. Null if `signal` aborted. */
 async function passkeyCeremony(
   client: AuthClient,
@@ -117,15 +136,20 @@ export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskey
       }
       if (signal.aborted) return;
       setAutofill("listening");
-      const onAssertion = () => setModel((m) => ({ ...m, state: { status: "verifying" } }));
+      const onAssertion = () => {
+        // The check runs now: the button must not abort it.
+        if (conditional.current === controller) conditional.current = null;
+        setModel((m) => ({ ...m, state: { status: "verifying" } }));
+      };
       const result = await passkeyCeremony(client, signal, true, onAssertion);
       if (signal.aborted) return;
       setAutofill("ended");
       // A dismissed autofill is not an error to show; the button stays.
       if (result === null || (!result.ok && result.error.code === "webauthn_cancelled")) return;
       settle(result);
-      // A failed check (an expired challenge, for example) offers autofill again.
-      if (!result.ok) setAutofillRun((count) => count + 1);
+      if (!result.ok && OFFER_AUTOFILL_AGAIN.has(result.error.code)) {
+        setAutofillRun((count) => count + 1);
+      }
     })();
     return () => {
       controller.abort();
@@ -133,29 +157,33 @@ export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskey
     };
   }, [client, autofillWanted, autofillRun, signedIn, settle]);
 
-  const signIn = useCallback(
-    () =>
-      run(async (signal) => {
-        // The browser refuses a second request while the autofill request is pending.
-        conditional.current?.abort();
-        conditional.current = null;
-        setModel((m) => ({ ...m, state: { status: "waiting" }, error: null }));
-        const onAssertion = () => setModel((m) => ({ ...m, state: { status: "verifying" } }));
-        const result = await passkeyCeremony(client, signal, false, onAssertion);
-        if (signal.aborted) return;
-        if (result === null) {
-          setModel((m) => ({ ...m, state: { status: "idle" } }));
-        } else {
-          settle(result);
-        }
-        if (result === null || !result.ok) setAutofillRun((count) => count + 1);
-      }),
-    [client, run, settle],
-  );
+  const busy = model.state.status === "waiting" || model.state.status === "verifying";
+
+  const signIn = useCallback(async () => {
+    // A running autofill check finishes first; aborting it could lose a sign-in.
+    if (busy) return;
+    await run(async (signal) => {
+      // The browser refuses a second request while the autofill request is pending.
+      conditional.current?.abort();
+      conditional.current = null;
+      setModel((m) => ({ ...m, state: { status: "waiting" }, error: null }));
+      const onAssertion = () => setModel((m) => ({ ...m, state: { status: "verifying" } }));
+      const result = await passkeyCeremony(client, signal, false, onAssertion);
+      if (signal.aborted) return;
+      if (result === null) {
+        setModel((m) => ({ ...m, state: { status: "idle" } }));
+      } else {
+        settle(result);
+      }
+      if (result === null || (!result.ok && OFFER_AFTER_BUTTON.has(result.error.code))) {
+        setAutofillRun((count) => count + 1);
+      }
+    });
+  }, [busy, client, run, settle]);
 
   const autofill: PasskeyAutofill = !autofillWanted
     ? "off"
-    : !signedIn && phase?.run === autofillRun
+    : !signedIn && !busy && phase?.run === autofillRun
       ? phase.autofill
       : "ended";
 

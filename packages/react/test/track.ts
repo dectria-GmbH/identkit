@@ -20,7 +20,11 @@ export const renders: string[] = [];
  * Renders `hook` on the page and records each render: the serialised value for the secret
  * scan, and the order of `state.status` values without repeats.
  */
-export function track<T extends { state: { status: string } }>(page: Page, hook: () => T) {
+export function track<T extends { state: { status: string } }>(
+  page: Page,
+  hook: () => T,
+  options: { strict?: boolean } = {},
+) {
   const statuses: string[] = [];
   const view = renderHook(
     () => {
@@ -29,7 +33,7 @@ export function track<T extends { state: { status: string } }>(page: Page, hook:
       if (statuses.at(-1) !== value.state.status) statuses.push(value.state.status);
       return value;
     },
-    { wrapper: page.wrapper },
+    { wrapper: page.wrapper, reactStrictMode: options.strict === true },
   );
   return { ...view, statuses };
 }

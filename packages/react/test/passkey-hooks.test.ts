@@ -117,6 +117,61 @@ describe("usePasskeySignIn", () => {
     expect(hook.result.current.autofill).toBe("listening");
   });
 
+  it("ends autofill after a 429 and does not ask again", async () => {
+    const f = await fixture({
+      tamper: async (response, request) => {
+        if (!request.url.endsWith(AUTH_ROUTES.passkeySignInOptions)) return response;
+        await response.body?.cancel();
+        return Response.json({ error: "rate_limited", retryAfter: 30 }, { status: 429 });
+      },
+    });
+    installFakeWebAuthn(f.authenticator);
+    const page = f.page();
+    const hook = track(page, () => usePasskeySignIn({ autofill: true }));
+    await waitFor(() => expect(hook.result.current.error?.code).toBe("rate_limited"));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    const asked = page.browser.requests.filter((r) =>
+      r.url.endsWith(AUTH_ROUTES.passkeySignInOptions),
+    );
+    expect(asked).toHaveLength(1);
+    expect(hook.result.current.autofill).toBe("ended");
+    expect(hook.result.current.retryAfter).toBe(30);
+  });
+
+  it("lets a running autofill check finish when the button is pressed", async () => {
+    const f = await fixture();
+    await withPasskey(f);
+    const browser = installFakeWebAuthn(f.authenticator);
+    const page = f.page();
+    const hook = track(page, () => usePasskeySignIn({ autofill: true }));
+    await waitFor(() => expect(browser.autofillPending).toBe(true));
+    const held = page.browser.hold(AUTH_ROUTES.passkeySignInVerify);
+
+    act(() => browser.pickPasskey());
+    await held.reached;
+    await waitFor(() => expect(hook.result.current.state).toEqual({ status: "verifying" }));
+    await act(() => hook.result.current.signIn());
+    expect(browser.gets).toHaveLength(1);
+    expect(browser.gets[0]?.signal?.aborted).toBe(false);
+
+    held.release();
+    await waitFor(() => expect(hook.result.current.state.status).toBe("signed_in"));
+    expect(hook.result.current.error).toBeNull();
+  });
+
+  it("listens for autofill and signs in under StrictMode", async () => {
+    const f = await fixture();
+    await withPasskey(f);
+    const browser = installFakeWebAuthn(f.authenticator);
+    const hook = track(f.page(), () => usePasskeySignIn({ autofill: true }), { strict: true });
+    await waitFor(() => expect(hook.result.current.autofill).toBe("listening"));
+    await waitFor(() => expect(browser.autofillPending).toBe(true));
+    expect(browser.gets.filter((call) => call.signal?.aborted === false)).toHaveLength(1);
+
+    act(() => browser.pickPasskey());
+    await waitFor(() => expect(hook.result.current.state.status).toBe("signed_in"));
+  });
+
   it("reports a browser without WebAuthn", async () => {
     const f = await fixture();
     const page = f.page();
@@ -311,5 +366,20 @@ describe("useOidcSignIn", () => {
     expect(navigate).not.toHaveBeenCalled();
     expect(hook.result.current.state).toEqual({ status: "idle" });
     expect(hook.result.current.error).toEqual({ code: "unexpected_response", status: 200 });
+  });
+
+  it("offers the buttons again when the page comes back from the back-forward cache", async () => {
+    const f = await fixture();
+    const navigate = vi.fn<(url: string) => void>();
+    const hook = track(f.page(), () => useOidcSignIn({ navigate }));
+    await act(() => hook.result.current.begin("google"));
+    expect(hook.result.current.state).toEqual({ status: "redirecting" });
+
+    act(() => {
+      const event = new Event("pageshow");
+      Object.defineProperty(event, "persisted", { value: true });
+      globalThis.dispatchEvent(event);
+    });
+    expect(hook.result.current.state).toEqual({ status: "idle" });
   });
 });

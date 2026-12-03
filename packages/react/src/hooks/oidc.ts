@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useAuthClient } from "../context.js";
 import { limitedUntil, useSecondsUntil, useTask } from "../task.js";
 import type { AuthHookError } from "../types.js";
@@ -65,12 +65,27 @@ export function useOidcSignIn(options: OidcSignInOptions = {}): UseOidcSignIn {
           return;
         }
         setModel((m) => ({ ...m, state: { status: "redirecting" } }));
-        (navigate ?? ((url: string) => globalThis.location.assign(url)))(
-          result.data.authorizationUrl,
-        );
+        try {
+          (navigate ?? ((url: string) => globalThis.location.assign(url)))(
+            result.data.authorizationUrl,
+          );
+        } catch (error) {
+          setModel((m) => ({ ...m, state: { status: "idle" } }));
+          throw error;
+        }
       }),
     [client, run, navigate],
   );
+
+  // Back from the provider through the back-forward cache, the page is restored as it was
+  // left: `redirecting`. Offer the buttons again.
+  useEffect(() => {
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) setModel((m) => ({ ...m, state: { status: "idle" } }));
+    };
+    globalThis.addEventListener("pageshow", restored);
+    return () => globalThis.removeEventListener("pageshow", restored);
+  }, []);
 
   return { state: model.state, error: model.error, retryAfter, begin };
 }

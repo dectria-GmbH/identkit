@@ -44,8 +44,9 @@ answers `{ ok: true, data }` or `{ ok: false, error }`, and `error.code` is one 
 - `unexpected_response`: the answer is not part of the contract, for example an HTML error page.
 - `aborted`: the `signal` of the call aborted.
 
-`createAuthClient` throws a `TypeError` for a `baseUrl` on another origin than the page and for a
-relative path without a leading `/`. That is a mistake in the code, not an outcome.
+`createAuthClient` throws a `TypeError` for a `baseUrl` on another origin than the page, for a
+relative path without a leading `/`, and for a `baseUrl` with a backslash, a control character,
+`?` or `#`. That is a mistake in the code, not an outcome.
 
 Every method takes `{ signal }` as its last argument.
 
@@ -116,10 +117,15 @@ hook: render `code_sent` the same way for both.
 `useLinkRequest().requestLink(email)` mails a sign-in link. Its states are `idle`, `requesting`
 and `link_sent`, with `cooldown` as above.
 
-The page that the link opens reads the token from the URL and passes it on every render:
+The page that the link opens reads the token from the URL once, removes it from the address bar
+and passes it on every render:
 
 ```tsx
-const token = new URLSearchParams(location.search).get("token");
+const [token] = useState(() => {
+  const value = new URLSearchParams(location.search).get("token");
+  history.replaceState(null, "", location.pathname);
+  return value;
+});
 const { state, confirm } = useLinkSignIn(token);
 
 if (state.status === "valid") {
@@ -129,7 +135,8 @@ if (state.status === "valid") {
 
 The hook checks the token on mount (`inspecting`, then `valid` or `invalid`) and signs in only
 on `confirm()`, a POST that the person starts. A mail scanner that opens the link does not sign
-anyone in. The token stays out of the state. Remove it from the address bar after reading.
+anyone in. The token stays out of the state. From `confirm()` on, the hook keeps its result and
+checks no token again: a used link answers only `invalid`.
 
 ### usePasskeySignIn
 
@@ -139,7 +146,9 @@ const { state, autofill, signIn } = usePasskeySignIn({ autofill: true });
 return (
   <form>
     <input name="email" autoComplete="username webauthn" />
-    <button type="button" onClick={signIn}>Sign in with a passkey</button>
+    <button type="button" onClick={signIn}>
+      Sign in with a passkey
+    </button>
   </form>
 );
 ```
@@ -147,8 +156,11 @@ return (
 With `autofill: true` the hook starts a conditional mediation request on mount: the browser
 offers passkeys in the field with `autocomplete="username webauthn"`. `autofill` is `off`,
 `unavailable`, `listening` or `ended`. `signIn()` aborts the autofill request first, as the
-browser allows one request at a time. A dismissed autofill is not an error. After a failed
-attempt the hook offers autofill again.
+browser allows one request at a time. While a passkey is checked (`waiting`, `verifying`),
+`signIn()` does nothing. A dismissed autofill is not an error. After a rejected passkey
+(`invalid_credential`, `expired`, `no_passkey`, `not_allowed`) the hook offers autofill again.
+After a limit, a network error or a broken browser request, autofill stays `ended` until the
+next mount; the button still works.
 
 States: `idle`, `waiting` (the browser dialog is open), `verifying`, then the sign-in answer.
 A closed dialog gives the error `webauthn_cancelled`; a browser without WebAuthn gives
@@ -194,7 +206,8 @@ States: `idle`, `requesting`, `code_sent`, `verifying` (with `method`), `granted
 `useOidcSignIn().begin("google", loginHint)` asks the handler for the provider's URL and sends
 the browser there: `idle`, `starting`, `redirecting`. Only an `https` URL leaves the page.
 Pass `navigate` to replace `window.location.assign`. The handler keeps the transaction in a
-cookie and redirects back to the paths of its `oidc` option.
+cookie and redirects back to the paths of its `oidc` option. If the browser restores the page
+from the back-forward cache, the state goes back to `idle`.
 
 ## Security notes
 
@@ -216,10 +229,10 @@ The passkey hooks use the browser's WebAuthn JSON helpers where they exist:
 `PublicKeyCredential.prototype.toJSON`. Without them, the package converts the options and the
 credential itself. That conversion keeps only the `credProps` extension.
 
-| Feature | Chrome | Firefox | Safari |
-| --- | --- | --- | --- |
-| JSON helpers | 129 | 119 | 18.4 |
-| Conditional mediation (autofill) | 108 | 119 | 16 |
+| Feature                          | Chrome | Firefox | Safari |
+| -------------------------------- | ------ | ------- | ------ |
+| JSON helpers                     | 129    | 119     | 18.4   |
+| Conditional mediation (autofill) | 108    | 119     | 16     |
 
 Source: [MDN browser-compat-data, `PublicKeyCredential`][bcd].
 `webAuthnAvailable()` and `conditionalMediationAvailable()` tell you what the browser offers.

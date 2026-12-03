@@ -1,4 +1,5 @@
 import { act, waitFor } from "@testing-library/react";
+import { AUTH_ROUTES } from "@identkit/web/contract";
 import { describe, expect, it } from "vitest";
 import {
   useEmailSignIn,
@@ -128,6 +129,25 @@ describe("useEmailSignIn", () => {
     expect(signal?.aborted).toBe(true);
     expect(hook.statuses).toEqual(["idle", "requesting"]);
   });
+
+  it("sends nothing from a callback that runs after unmount", async () => {
+    const f = await fixture();
+    const page = f.page();
+    const hook = track(page, useEmailSignIn);
+    const stale = hook.result.current;
+    hook.unmount();
+    await stale.requestCode(EMAIL);
+    expect(page.browser.requests).toEqual([]);
+  });
+
+  it("signs in under StrictMode", async () => {
+    const f = await fixture();
+    const hook = track(f.page(), useEmailSignIn, { strict: true });
+    await act(() => hook.result.current.requestCode(EMAIL));
+    expect(hook.result.current.state.status).toBe("code_sent");
+    await act(() => hook.result.current.verifyCode(f.codeFor(EMAIL)));
+    expect(hook.result.current.state.status).toBe("signed_in");
+  });
 });
 
 describe("useLinkRequest and useLinkSignIn", () => {
@@ -160,6 +180,27 @@ describe("useLinkRequest and useLinkSignIn", () => {
 
     const reused = track(f.page(), () => useLinkSignIn(token));
     await waitFor(() => expect(reused.result.current.state.status).toBe("invalid"));
+  });
+
+  it("keeps the result after the page removes the token from the URL", async () => {
+    const f = await fixture();
+    await f.page().client.linkRequest({ email: EMAIL });
+    let token: string | null = f.mail.links.at(-1)?.token ?? null;
+    const page = f.page();
+    const hook = track(page, () => useLinkSignIn(token));
+    await waitFor(() => expect(hook.result.current.state.status).toBe("valid"));
+
+    const redeeming = start(() => hook.result.current.confirm());
+    token = null;
+    hook.rerender();
+    expect(hook.result.current.state.status).toBe("redeeming");
+    await act(() => redeeming);
+    expect(hook.result.current.state.status).toBe("signed_in");
+
+    act(() => hook.result.current.inspect());
+    const inspects = page.browser.requests.filter((r) => r.url.includes("/link/inspect"));
+    expect(inspects).toHaveLength(1);
+    expect(hook.result.current.state.status).toBe("signed_in");
   });
 
   it("stays idle without a token", async () => {
@@ -197,5 +238,19 @@ describe("useSession and useSignOut", () => {
     const session = track(page, useSession);
     await waitFor(() => expect(session.result.current.state.status).toBe("unknown"));
     expect(session.result.current.error).toEqual({ code: "network_error" });
+  });
+
+  it("lets the newest read win when refresh runs during the first read", async () => {
+    const f = await fixture();
+    const page = await f.signedInPage(EMAIL);
+    const held = page.browser.hold(AUTH_ROUTES.session);
+    const session = track(page, useSession);
+    await held.reached;
+    const first = page.browser.requests.at(-1)?.init.signal;
+
+    await act(() => session.result.current.refresh());
+    expect(first?.aborted).toBe(true);
+    expect(session.result.current.state.status).toBe("signed_in");
+    held.release();
   });
 });

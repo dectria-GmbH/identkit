@@ -1,5 +1,5 @@
 import type { SignInResponse } from "@identkit/web/contract";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuthClient } from "../context.js";
 import { limitedUntil, useSecondsUntil, useTask } from "../task.js";
 import type { AuthHookError } from "../types.js";
@@ -25,8 +25,11 @@ export interface UseLinkSignIn {
 }
 
 interface Model {
-  /** The token and check run that `state` belongs to. Another key renders `inspecting`. */
-  key: { token: string; run: number } | null;
+  /**
+   * The check that `state` belongs to: an empty object per token and check run, so the
+   * state names the token without holding it. Another key renders `inspecting`.
+   */
+  key: object | null;
   state: LinkSignInState;
   error: AuthHookError | null;
   limitedUntil: number | null;
@@ -34,14 +37,21 @@ interface Model {
 
 /**
  * The page that a sign-in link opens. It checks the token on mount without effect and signs
- * in only on `confirm()`, a POST that the person starts. The token stays out of the state;
- * pass it from the URL on every render and remove it from the address bar after reading.
+ * in only on `confirm()`, a POST that the person starts. The token stays out of the state.
+ * Read it from the URL once (for example in a `useState` initializer), pass it on every
+ * render and remove it from the address bar with `history.replaceState`. Once `confirm()`
+ * runs, its result stays even if the token changes.
  */
 export function useLinkSignIn(token: string | null): UseLinkSignIn {
   const client = useAuthClient();
   const { run } = useTask();
-  const tokenRef = useRef(token);
+  // True from `confirm()` on: the token is used, a new check would only answer `invalid`.
+  const redeemed = useRef(false);
   const [inspectRun, setInspectRun] = useState(0);
+  // If React drops this cache, the key changes and the hook only checks the token again.
+  // The deps are the point: a new object for each token and check run.
+  // oxlint-disable-next-line react/memo-dependencies, react-hooks/exhaustive-deps
+  const inspectKey = useMemo(() => ({}), [token, inspectRun]);
   const [model, setModel] = useState<Model>({
     key: null,
     state: { status: "idle" },
@@ -49,12 +59,15 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
     limitedUntil: null,
   });
   const retryAfter = useSecondsUntil(model.limitedUntil, client.now);
-  const current = token !== null && model.key?.token === token && model.key.run === inspectRun;
+  const current = token !== null && model.key === inspectKey;
+  const settled =
+    model.state.status === "redeeming" ||
+    model.state.status === "signed_in" ||
+    model.state.status === "second_factor_required";
 
   useEffect(() => {
-    tokenRef.current = token;
-    if (token === null) return undefined;
-    const key = { token, run: inspectRun };
+    if (token === null || redeemed.current) return undefined;
+    const key = inspectKey;
     const controller = new AbortController();
     const { signal } = controller;
     void client.linkInspect({ token }, { signal }).then((result) => {
@@ -71,20 +84,28 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
       );
     });
     return () => controller.abort();
-  }, [client, token, inspectRun]);
+  }, [client, token, inspectKey]);
 
-  const state: LinkSignInState =
-    token === null ? { status: "idle" } : current ? model.state : { status: "inspecting" };
-  const error = current ? model.error : null;
+  const state: LinkSignInState = settled
+    ? model.state
+    : token === null
+      ? { status: "idle" }
+      : current
+        ? model.state
+        : { status: "inspecting" };
+  const error = settled || current ? model.error : null;
 
-  const inspect = useCallback(() => setInspectRun((count) => count + 1), []);
+  const inspect = useCallback(() => {
+    if (!redeemed.current) setInspectRun((count) => count + 1);
+  }, []);
 
   const confirm = useCallback(async () => {
     const key = model.key;
-    const linkToken = tokenRef.current;
+    const linkToken = token;
     if (!current || key === null || model.state.status !== "valid" || linkToken === null) return;
     const link = { email: model.state.email, expiresAt: model.state.expiresAt };
     await run(async (signal) => {
+      redeemed.current = true;
       setModel((m) => ({ ...m, state: { status: "redeeming", ...link }, error: null }));
       const result = await client.linkRedeem({ token: linkToken }, { signal });
       if (signal.aborted) return;
@@ -94,6 +115,8 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
       }
       const failure = result.error;
       const gone = failure.code === "invalid_link" || failure.code === "expired";
+      // A limit or a network error leaves the link unused: it can be confirmed again.
+      if (!gone) redeemed.current = false;
       setModel((m) => ({
         key,
         state: gone ? { status: "invalid" } : { status: "valid", ...link },
@@ -101,7 +124,7 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
         limitedUntil: limitedUntil(failure, client.now) ?? m.limitedUntil,
       }));
     });
-  }, [model, current, client, run]);
+  }, [model, current, token, client, run]);
 
   return { state, error, retryAfter, confirm, inspect };
 }

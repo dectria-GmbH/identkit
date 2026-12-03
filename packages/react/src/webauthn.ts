@@ -95,11 +95,13 @@ function fallbackExtensions(extensions: object | undefined) {
 function requestOptions(json: RequestOptionsJSON): PublicKeyCredentialRequestOptions {
   const parse = statics()?.parseRequestOptionsFromJSON;
   if (typeof parse === "function") {
-    const allowCredentials = json.allowCredentials?.map((item) => ({
-      id: item.id,
-      type: item.type,
-      ...(item.transports === undefined ? {} : { transports: item.transports }),
-    }));
+    const allowCredentials = json.allowCredentials
+      ?.filter((item) => item.type === "public-key")
+      .map((item) => ({
+        id: item.id,
+        type: item.type,
+        ...(item.transports === undefined ? {} : { transports: item.transports }),
+      }));
     return parse.call(globalThis.PublicKeyCredential, {
       challenge: json.challenge,
       ...(json.timeout === undefined ? {} : { timeout: json.timeout }),
@@ -147,11 +149,13 @@ function creationOptions(json: CreationOptionsJSON): PublicKeyCredentialCreation
   const attestation = pick(json.attestation, ["direct", "enterprise", "indirect", "none"] as const);
   const parse = statics()?.parseCreationOptionsFromJSON;
   if (typeof parse === "function") {
-    const excludeCredentials = json.excludeCredentials?.map((item) => ({
-      id: item.id,
-      type: item.type,
-      ...(item.transports === undefined ? {} : { transports: item.transports }),
-    }));
+    const excludeCredentials = json.excludeCredentials
+      ?.filter((item) => item.type === "public-key")
+      .map((item) => ({
+        id: item.id,
+        type: item.type,
+        ...(item.transports === undefined ? {} : { transports: item.transports }),
+      }));
     return parse.call(globalThis.PublicKeyCredential, {
       rp: json.rp,
       user: json.user,
