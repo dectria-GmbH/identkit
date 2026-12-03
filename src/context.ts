@@ -12,10 +12,14 @@ export type OtpMailPurpose = "sign_in" | "step_up";
 
 /**
  * Delivers mails with a one-time secret. identkit passes only the recipient, the secret, its
- * lifetime and, for an invitation, the invitation. The message must not carry other personal
- * data. Build a link in your sender: put the token into the URL fragment
+ * lifetime, for an invitation the invitation, and the caller's `context`. The message must not
+ * carry other personal data. Build a link in your sender: put the token into the URL fragment
  * (`https://app.example/invitation#<token>`), so it is not sent to a server, not logged and not
  * in a `Referer` header.
+ *
+ * `context` is the value that the call which sent the mail got as `context`, the same
+ * reference, for example a tenant to pick the template and the sender address. identkit never
+ * reads, stores, logs or audits it. The field is missing if the call got none.
  */
 export interface MailSender {
   sendCode(message: {
@@ -23,15 +27,22 @@ export interface MailSender {
     code: string;
     purpose: OtpMailPurpose;
     expiresInMinutes: number;
+    context?: unknown;
   }): Promise<void>;
   /** Required with the option `signInLinks`. Mails a single-use sign-in link. */
-  sendSignInLink?(message: { to: string; token: string; expiresInMinutes: number }): Promise<void>;
+  sendSignInLink?(message: {
+    to: string;
+    token: string;
+    expiresInMinutes: number;
+    context?: unknown;
+  }): Promise<void>;
   /** Required with the option `invitations`. Mails the invitation's link. */
   sendInvitation?(message: {
     to: string;
     token: string;
     invitation: InvitationView;
     expiresAt: Date;
+    context?: unknown;
   }): Promise<void>;
   /**
    * Optional. Keeps `task` and starts it one macrotask after the handler returns: collect the tasks
@@ -62,6 +73,11 @@ export interface Context {
    */
   isPrivilegedAccount: (account: AccountView) => Promise<boolean>;
   emit(event: Omit<AuditEvent, "at"> & { at?: Date }): Promise<void>;
+}
+
+/** The `context` field of a mail message: the caller's value, or no field without one. */
+export function mailContext(context: unknown): { context?: unknown } {
+  return context === undefined ? {} : { context };
 }
 
 export function createEmitter(sink: AuditSink, clock: Clock): Context["emit"] {

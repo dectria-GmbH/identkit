@@ -1,5 +1,5 @@
 import { addSeconds, secondsUntil } from "./clock.js";
-import type { Context, MailSender } from "./context.js";
+import { mailContext, type Context, type MailSender } from "./context.js";
 import { normalizeEmail } from "./email.js";
 import { InvalidArgumentError, InvitationChangedError, NotConfiguredError } from "./errors.js";
 import { newIdToken } from "./id-tokens.js";
@@ -63,13 +63,14 @@ export interface Invitations {
    * Administrative. Creates an open invitation and mails its link with `mail.sendInvitation`.
    * `limitKey` is your id of the inviter, for the per-inviter send limit; it is hashed and not
    * stored. If the mail throws, the call throws and the invitation stays open; `resend` sends it
-   * after the cooldown.
+   * after the cooldown. `context` goes to `mail.sendInvitation` unchanged (see `MailSender`).
    */
   create(input: {
     email: string;
     displayName?: string;
     ref?: string;
     limitKey?: string;
+    context?: unknown;
   }): Promise<CreateInvitationResult>;
   /** Read only, for the page that the link opens. Never consumes and never writes. */
   inspect(token: string): Promise<InspectInvitationResult>;
@@ -81,8 +82,14 @@ export interface Invitations {
    * CSRF protection, and only when the person clicks to accept.
    */
   acceptForSession(input: { sessionToken: string; token: string }): Promise<AcceptForSessionResult>;
-  /** Administrative. A new link and a new lifetime; the old link stops working. */
-  resend(invitationId: string, options?: { limitKey?: string }): Promise<ResendInvitationResult>;
+  /**
+   * Administrative. A new link and a new lifetime; the old link stops working. `context` goes to
+   * `mail.sendInvitation` unchanged.
+   */
+  resend(
+    invitationId: string,
+    options?: { limitKey?: string; context?: unknown },
+  ): Promise<ResendInvitationResult>;
   /** Administrative. Returns true if this call ended the invitation. */
   revoke(invitationId: string): Promise<boolean>;
   /** Administrative. */
@@ -185,9 +192,16 @@ export function createInvitations(
     record: InvitationRecord,
     token: string,
     reason: "created" | "resent",
+    context: unknown,
   ): Promise<InvitationView> {
     const invitation = toInvitationView(record, clock.now());
-    await sendInvitation({ to: record.email, token, invitation, expiresAt: record.expiresAt });
+    await sendInvitation({
+      to: record.email,
+      token,
+      invitation,
+      expiresAt: record.expiresAt,
+      ...mailContext(context),
+    });
     await ctx.emit({ type: "invitation.sent", invitationId: record.id, reason });
     return invitation;
   }
@@ -248,7 +262,10 @@ export function createInvitations(
             });
           }
           await ctx.emit({ type: "invitation.created", invitationId: id, addressDigest });
-          return { status: "created", invitation: await mail(record, token, "created") };
+          return {
+            status: "created",
+            invitation: await mail(record, token, "created", input.context),
+          };
         }
         const open = await findOpen(addressDigest, ref);
         if (open) {
@@ -279,7 +296,8 @@ export function createInvitations(
 
     async resend(invitationId, options) {
       const id = requireId(invitationId, "invitationId");
-      const limitKey = checkSendKey(optionsRecord(options, "resend").limitKey, "limitKey");
+      const resendOptions = optionsRecord(options, "resend");
+      const limitKey = checkSendKey(resendOptions.limitKey, "limitKey");
       const invitation = await store.findById(id);
       // An expired invitation can be resent: it gets a new lifetime.
       if (!invitation || !isUnended(invitation)) return { status: "not_open" };
@@ -313,7 +331,7 @@ export function createInvitations(
       }
       return {
         status: "sent",
-        invitation: await mail({ ...invitation, ...next }, token, "resent"),
+        invitation: await mail({ ...invitation, ...next }, token, "resent", resendOptions.context),
       };
     },
 

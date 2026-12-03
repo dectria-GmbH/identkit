@@ -96,12 +96,12 @@ const session = await identkit.sessions.validate(tokenFromCookie);
 
 `createIdentkit(options)` returns these services:
 
-- `emailSignIn`: `requestCode({ email, clientKey })`, `verifyCode({ flowId, code })`,
-  `requestLink({ email, clientKey })`, `inspectLink(token)`, `redeemLink({ token })`,
+- `emailSignIn`: `requestCode({ email, clientKey, context? })`, `verifyCode({ flowId, code })`,
+  `requestLink({ email, clientKey, context? })`, `inspectLink(token)`, `redeemLink({ token })`,
   `purge({ limit? })`. See "How the rules work" and "Sign-in links".
-- `invitations`: `create({ email, displayName?, ref?, limitKey? })`, `inspect(token)`,
+- `invitations`: `create({ email, displayName?, ref?, limitKey?, context? })`, `inspect(token)`,
   `accept({ token })`, `acceptForSession({ sessionToken, token })`,
-  `resend(invitationId, { limitKey? })`, `revoke(invitationId)`, `get(invitationId)`,
+  `resend(invitationId, { limitKey?, context? })`, `revoke(invitationId)`, `get(invitationId)`,
   `list({ ref?, email?, includeEnded?, limit? })`, `purge({ limit? })`. See "Invitations".
 - `sendLimits`: `purge({ limit? })`. See "Send limits".
 - `passkeys`: `startRegistration(grant)`, `finishRegistration(grant, response)`,
@@ -111,9 +111,9 @@ const session = await identkit.sessions.validate(tokenFromCookie);
 - `totp`: `startEnrolment(sessionToken)`, `confirmEnrolment(sessionToken, { factorId, code })`,
   `verifySecondFactor(pendingToken, { code })`, `get(accountId)`, `remove(sessionToken)`,
   `revoke(accountId)` (also deletes pending enrolments), `reseal(accountId)`.
-- `stepUp`: `requestEmailCode(sessionToken)`, `verifyEmailCode(sessionToken, { flowId, code })`,
-  `startPasskey(sessionToken)`, `finishPasskey(sessionToken, response)`,
-  `verifyTotp(sessionToken, { code })`.
+- `stepUp`: `requestEmailCode(sessionToken, { context? })`,
+  `verifyEmailCode(sessionToken, { flowId, code })`, `startPasskey(sessionToken)`,
+  `finishPasskey(sessionToken, response)`, `verifyTotp(sessionToken, { code })`.
 - `sessions`: `validate(token)`, `requireStepUp(token, { methods?, maxAgeSeconds? })`,
   `rotate(token)`, `revoke(token)`, `revokeById(id)`, `revokeAll(accountId, { exceptSessionId })`.
   See "Step-up per request".
@@ -489,7 +489,8 @@ E-mail codes:
 - A success resets only the counts of its own client key and leaves the address count, so wrong
   codes from another client cannot show whether the owner signed in.
 - Sign-in mails are also capped per address (see "Send limits").
-- The mail sender receives only the recipient, the code, the purpose and the lifetime.
+- The mail sender receives only the recipient, the code, the purpose, the lifetime and the
+  caller's `context` (see "Mail context").
 
 Guess odds: assume an attacker who knows the addresses and has unlimited networks. With
 `addressAttempts` 20 per day, an address gets at most 7,300 guesses a year, whatever the owner
@@ -600,6 +601,19 @@ const checked = await ik.sessions.requireStepUp(sessionToken, {
 });
 if (!checked.ok) return askForStepUp(checked.reason); // your step-up page
 ```
+
+Mail context:
+
+- `emailSignIn.requestCode`, `emailSignIn.requestLink`, `stepUp.requestEmailCode`,
+  `invitations.create` and `invitations.resend` take an optional `context`. identkit passes it
+  unchanged, as the same reference, to `mail.sendCode`, `sendSignInLink` or `sendInvitation`, as
+  the field `context` of the message. Use it to pick the template, the language or the sender
+  address, for example by tenant.
+- identkit never reads, stores, logs or audits `context`. A message gets no `context` field if
+  the call passed none.
+- With `mail.defer`, the deferred task sends the same message, `context` included.
+- If identkit sends no mail (a cooldown, a send limit, a lock, or an address that the recipient
+  policy `known` leaves out), it calls no sender, and `context` goes nowhere.
 
 Passkeys:
 
