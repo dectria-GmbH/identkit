@@ -85,7 +85,9 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
     const controller = new AbortController();
     const { signal } = controller;
     void client.linkInspect({ token }, { signal }).then((result) => {
-      if (signal.aborted) return;
+      // A hide and show by React Activity starts this check again while confirm() runs: its
+      // late answer must not replace the result of confirm().
+      if (signal.aborted || bound.current) return;
       if (!result.ok) limit(INSPECT, result.error);
       setModel((m) =>
         result.ok

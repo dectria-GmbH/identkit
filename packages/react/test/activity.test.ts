@@ -1,9 +1,10 @@
-import { act } from "@testing-library/react";
+import { act, waitFor } from "@testing-library/react";
 import { AUTH_ROUTES } from "@identkit/web/contract";
 import { describe, expect, it, vi } from "vitest";
 import {
   useEmailSignIn,
   useLinkRequest,
+  useLinkSignIn,
   useOidcSignIn,
   usePasskeyEnrollment,
   useSecondFactor,
@@ -238,5 +239,26 @@ describe("a hook hidden by React Activity during an action", () => {
       hook.result.current.requestEmailCode(),
     );
     expect(hook.result.current.state).toEqual({ status: "idle" });
+  });
+
+  it("useLinkSignIn: a check that a show starts again does not replace the result of confirm()", async () => {
+    const f = await fixture();
+    await f.page().client.linkRequest({ email: EMAIL });
+    const token = f.mail.links.at(-1)?.token ?? null;
+    const page = f.page();
+    const hook = track(page, () => useLinkSignIn(token));
+    await waitFor(() => expect(hook.result.current.state.status).toBe("valid"));
+
+    hook.hide();
+    const inspect = page.browser.hold(AUTH_ROUTES.linkInspect);
+    hook.show();
+    await inspect.reached;
+    await act(() => hook.result.current.confirm());
+    expect(hook.result.current.state.status).toBe("signed_in");
+    inspect.release();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(hook.result.current.state.status).toBe("signed_in");
   });
 });
