@@ -2,7 +2,11 @@ import { addSeconds } from "./clock.js";
 import type { AuthMethod, StepUpMethod } from "./config.js";
 import type { Context } from "./context.js";
 import { isTokenShaped, randomId, randomToken } from "./crypto.js";
-import { AllSessionsRevokedHookError, OperationRolledBackError } from "./errors.js";
+import {
+  AllSessionsRevokedHookError,
+  InvalidArgumentError,
+  OperationRolledBackError,
+} from "./errors.js";
 import type { SessionRecord, SessionState, StepUpRecord } from "./storage/types.js";
 
 /** What a consumer sees of a valid session. Never contains the token. */
@@ -22,6 +26,33 @@ export interface IssuedSession {
   session: SessionView;
 }
 
+/** What `sessions.requireStepUp` asks of the step-up. */
+export interface StepUpRequirement {
+  /** Narrows the policy's `stepUpMethods`; it never widens them. */
+  methods?: StepUpMethod[];
+  /** Shortens `stepUp.validitySeconds` for this call. */
+  maxAgeSeconds?: number;
+}
+
+/** The largest `maxAgeSeconds`: the upper bound of `stepUp.validitySeconds`. */
+const MAX_STEP_UP_AGE_SECONDS = 3600;
+
+/** The step-up window of a call in seconds. Throws `InvalidArgumentError` for a bad value. */
+function stepUpWindow(validitySeconds: number, maxAgeSeconds: unknown): number {
+  if (maxAgeSeconds === undefined) return validitySeconds;
+  if (
+    typeof maxAgeSeconds !== "number" ||
+    !Number.isInteger(maxAgeSeconds) ||
+    maxAgeSeconds < 1 ||
+    maxAgeSeconds > MAX_STEP_UP_AGE_SECONDS
+  ) {
+    throw new InvalidArgumentError(
+      `maxAgeSeconds must be an integer from 1 to ${MAX_STEP_UP_AGE_SECONDS}`,
+    );
+  }
+  return Math.min(validitySeconds, maxAgeSeconds);
+}
+
 export type StepUpCheck =
   { ok: true; session: SessionView } | { ok: false; reason: "no_session" | "step_up_required" };
 
@@ -30,9 +61,11 @@ export interface Sessions {
   validate(token: string): Promise<SessionView | null>;
   /**
    * Like `validate`, and also requires a step-up within the configured validity window by
-   * one of `methods` (default: the policy's step-up methods). Use it before sensitive actions.
+   * one of `methods` (default: the policy's step-up methods). `maxAgeSeconds` (an integer from
+   * 1 to 3600, else `InvalidArgumentError`) can only shorten the window: the smaller of it and
+   * `stepUp.validitySeconds` applies. Use it before sensitive actions.
    */
-  requireStepUp(token: string, options?: { methods?: StepUpMethod[] }): Promise<StepUpCheck>;
+  requireStepUp(token: string, options?: StepUpRequirement): Promise<StepUpCheck>;
   /** Issues a new token for the session and invalidates the old one. */
   rotate(token: string): Promise<IssuedSession | null>;
   revoke(token: string): Promise<boolean>;
@@ -352,6 +385,8 @@ export function createSessions(
     },
 
     async requireStepUp(token, options) {
+      // Before any read: a wrong argument is a bug in the caller, not a missing step-up.
+      const windowSeconds = stepUpWindow(config.stepUp.validitySeconds, options?.maxAgeSeconds);
       const session = await sessions.validate(token);
       if (!session) return { ok: false, reason: "no_session" };
       const policy = await ctx.getPolicy();
@@ -362,7 +397,7 @@ export function createSessions(
       const fresh =
         stepUp !== null &&
         methods.includes(stepUp.method) &&
-        clock.now().getTime() < addSeconds(stepUp.at, config.stepUp.validitySeconds).getTime();
+        clock.now().getTime() < addSeconds(stepUp.at, windowSeconds).getTime();
       return fresh ? { ok: true, session } : { ok: false, reason: "step_up_required" };
     },
 

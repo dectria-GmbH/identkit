@@ -114,8 +114,9 @@ const session = await identkit.sessions.validate(tokenFromCookie);
 - `stepUp`: `requestEmailCode(sessionToken)`, `verifyEmailCode(sessionToken, { flowId, code })`,
   `startPasskey(sessionToken)`, `finishPasskey(sessionToken, response)`,
   `verifyTotp(sessionToken, { code })`.
-- `sessions`: `validate(token)`, `requireStepUp(token, { methods })`, `rotate(token)`,
-  `revoke(token)`, `revokeById(id)`, `revokeAll(accountId, { exceptSessionId })`.
+- `sessions`: `validate(token)`, `requireStepUp(token, { methods?, maxAgeSeconds? })`,
+  `rotate(token)`, `revoke(token)`, `revokeById(id)`, `revokeAll(accountId, { exceptSessionId })`.
+  See "Step-up per request".
 - `approvals`: `start({ sessionToken, payloadHash, levels? })`,
   `verify({ sessionToken, payloadHash, levels?, response })` or
   `verify({ sessionToken, payloadHash, levels?, approvalId, code })`.
@@ -262,7 +263,8 @@ Second factor after an e-mail code:
   `secondFactor: "none"`, it signs in with the e-mail code alone. identkit does not call
   `isPrivilegedAccount` at sign-in while this value is set. The value applies to e-mail codes,
   sign-in links, invitation accepts and external providers. Use it when operators sign in by
-  e-mail code, and protect sensitive actions with a fresh step-up instead (see below).
+  e-mail code, and protect sensitive actions with a fresh step-up instead (see below and "Step-up
+  per request" under "How the rules work").
 - With `if_enrolled` (or a privileged account under `required`), every enrolled factor counts,
   also one that `secondFactorMethods` does not allow. If the account has factors but none is
   allowed, the answer is `second_factor_unavailable` with reason `method_not_allowed`, not a
@@ -571,6 +573,33 @@ Sessions:
   the sink refuses `totp.enrolled` or `passkey.registered`, and the sink's error goes up. On a
   rollback the sink's error goes up as the `cause` of `OperationRolledBackError`, unless an
   earlier error came first.
+
+Step-up per request:
+
+- `sessions.requireStepUp(token, { methods?, maxAgeSeconds? })` answers `{ ok: true, session }`
+  or `{ ok: false, reason }` with `no_session` or `step_up_required`. Call it before every
+  sensitive action.
+- `methods` narrows the policy's `stepUpMethods` for this call; it never widens them. You can
+  choose it per request, for example from a setting of the tenant.
+- `maxAgeSeconds` can only shorten `stepUp.validitySeconds`: the smaller of the two applies. It
+  must be an integer from 1 to 3600, else the call throws `InvalidArgumentError` before it reads
+  the session. Use it for an action that needs a very recent proof.
+- If the call requires `passkey` and the account has no passkey, the answer is
+  `step_up_required`, as for any missing step-up. `stepUp.startPasskey` answers `no_passkey` for
+  such an account, so your step-up page can tell the cases apart. The enrolment then has three
+  steps: a fresh step-up by another method (for example `stepUp.requestEmailCode` and
+  `stepUp.verifyEmailCode`), the passkey registration with the new session token
+  (`passkeys.startRegistration`, `passkeys.finishRegistration`), and a passkey step-up
+  (`stepUp.startPasskey`, `stepUp.finishPasskey`). A test runs this sequence.
+
+```ts
+// tenantMethod: "passkey", "totp" or "email_otp", from your tenant settings.
+const checked = await ik.sessions.requireStepUp(sessionToken, {
+  methods: [tenantMethod],
+  maxAgeSeconds: 120,
+});
+if (!checked.ok) return askForStepUp(checked.reason); // your step-up page
+```
 
 Passkeys:
 

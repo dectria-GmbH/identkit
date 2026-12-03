@@ -132,6 +132,7 @@ export type {
   SessionView,
   IssuedSession,
   StepUpCheck,
+  StepUpRequirement,
   AllSessionsRevokedEvent,
   AllSessionsRevokedHook,
 } from "./sessions.js";
