@@ -9,6 +9,7 @@ import {
   NotConfiguredError,
   RecoveryCodeNotifyError,
   SessionsNotRevokedError,
+  type AuditEventType,
   type RecoveryCodeNotice,
   type SignInPolicy,
 } from "../src/index.js";
@@ -17,6 +18,7 @@ import {
   createRecordingAuditSink,
   createRecordingMailSender,
   createTestSealer,
+  type RecordingAuditSink,
 } from "../src/testing/index.js";
 import {
   emailFirstPolicy,
@@ -940,5 +942,102 @@ describe("recovery codes: lockdown errors", () => {
       expect.objectContaining({ accountId: user.accountId, count: 10 }),
     ]);
     expect(await t.ik.recoveryCodes.status(user.accountId)).toBeNull();
+  });
+});
+
+/** The store whose code deletion throws `error` once after `arm()`. */
+function codeCleanupThrowing(error: Error) {
+  const base = createMemoryStore();
+  const codes = base.recoveryCodes;
+  if (!codes) throw new Error("store has no recoveryCodes");
+  let armed = false;
+  const store: IdentkitStore = {
+    ...base,
+    recoveryCodes: {
+      ...codes,
+      deleteAllForAccount: async (accountId) => {
+        if (armed) {
+          armed = false;
+          throw error;
+        }
+        return codes.deleteAllForAccount(accountId);
+      },
+    },
+  };
+  return { store, arm: () => (armed = true) };
+}
+
+/** An audit sink that throws `error` on each of the next events of `types`, once per type. */
+function failSinkWith(audit: RecordingAuditSink, error: Error, types: AuditEventType[]) {
+  const emit = audit.emit.bind(audit);
+  const pending = new Set<AuditEventType>(types);
+  audit.emit = (event) => {
+    if (pending.delete(event.type)) throw error;
+    return emit(event);
+  };
+}
+
+describe("recovery codes: an error object is never marked for another call", () => {
+  it("an error object that failed a cleanup step is not marked for later calls", async () => {
+    const shared = new Error("shared unavailable");
+    const { store, arm } = codeCleanupThrowing(shared);
+    const t = recoverySetup({ store });
+    const user = await t.userWithCodes("person@example.org");
+    arm();
+    await expect(t.ik.passkeys.revoke(user.accountId, user.credentialId)).rejects.toBe(shared);
+    const other = await t.signIn("other@example.org");
+    failSinkWith(t.audit, shared, ["session.revoked", "account.disabled"]);
+    await expect(t.ik.accounts.disable(other.account.id)).rejects.toBe(shared);
+  });
+
+  it("the same holds for an instance without the option", async () => {
+    const shared = new Error("shared unavailable");
+    const { store, arm } = codeCleanupThrowing(shared);
+    const withOption = recoverySetup({ store });
+    const user = await withOption.userWithCodes("person@example.org");
+    arm();
+    await expect(withOption.ik.passkeys.revoke(user.accountId, user.credentialId)).rejects.toBe(
+      shared,
+    );
+    const plain = setup({});
+    const other = await plain.signIn("other@example.org");
+    failSinkWith(plain.audit, shared, ["session.revoked", "account.disabled"]);
+    await expect(plain.ik.accounts.disable(other.account.id)).rejects.toBe(shared);
+  });
+});
+
+describe("recovery codes: which failures aggregate", () => {
+  it("a refused cleanup event and a failing second token pass throw both", async () => {
+    const base = createMemoryStore();
+    let passes = 0;
+    const store: IdentkitStore = {
+      ...base,
+      enrollment: {
+        ...base.enrollment,
+        revokeAllForAccount: async (accountId, at) => {
+          passes += 1;
+          if (passes === 2) throw new Error("token store down");
+          return base.enrollment.revokeAllForAccount(accountId, at);
+        },
+      },
+    };
+    const t = recoverySetup({ store });
+    const user = await t.userWithCodes("person@example.org");
+    passes = 0;
+    failSinkWith(t.audit, new Error("sink down"), ["recovery_codes.revoked"]);
+    const error = await t.ik.recoveryCodes.revoke(user.accountId).catch((e) => e);
+    expect(aggregated(error)).toEqual(["sink down", "token store down"]);
+  });
+
+  it("a down sink on the cleanup's own events gives the first sink error", async () => {
+    const t = recoverySetup();
+    const user = await t.userWithCodes("person@example.org");
+    const sink = new Error("sink down");
+    failSinkWith(t.audit, sink, [
+      "passkey.removed",
+      "recovery_codes.revoked",
+      "enrollment.revoked",
+    ]);
+    await expect(t.ik.passkeys.remove(user.token, user.credentialId)).rejects.toBe(sink);
   });
 });

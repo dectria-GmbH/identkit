@@ -1,7 +1,7 @@
 import { addSeconds } from "./clock.js";
 import type { AuthMethod, StepUpMethod } from "./config.js";
 import type { Context } from "./context.js";
-import { combineErrors } from "./first-error.js";
+import { combineErrors, unwrapCleanup } from "./first-error.js";
 import { isTokenShaped, randomId, randomToken } from "./crypto.js";
 import {
   AllSessionsRevokedHookError,
@@ -168,8 +168,9 @@ export async function finishThenRunHook(
     await revocation.runHook();
     return;
   }
-  await revocation.runHook({ auditError: failure.error });
-  throw failure.error;
+  const error = unwrapCleanup(failure.error);
+  await revocation.runHook({ auditError: error });
+  throw error;
 }
 
 /**

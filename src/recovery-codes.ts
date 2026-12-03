@@ -4,7 +4,7 @@ import { addSeconds } from "./clock.js";
 import type { IdentkitConfig, SignInPolicy } from "./config.js";
 import type { Context } from "./context.js";
 import { randomId, randomToken } from "./crypto.js";
-import { markCleanupError, runAll } from "./first-error.js";
+import { cleanupStep, CleanupStepError, runAll, unwrapCleanup } from "./first-error.js";
 import {
   InvalidArgumentError,
   MethodNotAllowedError,
@@ -113,6 +113,12 @@ export interface RecoveryCodes {
  */
 export interface SecondFactorHooks {
   removed(accountId: string): Promise<void>;
+  /**
+   * `removed` for a step in `runAll`: the error of a failed store step carries the cleanup flag
+   * (`CleanupStepError`), so that a sink error cannot hide it. Pass the error on to
+   * `finishThenRunHook` or to `unwrapCleanup`.
+   */
+  removedStep(accountId: string): Promise<void>;
   activating(accountId: string): Promise<void>;
 }
 
@@ -201,13 +207,15 @@ export function createRecoveryCodes(
     reasons: { codes: string; tokens: string },
   ): Promise<number> {
     const tokensEvent = { type: "enrollment.revoked", accountId, reason: reasons.tokens } as const;
-    let tokens = await store.enrollment.revokeAllForAccount(accountId, clock.now());
+    let tokens = await cleanupStep(() =>
+      store.enrollment.revokeAllForAccount(accountId, clock.now()),
+    );
     let deleted: number;
     try {
       deleted = await codes.deleteAllForAccount(accountId);
     } catch (error) {
       if (tokens > 0) await ctx.emit(tokensEvent).catch(() => undefined);
-      throw error;
+      throw new CleanupStepError(error);
     }
     // The codes are gone and a retry cannot record that, so each of the steps below runs also
     // after an earlier one failed.
@@ -227,7 +235,7 @@ export function createRecoveryCodes(
           tokens += await store.enrollment.revokeAllForAccount(accountId, clock.now());
         } catch (error) {
           if (tokens > 0) await ctx.emit(tokensEvent).catch(() => undefined);
-          throw markCleanupError(error);
+          throw new CleanupStepError(error);
         }
         if (tokens > 0) await ctx.emit(tokensEvent);
       },
@@ -437,18 +445,28 @@ export function createRecoveryCodes(
     },
 
     async revoke(accountId) {
-      return lockDown(accountId, { codes: "administrative", tokens: "recovery_codes_revoked" });
+      try {
+        return await lockDown(accountId, {
+          codes: "administrative",
+          tokens: "recovery_codes_revoked",
+        });
+      } catch (error) {
+        throw unwrapCleanup(error);
+      }
     },
   };
 
   const factorHooks: SecondFactorHooks = {
+    async removedStep(accountId) {
+      const enrolled = await cleanupStep(() => enrolledSecondFactors(ctx, accountId));
+      if (enrolled.length > 0) return;
+      await lockDown(accountId, { codes: "last_factor_removed", tokens: "last_factor_removed" });
+    },
     async removed(accountId) {
-      // A failure here is a cleanup error: the caller's own error must not hide it.
       try {
-        if ((await enrolledSecondFactors(ctx, accountId)).length > 0) return;
-        await lockDown(accountId, { codes: "last_factor_removed", tokens: "last_factor_removed" });
+        await factorHooks.removedStep(accountId);
       } catch (error) {
-        throw markCleanupError(error);
+        throw unwrapCleanup(error);
       }
     },
     async activating(accountId) {
@@ -484,5 +502,6 @@ export function unconfiguredRecoveryCodes(): RecoveryCodes {
 /** Without the option, a factor change leaves the table alone: it may not exist. */
 export const noRecoveryCodeCleanup: SecondFactorHooks = {
   removed: () => Promise.resolve(),
+  removedStep: () => Promise.resolve(),
   activating: () => Promise.resolve(),
 };

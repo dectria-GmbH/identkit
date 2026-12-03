@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { combineErrors, markCleanupError } from "../src/first-error.js";
+import { CleanupStepError, combineErrors } from "../src/first-error.js";
 import { finishThenRunHook, noRevocation, type Revocation } from "../src/sessions.js";
 
 const sinkError = (message: string) => new Error(message);
-const cleanupError = (message: string) => markCleanupError(new Error(message));
+const cleanupError = (message: string) => new CleanupStepError(new Error(message));
 
 const withAuditFailure = (hookCalls: unknown[]): Revocation => ({
   ...noRevocation,
@@ -62,7 +62,7 @@ describe("finishThenRunHook", () => {
 
 describe("combineErrors", () => {
   it("wraps a primitive cleanup error and keeps it as the cause", () => {
-    const wrapped = markCleanupError("down");
+    const wrapped = new CleanupStepError("down").original;
     expect(wrapped).toBeInstanceOf(Error);
     expect((wrapped as Error).cause).toBe("down");
   });

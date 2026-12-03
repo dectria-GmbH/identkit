@@ -655,7 +655,7 @@ export function createPasskeys(
           async () => {
             if (removed) await ctx.emit(removedEvent);
           },
-          () => factorHooks.removed(loaded.record.accountId),
+          () => factorHooks.removedStep(loaded.record.accountId),
         ),
       );
       return removed ? { status: "removed" } : { status: "denied", reason: "not_found" };
@@ -705,7 +705,7 @@ export function createPasskeys(
           async () => {
             if (removed) await ctx.emit(removedEvent);
           },
-          () => factorHooks.removed(accountId),
+          () => factorHooks.removedStep(accountId),
         ).catch(async (error: unknown) => {
           await recordTokensBestEffort();
           throw error;

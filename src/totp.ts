@@ -724,7 +724,7 @@ export function createTotp(
               sessionId: record.id,
               factorId: factor.id,
             }),
-          () => factorHooks.removed(record.accountId),
+          () => factorHooks.removedStep(record.accountId),
         ),
       );
       return { status: "removed" };
@@ -782,7 +782,7 @@ export function createTotp(
               });
             }
           },
-          () => factorHooks.removed(accountId),
+          () => factorHooks.removedStep(accountId),
         ).catch(async (error: unknown) => {
           await recordTokensBestEffort();
           throw error;
