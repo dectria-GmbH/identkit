@@ -68,7 +68,7 @@ export interface IdentkitOptions {
   policy: SignInPolicy | (() => SignInPolicy | Promise<SignInPolicy>);
   /**
    * Required. Decides whether an account is privileged. A privileged account always needs a
-   * second factor after an e-mail code, whatever the policy's `secondFactor` says, and is
+   * second factor after a first-factor sign-in, whatever the policy's `secondFactor` says, and is
    * refused a session if it has none. Pass `() => false` if no account is privileged.
    * Called on every sign-in by e-mail code, sign-in link, invitation accept and external
    * provider; if it throws, the sign-in fails. Not called while the

@@ -2547,8 +2547,9 @@ identkit returns tokens; your HTTP layer stores them. Recommendations:
   both lets it block a sign-in but never replace the token. A `__Host-` name stops the planting.
   A cookie name outside the RFC 9110 token characters throws `InvalidArgumentError`. If your
   server joins several `Cookie` header lines with `, ` instead of `; `, the helper misreads the
-  header: the last cookie of each line is lost, because its value absorbs the `, ` and the next
-  cookie, and so is every cookie after the first line. HTTP/2 servers join the lines with `; `
+  header: at each join, the last cookie of the earlier line and the first cookie of the next line
+  merge into one pair, so both are lost (`a=1; s=T` and `c=3; d=4` give `a=1; s=T, c=3; d=4`,
+  and the pair `s=T, c=3` has no usable name). HTTP/2 servers join the lines with `; `
   (RFC 9113, section 8.2.3).
 - Store the pending token of a second-factor sign-in and the `flowId` of a code request in
   separate short-lived cookies with the same attributes.
