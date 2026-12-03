@@ -1,7 +1,8 @@
 /**
  * A failed store step of the recovery code cleanup. Call-scoped by construction: the flag lives
- * in this wrapper, which `runAll`, `combineErrors` and `finishThenRunHook` unwrap within one
- * call, so the error object that it holds is never marked for another call.
+ * in this wrapper. `combineErrors` re-wraps its result, and `recoveryCodes.revoke`, `removed` and
+ * `finishThenRunHook` unwrap it before an error leaves the call. So the error object that it
+ * holds is never marked for another call.
  */
 export class CleanupStepError extends Error {
   /** The error of the step. A value that is no object becomes an `Error` with it as `cause`. */

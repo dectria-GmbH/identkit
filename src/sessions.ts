@@ -146,8 +146,8 @@ export const noRevocation: Revocation = {
  * Runs `events`, the caller's own audit events (and the writes that belong to them), then the
  * hook. `events` runs also after a sink failure on a `session.revoked` event of `revocation`,
  * and the hook runs also when `events` throws: a throwing audit sink skips neither. If only
- * the audit sink failed, its first error goes up. If `events` also failed for another reason, an
- * `AggregateError` holds both errors, the revocation's first (see `combineErrors`). It goes up
+ * the audit sink failed, its first error goes up. If a cleanup store step of `events` failed too,
+ * an `AggregateError` holds both errors, the revocation's first (see `combineErrors`). It goes up
  * after the hook ran. If the hook
  * throws, its `AllSessionsRevokedHookError` goes up instead and carries that first error as
  * `auditError`.

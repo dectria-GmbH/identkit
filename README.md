@@ -574,10 +574,9 @@ Sessions:
   Then the first sink error goes up after the hook ran. (With the option `recoveryCodes`, a
   failing store step of the cleanup joins it in an `AggregateError`; see "TOTP".) If the hook
   throws as well, `AllSessionsRevokedHookError` goes up, because only the hook needs a re-run,
-  and its
-  `auditError` holds that first sink error: the refused event is missing, and later events may
-  be missing too if the sink stayed down. In `totp.confirmEnrolment`, `auditError` can also hold
-  the throttle store's error from the reset after a successful enrolment. Without such a
+  and its `auditError` holds that first sink error: the refused event is missing, and later
+  events may be missing too if the sink stayed down. In `totp.confirmEnrolment`, `auditError` can
+  also hold the throttle store's error from the reset after a successful enrolment. Without such a
   failure, `auditError` is undefined. In short: sink fails only, the sink's error goes up; hook
   fails only, `AllSessionsRevokedHookError` without `auditError`; both fail,
   `AllSessionsRevokedHookError` with `auditError`. After a rollback, each of these goes up as
@@ -749,12 +748,14 @@ TOTP:
   with `sessions.revokeAll(error.accountId, error.revokeAllOptions)`, which also runs the hook.
   With recovery codes on, the cleanup of the codes still runs. If it fails too, the `cause` of
   `SessionsNotRevokedError` is an `AggregateError` of the revocation error and the cleanup error,
-  in this order; otherwise the cause is the revocation error. Errors of the audit sink keep the
+  in this order; otherwise the cause is the revocation error. This cause aggregates any failure of
+  the cleanup, also a sink error on the cleanup's own events: it follows a different rule than the
+  thrown error. Errors of the audit sink keep the
   rule of "Audit events": the first sink error goes up, also from a sink that is down, and also
   if the sink refuses the cleanup's own events (`recovery_codes.revoked` and `enrollment.revoked`).
   With the option `recoveryCodes`, the call throws an `AggregateError` only when a store step of
-  the cleanup fails and another step fails too. The store steps are the deletion of the codes, the
-  second pass that ends enrollment tokens and the read of the account's factors. The calls are
+  the cleanup fails and another step fails too. The store steps are the deletion of the codes, both
+  passes that end enrollment tokens and the read of the account's factors. The calls are
   `passkeys.remove`, `passkeys.revoke`, `totp.remove`, `totp.revoke` and `recoveryCodes.revoke`.
   The `errors` of the `AggregateError` hold the errors in step order, the first failure first,
   and `auditError` of an `AllSessionsRevokedHookError` then holds it. It can nest in another one:
