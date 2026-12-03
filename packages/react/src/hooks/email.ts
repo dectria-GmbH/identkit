@@ -18,12 +18,21 @@ interface Model<State> {
   limitedUntil: number | null;
 }
 
-/** Seconds until a resend can succeed: the later of `resendAfter` and a rate limit. */
-function useCooldown(client: AuthClient, sent: MailSent | null, limited: number | null) {
+/**
+ * `retryAfter` counts down the limit of the last error. `cooldown` counts down until a mail to
+ * the address of `sent` can go: the later of `resendAfter` and a limit on that address.
+ */
+function useCooldown(
+  client: AuthClient,
+  sent: MailSent | null,
+  limited: number | null,
+  addressHeldUntil: number | null,
+) {
   const retryAfter = useSecondsUntil(limited, client.now);
   const resendAt = sent === null ? null : client.clientTime(sent.resendAfter);
   const untilResend = useSecondsUntil(resendAt, client.now);
-  return { retryAfter, cooldown: Math.max(retryAfter, untilResend) };
+  const untilAddress = useSecondsUntil(addressHeldUntil, client.now);
+  return { retryAfter, cooldown: Math.max(untilAddress, untilResend) };
 }
 
 /** True if a new mail to `email` must wait: the last one went to the same address. */
@@ -69,15 +78,19 @@ type Send = (
   signal: AbortSignal,
 ) => Promise<AuthResult<MailSentResponse>>;
 
+/** The rate limit of a mail route holds one address. */
+const mailHold = (route: "emailRequest" | "linkRequest", email: string) => `${route}:${email}`;
+
 /** The request part that sign-in codes and sign-in links share. */
 function useMailRequest<State extends { status: string }>(
+  route: "emailRequest" | "linkRequest",
   send: Send,
   initial: State,
   sentState: (sent: MailSent) => State,
   requestingState: (email: string) => State,
 ) {
   const client = useAuthClient();
-  const { run, cancel } = useTask(client.now);
+  const { run, cancel, limit, heldUntil } = useTask(client.now);
   const [model, setModel] = useState<Model<State>>({
     state: initial,
     error: null,
@@ -86,12 +99,16 @@ function useMailRequest<State extends { status: string }>(
 
   const request = useCallback(
     (email: string, back: State) => {
-      const step = steps(setModel, back);
+      const hold = mailHold(route, email);
+      // An aborted request may have reached the handler, which then mailed and started a new
+      // flow. The hook cannot know, so it goes back to the start.
+      const step = steps(setModel, initial);
       return run(
         async (signal) => {
           step.enter(requestingState(email));
           const result = await send(client, email, signal);
           if (signal.aborted) return;
+          if (!result.ok) limit(hold, result.error);
           setModel((m) =>
             result.ok
               ? { state: sentState(mailSent(email, result.data)), error: null, limitedUntil: null }
@@ -102,18 +119,22 @@ function useMailRequest<State extends { status: string }>(
                 },
           );
         },
-        { undo: step.undo, limitedUntil: model.limitedUntil },
+        { undo: step.undo, hold },
       );
     },
-    [client, run, send, sentState, requestingState, model.limitedUntil],
+    [client, run, limit, route, send, initial, sentState, requestingState],
   );
 
+  // A rate limit stays: the handler still holds it.
   const reset = useCallback(() => {
     cancel();
     setModel({ state: initial, error: null, limitedUntil: null });
   }, [cancel, initial]);
 
-  return { client, run, model, setModel, request, reset };
+  const addressHeldUntil = (sent: MailSent | null) =>
+    sent === null ? null : heldUntil(mailHold(route, sent.email));
+
+  return { client, run, limit, model, setModel, request, reset, addressHeldUntil };
 }
 
 const IDLE = { status: "idle" } as const;
@@ -126,11 +147,22 @@ const requestingCode = (email: string): EmailSignInState => ({ status: "requesti
  * flow id lives in an `HttpOnly` cookie, so the hook holds no secret.
  */
 export function useEmailSignIn(): UseEmailSignIn {
-  const mail = useMailRequest<EmailSignInState>(sendCode, IDLE, codeSent, requestingCode);
-  const { client, run, model, setModel, request, reset } = mail;
+  const mail = useMailRequest<EmailSignInState>(
+    "emailRequest",
+    sendCode,
+    IDLE,
+    codeSent,
+    requestingCode,
+  );
+  const { client, run, limit, model, setModel, request, reset, addressHeldUntil } = mail;
   const sent =
     model.state.status === "code_sent" || model.state.status === "verifying" ? model.state : null;
-  const { retryAfter, cooldown } = useCooldown(client, sent, model.limitedUntil);
+  const { retryAfter, cooldown } = useCooldown(
+    client,
+    sent,
+    model.limitedUntil,
+    addressHeldUntil(sent),
+  );
 
   const requestCode = useCallback(
     async (email: string) => {
@@ -169,6 +201,7 @@ export function useEmailSignIn(): UseEmailSignIn {
           }
           // An expired or locked flow has no cookie any more: start again.
           const { error } = result;
+          limit("emailVerify", error);
           const flowGone = error.code === "expired" || error.code === "rate_limited";
           setModel((m) => ({
             state: flowGone ? IDLE : { status: "code_sent", ...sentInfo },
@@ -176,10 +209,10 @@ export function useEmailSignIn(): UseEmailSignIn {
             limitedUntil: limitedUntil(error, client.now) ?? m.limitedUntil,
           }));
         },
-        { undo: step.undo, limitedUntil: model.limitedUntil },
+        { undo: step.undo, hold: "emailVerify" },
       );
     },
-    [model, client, run, setModel],
+    [model, client, run, limit, setModel],
   );
 
   return {
@@ -220,10 +253,21 @@ const requestingLink = (email: string): LinkRequestState => ({ status: "requesti
 
 /** Sends a sign-in link. The page that the link opens uses `useLinkSignIn`. */
 export function useLinkRequest(): UseLinkRequest {
-  const mail = useMailRequest<LinkRequestState>(sendLink, IDLE, linkSent, requestingLink);
-  const { client, model, request, reset } = mail;
+  const mail = useMailRequest<LinkRequestState>(
+    "linkRequest",
+    sendLink,
+    IDLE,
+    linkSent,
+    requestingLink,
+  );
+  const { client, model, request, reset, addressHeldUntil } = mail;
   const sent = model.state.status === "link_sent" ? model.state : null;
-  const { retryAfter, cooldown } = useCooldown(client, sent, model.limitedUntil);
+  const { retryAfter, cooldown } = useCooldown(
+    client,
+    sent,
+    model.limitedUntil,
+    addressHeldUntil(sent),
+  );
 
   const requestLink = useCallback(
     async (email: string) => {

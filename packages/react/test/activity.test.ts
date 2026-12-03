@@ -10,29 +10,65 @@ import {
   useSignOut,
   useStepUp,
 } from "../src/index.js";
-import { fixture, type Page } from "./harness.js";
+import { fixture } from "./harness.js";
 import { start, track } from "./track.js";
 import { installFakeWebAuthn } from "./webauthn-fake.js";
 
 const EMAIL = "person@example.com";
+const OTHER = "other@example.com";
+
+interface Held {
+  reached: Promise<void>;
+  release(): void;
+}
 
 /**
- * Starts `action`, hides the hook in React `<Activity>` while `route` is held, and shows it
- * again once the action ended. The hide aborts the request.
+ * Starts `action`, hides the hook in React `<Activity>` while `held` holds its request, and
+ * shows it again once the action ended. The hide aborts the request.
  */
 async function hideDuring(
-  page: Page,
+  held: Held,
   hook: { hide(): void; show(): void },
-  route: string,
   action: () => Promise<void>,
 ): Promise<void> {
-  const held = page.browser.hold(route);
   const pending = start(action);
   await held.reached;
   hook.hide();
   held.release();
   await act(() => pending);
   hook.show();
+}
+
+/**
+ * Holds the answer of the next request to `route` after the handler ran, so the handler has
+ * already changed its state (mailed, set a cookie) when the hook aborts. Pass `tamper` to the
+ * fixture.
+ */
+function answerGate() {
+  let next: { path: string; reach(): void; released: Promise<void> } | null = null;
+  return {
+    tamper: async (response: Response, request: Request) => {
+      const gate = next;
+      if (gate !== null && new URL(request.url).pathname === gate.path) {
+        next = null;
+        gate.reach();
+        await gate.released;
+      }
+      return response;
+    },
+    hold(route: string): Held {
+      let reach = () => {};
+      let release = () => {};
+      const reached = new Promise<void>((resolve) => {
+        reach = resolve;
+      });
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      next = { path: `/api/auth${route}`, reach, released };
+      return { reached, release };
+    },
+  };
 }
 
 /** A code that is not `right`. */
@@ -43,7 +79,7 @@ describe("a hook hidden by React Activity during an action", () => {
     const f = await fixture();
     const page = f.page();
     const hook = track(page, useEmailSignIn);
-    await hideDuring(page, hook, AUTH_ROUTES.emailRequest, () =>
+    await hideDuring(page.browser.hold(AUTH_ROUTES.emailRequest), hook, () =>
       hook.result.current.requestCode(EMAIL),
     );
     expect(hook.result.current.state).toEqual({ status: "idle" });
@@ -59,7 +95,7 @@ describe("a hook hidden by React Activity during an action", () => {
     const hook = track(page, useEmailSignIn);
     await act(() => hook.result.current.requestCode(EMAIL));
     const right = f.codeFor(EMAIL);
-    await hideDuring(page, hook, AUTH_ROUTES.emailVerify, () =>
+    await hideDuring(page.browser.hold(AUTH_ROUTES.emailVerify), hook, () =>
       hook.result.current.verifyCode(wrong(right)),
     );
     expect(hook.result.current.state.status).toBe("code_sent");
@@ -72,7 +108,7 @@ describe("a hook hidden by React Activity during an action", () => {
     const f = await fixture();
     const page = f.page();
     const hook = track(page, useLinkRequest);
-    await hideDuring(page, hook, AUTH_ROUTES.linkRequest, () =>
+    await hideDuring(page.browser.hold(AUTH_ROUTES.linkRequest), hook, () =>
       hook.result.current.requestLink(EMAIL),
     );
     expect(hook.result.current.state).toEqual({ status: "idle" });
@@ -87,7 +123,7 @@ describe("a hook hidden by React Activity during an action", () => {
     const page = await f.signedInPage(EMAIL);
     installFakeWebAuthn(f.authenticator);
     const hook = track(page, () => usePasskeyEnrollment());
-    await hideDuring(page, hook, AUTH_ROUTES.passkeyRegisterOptions, () =>
+    await hideDuring(page.browser.hold(AUTH_ROUTES.passkeyRegisterOptions), hook, () =>
       hook.result.current.register(),
     );
     expect(hook.result.current.state).toEqual({ status: "idle" });
@@ -104,7 +140,7 @@ describe("a hook hidden by React Activity during an action", () => {
     const page = await f.signedInPage(EMAIL);
     f.clock.advanceSeconds(31);
     const hook = track(page, useStepUp);
-    await hideDuring(page, hook, AUTH_ROUTES.stepUpEmailRequest, () =>
+    await hideDuring(page.browser.hold(AUTH_ROUTES.stepUpEmailRequest), hook, () =>
       hook.result.current.requestEmailCode(),
     );
     expect(hook.result.current.state).toEqual({ status: "idle" });
@@ -123,7 +159,7 @@ describe("a hook hidden by React Activity during an action", () => {
     await page.client.emailVerify({ code: f.codeFor(EMAIL) });
     const hook = track(page, useSecondFactor);
     const right = f.totpCode(secret);
-    await hideDuring(page, hook, AUTH_ROUTES.secondFactorTotp, () =>
+    await hideDuring(page.browser.hold(AUTH_ROUTES.secondFactorTotp), hook, () =>
       hook.result.current.verifyTotp(wrong(right)),
     );
     expect(hook.result.current.state).toEqual({ status: "idle" });
@@ -136,7 +172,9 @@ describe("a hook hidden by React Activity during an action", () => {
     const f = await fixture();
     const page = await f.signedInPage(EMAIL);
     const hook = track(page, useSignOut);
-    await hideDuring(page, hook, AUTH_ROUTES.signOut, () => hook.result.current.signOut());
+    await hideDuring(page.browser.hold(AUTH_ROUTES.signOut), hook, () =>
+      hook.result.current.signOut(),
+    );
     expect(hook.result.current.state).toEqual({ status: "idle" });
 
     await act(() => hook.result.current.signOut());
@@ -148,12 +186,57 @@ describe("a hook hidden by React Activity during an action", () => {
     const page = f.page();
     const navigate = vi.fn<(url: string) => void>();
     const hook = track(page, () => useOidcSignIn({ navigate }));
-    await hideDuring(page, hook, AUTH_ROUTES.oidcBegin, () => hook.result.current.begin("google"));
+    await hideDuring(page.browser.hold(AUTH_ROUTES.oidcBegin), hook, () =>
+      hook.result.current.begin("google"),
+    );
     expect(hook.result.current.state).toEqual({ status: "idle" });
     expect(navigate).not.toHaveBeenCalled();
 
     await act(() => hook.result.current.begin("google"));
     expect(hook.result.current.state).toEqual({ status: "redirecting" });
     expect(navigate).toHaveBeenCalledOnce();
+  });
+
+  it("useEmailSignIn: a request that the handler answered goes back to idle, not to the old code", async () => {
+    const gate = answerGate();
+    const f = await fixture({ tamper: gate.tamper });
+    const page = f.page();
+    const hook = track(page, useEmailSignIn);
+    await act(() => hook.result.current.requestCode(EMAIL));
+    f.clock.advanceSeconds(31);
+    await hideDuring(gate.hold(AUTH_ROUTES.emailRequest), hook, () =>
+      hook.result.current.requestCode(OTHER),
+    );
+    // The handler mailed OTHER and replaced the flow; the hook cannot show EMAIL's code.
+    expect(f.mail.sent.at(-1)?.to).toBe(OTHER);
+    expect(hook.result.current.state).toEqual({ status: "idle" });
+  });
+
+  it("useEmailSignIn: an aborted resend goes back to idle", async () => {
+    const gate = answerGate();
+    const f = await fixture({ tamper: gate.tamper });
+    const page = f.page();
+    const hook = track(page, useEmailSignIn);
+    await act(() => hook.result.current.requestCode(EMAIL));
+    f.clock.advanceSeconds(31);
+    act(() => hook.rerender());
+    await hideDuring(gate.hold(AUTH_ROUTES.emailRequest), hook, () => hook.result.current.resend());
+    expect(f.mail.sent).toHaveLength(2);
+    expect(hook.result.current.state).toEqual({ status: "idle" });
+  });
+
+  it("useStepUp: an aborted mail request goes back to idle, not to the old code", async () => {
+    const gate = answerGate();
+    const f = await fixture({ tamper: gate.tamper });
+    const page = await f.signedInPage(EMAIL);
+    f.clock.advanceSeconds(31);
+    const hook = track(page, useStepUp);
+    await act(() => hook.result.current.requestEmailCode());
+    f.clock.advanceSeconds(31);
+    act(() => hook.rerender());
+    await hideDuring(gate.hold(AUTH_ROUTES.stepUpEmailRequest), hook, () =>
+      hook.result.current.requestEmailCode(),
+    );
+    expect(hook.result.current.state).toEqual({ status: "idle" });
   });
 });

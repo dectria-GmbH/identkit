@@ -20,7 +20,7 @@ export interface UseLinkSignIn {
   retryAfter: number;
   /** Signs in with the link. From `valid`, after the person confirms with a button. */
   confirm(): Promise<void>;
-  /** Checks the link again, for example after a network error. */
+  /** Checks the link again, for example after a network error. Not while a limit runs. */
   inspect(): void;
 }
 
@@ -45,6 +45,10 @@ interface Model {
   limitedUntil: number | null;
 }
 
+/** The rate limit of each link route. */
+const INSPECT = "linkInspect";
+const REDEEM = "linkRedeem";
+
 /**
  * The page that a sign-in link opens. It checks the token on mount without effect and signs
  * in only on `confirm()`, a POST that the person starts. The token stays out of the state.
@@ -55,7 +59,7 @@ interface Model {
  */
 export function useLinkSignIn(token: string | null): UseLinkSignIn {
   const client = useAuthClient();
-  const { run } = useTask(client.now);
+  const { run, limit, heldUntil } = useTask(client.now);
   // True from `confirm()` on: the token is used, a new check would only answer `invalid`.
   const bound = useRef(false);
   // The token of `confirm()` while a retry can still use it. A ref, never rendered.
@@ -82,6 +86,7 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
     const { signal } = controller;
     void client.linkInspect({ token }, { signal }).then((result) => {
       if (signal.aborted) return;
+      if (!result.ok) limit(INSPECT, result.error);
       setModel((m) =>
         result.ok
           ? { ...m, key, state: result.data, error: null }
@@ -95,7 +100,7 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
       );
     });
     return () => controller.abort();
-  }, [client, token, inspectKey]);
+  }, [client, token, inspectKey, limit]);
 
   const state: LinkSignInState = model.confirmed
     ? model.state
@@ -107,8 +112,8 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
   const error = model.confirmed || current ? model.error : null;
 
   const inspect = useCallback(() => {
-    if (!bound.current) setInspectRun((count) => count + 1);
-  }, []);
+    if (!bound.current && heldUntil(INSPECT) === null) setInspectRun((count) => count + 1);
+  }, [heldUntil]);
 
   const confirm = useCallback(async () => {
     if (model.state.status !== "valid" || !(model.confirmed || current)) return;
@@ -138,6 +143,7 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
           return;
         }
         const failure = result.error;
+        limit(REDEEM, failure);
         // A limit, a network error or a server error leaves the link unused: `confirm()` can
         // try it again. Every other answer is final.
         const retry = RETRYABLE.has(failure.code);
@@ -149,9 +155,9 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
           limitedUntil: limitedUntil(failure, client.now) ?? m.limitedUntil,
         }));
       },
-      { limitedUntil: model.limitedUntil },
+      { hold: REDEEM },
     );
-  }, [model, current, token, client, run]);
+  }, [model, current, token, client, run, limit]);
 
   return { state, error, retryAfter, confirm, inspect };
 }

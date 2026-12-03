@@ -400,6 +400,38 @@ describe("useStepUp", () => {
     });
   });
 
+  it("lets a limit on the mail route hold back neither the passkey nor the TOTP route", async () => {
+    let limited = false;
+    const f = await fixture({
+      tamper: async (response, request) =>
+        limited && new URL(request.url).pathname.endsWith(AUTH_ROUTES.stepUpEmailRequest)
+          ? Response.json({ error: "rate_limited", retryAfter: 900 }, { status: 429 })
+          : response,
+    });
+    const page = await f.signedInPage(EMAIL);
+    const secret = await f.enrolTotp(page);
+    f.clock.advanceSeconds(60);
+    const hook = track(page, useStepUp);
+    limited = true;
+    await act(() => hook.result.current.requestEmailCode());
+    expect(hook.result.current.retryAfter).toBe(900);
+    expect(hook.result.current.cooldown).toBe(900);
+
+    const before = page.browser.requests.length;
+    await act(() => hook.result.current.verifyPasskey());
+    expect(page.browser.requests.length).toBe(before + 1);
+    await act(() => hook.result.current.verifyTotp(f.totpCode(secret)));
+    expect(hook.result.current.state).toMatchObject({
+      status: "granted",
+      session: { stepUp: { method: "totp" } },
+    });
+    // The mail route itself stays held.
+    const sent = page.browser.requests.length;
+    act(() => hook.result.current.reset());
+    await act(() => hook.result.current.requestEmailCode());
+    expect(page.browser.requests.length).toBe(sent);
+  });
+
   it("keeps code_sent after a failed request and takes the same code again", async () => {
     const f = await fixture();
     const page = await f.signedInPage(EMAIL);

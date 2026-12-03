@@ -95,6 +95,9 @@ async function passkeyCeremony(
   return verified.ok ? verified : { ok: false, error: verified.error, checked: true };
 }
 
+/** The rate limit of the sign-in routes, for the button and for autofill. */
+const SIGN_IN = "passkeySignIn";
+
 /**
  * Passkey sign-in by button and, with `autofill`, by the browser's autofill. Unmount aborts
  * every browser request of the hook.
@@ -102,7 +105,7 @@ async function passkeyCeremony(
 export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskeySignIn {
   const autofillWanted = options.autofill === true;
   const client = useAuthClient();
-  const { run } = useTask(client.now);
+  const { run, limit } = useTask(client.now);
   const conditional = useRef<AbortController | null>(null);
   // True while the handler checks a passkey from autofill. A ref, so a click in the same
   // frame, before `verifying` renders, sees it too.
@@ -120,6 +123,7 @@ export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskey
 
   const settle = useCallback(
     (result: Ceremony) => {
+      if (!result.ok) limit(SIGN_IN, result.error);
       setModel((m) =>
         finished(m.state)
           ? m
@@ -132,7 +136,7 @@ export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskey
               },
       );
     },
-    [client],
+    [client, limit],
   );
 
   useEffect(() => {
@@ -221,9 +225,9 @@ export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskey
           setAutofillRun((count) => count + 1);
         }
       },
-      { limitedUntil: model.limitedUntil },
+      { hold: SIGN_IN },
     );
-  }, [busy, signedIn, model.limitedUntil, client, run, settle]);
+  }, [busy, signedIn, client, run, settle]);
 
   // A browser without autofill stays `unavailable`; a new run cannot change that answer.
   const autofill: PasskeyAutofill = !autofillWanted
@@ -261,13 +265,16 @@ export interface PasskeyEnrollmentOptions {
   enrollmentToken?: string | null;
 }
 
+/** The rate limit of the registration routes. */
+const REGISTER = "passkeyRegister";
+
 /**
  * Adds a passkey to the account of the session, or of an enrollment token. A session needs a
  * fresh step-up for a second passkey: the error is then `step_up_required`.
  */
 export function usePasskeyEnrollment(options: PasskeyEnrollmentOptions = {}): UsePasskeyEnrollment {
   const client = useAuthClient();
-  const { run, cancel } = useTask(client.now);
+  const { run, cancel, limit } = useTask(client.now);
   const tokenRef = useRef(options.enrollmentToken ?? undefined);
   const [model, setModel] = useState<{
     state: PasskeyEnrollmentState;
@@ -286,12 +293,14 @@ export function usePasskeyEnrollment(options: PasskeyEnrollmentOptions = {}): Us
     await run(
       async (signal) => {
         const grant = tokenRef.current === undefined ? {} : { enrollmentToken: tokenRef.current };
-        const fail = (error: AuthHookError) =>
+        const fail = (error: AuthHookError) => {
+          limit(REGISTER, error);
           setModel((m) => ({
             state: { status: "idle" },
             error,
             limitedUntil: limitedUntil(error, client.now) ?? m.limitedUntil,
           }));
+        };
         step.enter({ status: "waiting" });
         const started = await client.passkeyRegisterOptions(grant, { signal });
         if (signal.aborted) return;
@@ -312,9 +321,9 @@ export function usePasskeyEnrollment(options: PasskeyEnrollmentOptions = {}): Us
           limitedUntil: null,
         });
       },
-      { undo: step.undo, limitedUntil: model.limitedUntil },
+      { undo: step.undo, hold: REGISTER },
     );
-  }, [model.state, model.limitedUntil, client, run]);
+  }, [model.state, client, run, limit]);
 
   const reset = useCallback(() => {
     cancel();

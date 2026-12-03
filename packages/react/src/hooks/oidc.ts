@@ -37,7 +37,7 @@ function isHttps(url: string): boolean {
  */
 export function useOidcSignIn(options: OidcSignInOptions = {}): UseOidcSignIn {
   const client = useAuthClient();
-  const { run } = useTask(client.now);
+  const { run, limit } = useTask(client.now);
   const { navigate } = options;
   const [model, setModel] = useState<{
     state: OidcSignInState;
@@ -59,6 +59,7 @@ export function useOidcSignIn(options: OidcSignInOptions = {}): UseOidcSignIn {
             const error: AuthHookError = result.ok
               ? { code: "unexpected_response", status: 200 }
               : result.error;
+            limit("oidcBegin", error);
             setModel((m) => ({
               state: { status: "idle" },
               error,
@@ -76,10 +77,10 @@ export function useOidcSignIn(options: OidcSignInOptions = {}): UseOidcSignIn {
             throw error;
           }
         },
-        { undo: step.undo, limitedUntil: model.limitedUntil },
+        { undo: step.undo, hold: "oidcBegin" },
       );
     },
-    [model.state, model.limitedUntil, client, run, navigate],
+    [model.state, client, run, limit, navigate],
   );
 
   // Back from the provider through the back-forward cache, the page is restored as it was

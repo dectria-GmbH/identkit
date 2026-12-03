@@ -28,6 +28,10 @@ interface Model {
   limitedUntil: number | null;
 }
 
+/** The rate limit of each second-factor route. */
+const TOTP = "secondFactorTotp";
+const PASSKEY = "secondFactorPasskey";
+
 /**
  * The second step of a sign-in. The pending sign-in lives in an `HttpOnly` cookie, so the
  * hook works on any page, also after the OpenID Connect redirect. The methods come from the
@@ -35,7 +39,7 @@ interface Model {
  */
 export function useSecondFactor(): UseSecondFactor {
   const client = useAuthClient();
-  const { run } = useTask(client.now);
+  const { run, limit } = useTask(client.now);
   const [model, setModel] = useState<Model>({
     state: { status: "idle" },
     error: null,
@@ -43,22 +47,25 @@ export function useSecondFactor(): UseSecondFactor {
   });
   const retryAfter = useSecondsUntil(model.limitedUntil, client.now);
 
+  /** `hold` is the rate limit of the action's route. */
   const fail = useCallback(
-    (error: AuthHookError) =>
+    (error: AuthHookError, hold: string) => {
+      limit(hold, error);
       setModel((m) => ({
         state: error.code === "expired" ? { status: "expired" } : { status: "idle" },
         error,
         limitedUntil: limitedUntil(error, client.now) ?? m.limitedUntil,
-      })),
-    [client],
+      }));
+    },
+    [client, limit],
   );
 
   /** The second step answers `signed_in` or an error; any other answer breaks the contract. */
   const finish = useCallback(
-    (result: AuthResult<SignInResponse>) => {
-      if (!result.ok) return fail(result.error);
+    (result: AuthResult<SignInResponse>, hold: string) => {
+      if (!result.ok) return fail(result.error, hold);
       if (result.data.status !== "signed_in") {
-        return fail({ code: "unexpected_response", status: 200 });
+        return fail({ code: "unexpected_response", status: 200 }, hold);
       }
       setModel({ state: result.data, error: null, limitedUntil: null });
     },
@@ -72,12 +79,12 @@ export function useSecondFactor(): UseSecondFactor {
         async (signal) => {
           step.enter({ status: "verifying", method: "totp" });
           const result = await client.secondFactorTotp({ code }, { signal });
-          if (!signal.aborted) finish(result);
+          if (!signal.aborted) finish(result, TOTP);
         },
-        { undo: step.undo, limitedUntil: model.limitedUntil },
+        { undo: step.undo, hold: TOTP },
       );
     },
-    [model.state, model.limitedUntil, client, run, finish],
+    [model.state, client, run, finish],
   );
 
   const verifyPasskey = useCallback(() => {
@@ -87,19 +94,19 @@ export function useSecondFactor(): UseSecondFactor {
         step.enter({ status: "verifying", method: "passkey" });
         const options = await client.secondFactorPasskeyOptions({ signal });
         if (signal.aborted) return;
-        if (!options.ok) return fail(options.error);
+        if (!options.ok) return fail(options.error, PASSKEY);
         const assertion = await getAssertion(options.data.options, { signal });
         if (signal.aborted) return;
-        if (!assertion.ok) return fail(assertion.error);
+        if (!assertion.ok) return fail(assertion.error, PASSKEY);
         const result = await client.secondFactorPasskeyVerify(
           { response: assertion.response },
           { signal },
         );
-        if (!signal.aborted) finish(result);
+        if (!signal.aborted) finish(result, PASSKEY);
       },
-      { undo: step.undo, limitedUntil: model.limitedUntil },
+      { undo: step.undo, hold: PASSKEY },
     );
-  }, [model.state, model.limitedUntil, client, run, fail, finish]);
+  }, [model.state, client, run, fail, finish]);
 
   return { state: model.state, error: model.error, retryAfter, verifyTotp, verifyPasskey };
 }

@@ -70,10 +70,15 @@ Every method takes `{ signal }` as its last argument.
 ## The hooks
 
 The hooks keep no global store: each call keeps its own state. They abort their requests on
-unmount and when React hides them with `<Activity mode="hidden">`. A hidden hook goes back to
-the state before the aborted action (`requesting` back to `idle`, `verifying` back to
-`code_sent`), so the action works again when the hook shows. The aborted request can still have
-reached the handler: a mail can then be on its way, and its cooldown runs on the handler.
+unmount and when React hides them with `<Activity mode="hidden">`, and the action works again
+when the hook shows. The aborted request can still have reached the handler, so a hidden hook
+goes back to a state that holds whatever the handler did:
+
+- A mail request (`requestCode()`, `resend()`, `requestLink()`, `requestEmailCode()`) goes back
+  to `idle`. A mail can be on its way, and its cooldown runs on the handler.
+- A code check goes back to `code_sent`. It may still have signed the person in: `useSession`
+  shows it.
+- Every other action goes back to the state before it.
 
 Put the client into a provider once:
 
@@ -92,12 +97,16 @@ Each hook returns its state as a union on `state.status`, plus these fields:
 - `error`: the last error, or `null`. It does not change `state` unless the flow must start
   again.
 - `retryAfter`: seconds until a `rate_limited` error ends, counting down, 0 without a limit.
-- `cooldown` (hooks that mail a code): seconds until the next mail can go, the larger of
-  `retryAfter` and the time until the handler's `resendAfter`.
+- `cooldown` (hooks that mail a code): seconds until the next mail to the address of the last
+  code can go, the larger of a limit on that address and the time until the handler's
+  `resendAfter`.
 
-A hook runs one action at a time: a second call while one runs does nothing. While `retryAfter`
-is above 0, the actions of the hook send nothing. Unmount aborts the running request and every
-browser passkey request of the hook.
+A hook runs one action at a time: a second call while one runs does nothing. The handler limits
+each route, and each address on a mail route. After a `rate_limited` error, the hook sends
+nothing to that route (for a mail, to that address) until the limit ends. Its other actions
+still send: a limit on the mail route does not hold back a code check or a passkey. This also
+holds for `inspect()` of `useLinkSignIn`. Unmount aborts the running request and every browser
+passkey request of the hook.
 
 ### useSession
 
@@ -134,8 +143,9 @@ if (state.status === "code_sent" || state.status === "verifying") {
 States: `idle`, `requesting`, `code_sent`, `verifying`, then the sign-in answer: `signed_in` or
 `second_factor_required` (with `methods`). A wrong code keeps `code_sent`. An expired code goes
 back to `idle`. `requestCode()` for the address of the last code waits for `cooldown`, as
-`resend()` does; another address can get a code at once. The handler answers the same for a known and an unknown address, and so does the
-hook: render `code_sent` the same way for both.
+`resend()` does. Another address can get a code at once, unless the handler limits that
+address. The handler answers the same for a known and an unknown address, and so does the hook:
+render `code_sent` the same way for both.
 
 ### useLinkRequest and useLinkSignIn
 

@@ -3,6 +3,7 @@ import {
   useEffect,
   useReducer,
   useRef,
+  useState,
   type Dispatch,
   type SetStateAction,
 } from "react";
@@ -11,8 +12,11 @@ import type { AuthHookError } from "./types.js";
 export interface RunOptions {
   /** Runs if the action ends aborted: unmount, `cancel()`, or a hide by React `<Activity>`. */
   undo?: () => void;
-  /** While a rate limit runs until this time (ms, client clock), the action sends nothing. */
-  limitedUntil?: number | null;
+  /**
+   * The rate limit that the action's route answers: the route name, and for a mail also the
+   * address. While `limit()` holds this key, the action sends nothing.
+   */
+  hold?: string;
 }
 
 /**
@@ -26,6 +30,8 @@ export function useTask(now: () => number = Date.now) {
   // False after unmount, so a late callback cannot start a request that nothing aborts.
   // The effect sets it again when StrictMode mounts the hook a second time.
   const mounted = useRef(true);
+  // The end of each rate limit (ms, client clock) by key. State, so a hook can render it.
+  const [holds, setHolds] = useState<ReadonlyMap<string, number>>(() => new Map());
 
   useEffect(() => {
     mounted.current = true;
@@ -47,17 +53,35 @@ export function useTask(now: () => number = Date.now) {
     if (running.current?.signal === signal) running.current = null;
   }, []);
 
+  /** The end of the rate limit on `key`, or null if none runs. */
+  const heldUntil = useCallback(
+    (key: string): number | null => {
+      const until = holds.get(key);
+      return until !== undefined && until > now() ? until : null;
+    },
+    [holds, now],
+  );
+
+  /** Holds `key` until a `rate_limited` error with `retryAfter` ends. Other errors do nothing. */
+  const limit = useCallback(
+    (key: string, error: AuthHookError) => {
+      const until = limitedUntil(error, now);
+      if (until !== null) setHolds((current) => new Map(current).set(key, until));
+    },
+    [now],
+  );
+
   /**
    * Runs `action` as the hook's one action. Does nothing while another action runs or while
-   * `limitedUntil` is ahead.
+   * its `hold` key is held.
    */
   const run = useCallback(
     async (
       action: (signal: AbortSignal) => Promise<void>,
       options: RunOptions = {},
     ): Promise<void> => {
-      const { limitedUntil: until = null, undo } = options;
-      if (until !== null && until > now()) return;
+      const { hold, undo } = options;
+      if (hold !== undefined && heldUntil(hold) !== null) return;
       const signal = start();
       if (signal === null) return;
       try {
@@ -67,7 +91,7 @@ export function useTask(now: () => number = Date.now) {
         if (signal.aborted) undo?.();
       }
     },
-    [start, finish, now],
+    [start, finish, heldUntil],
   );
 
   const cancel = useCallback(() => {
@@ -75,7 +99,7 @@ export function useTask(now: () => number = Date.now) {
     running.current = null;
   }, []);
 
-  return { run, cancel };
+  return { run, cancel, limit, heldUntil };
 }
 
 /**

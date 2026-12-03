@@ -17,6 +17,7 @@ import { start, track } from "./track.js";
 
 const EMAIL = "person@example.com";
 const OTHER = "other@example.com";
+const THIRD = "third@example.com";
 
 describe("useEmailSignIn", () => {
   it("goes from idle to signed_in through code_sent", async () => {
@@ -95,7 +96,7 @@ describe("useEmailSignIn", () => {
     expect(hook.result.current.state).toMatchObject({ status: "code_sent", email: OTHER });
   });
 
-  it("shows a 429 as rate_limited with a counting retryAfter and sends nothing until then", async () => {
+  it("shows a 429 with a counting retryAfter and holds only that address", async () => {
     let limited = false;
     const f = await fixture({
       handler: {
@@ -115,22 +116,93 @@ describe("useEmailSignIn", () => {
       retryAfter: 300,
     });
     expect(hook.result.current.retryAfter).toBe(300);
-    expect(hook.result.current.cooldown).toBe(300);
+    // The cooldown of the address in the state: its own resendAfter, not the other limit.
+    expect(hook.result.current.cooldown).toBe(30);
 
     limited = false;
     const sent = page.browser.requests.length;
     await act(() => hook.result.current.requestCode(OTHER));
-    await act(() => hook.result.current.verifyCode(f.codeFor(EMAIL)));
     expect(page.browser.requests.length).toBe(sent);
+    // The limit is on the mail route: a code check still goes out.
+    const right = f.codeFor(EMAIL);
+    await act(() => hook.result.current.verifyCode(right === "000000" ? "111111" : "000000"));
+    expect(page.browser.requests.length).toBe(sent + 1);
+    expect(hook.result.current.error?.code).toBe("invalid_code");
 
     f.clock.advanceSeconds(100);
     await waitFor(() => expect(hook.result.current.retryAfter).toBe(200), { timeout: 3000 });
-    f.clock.advanceSeconds(200);
-    await waitFor(() => expect(hook.result.current.cooldown).toBe(0), { timeout: 3000 });
+    await act(() => hook.result.current.requestCode(THIRD));
+    expect(page.browser.requests.length).toBe(sent + 2);
+    expect(hook.result.current.state).toMatchObject({ status: "code_sent", email: THIRD });
     await act(() => hook.result.current.requestCode(OTHER));
-    expect(page.browser.requests.length).toBe(sent + 1);
+    expect(page.browser.requests.length).toBe(sent + 2);
+
+    f.clock.advanceSeconds(200);
+    await act(() => hook.result.current.requestCode(OTHER));
+    expect(page.browser.requests.length).toBe(sent + 3);
     expect(hook.result.current.state).toMatchObject({ status: "code_sent", email: OTHER });
   });
+
+  it("lets a locked code check hold back neither a new code nor another address", async () => {
+    const f = await fixture({
+      tamper: async (response, request) =>
+        new URL(request.url).pathname.endsWith(AUTH_ROUTES.emailVerify)
+          ? Response.json({ error: "rate_limited", retryAfter: 900 }, { status: 429 })
+          : response,
+    });
+    const page = f.page();
+    const hook = track(page, useEmailSignIn);
+    await act(() => hook.result.current.requestCode(EMAIL));
+    await act(() => hook.result.current.verifyCode("12345678"));
+    expect(hook.result.current.state).toEqual({ status: "idle" });
+    expect(hook.result.current.retryAfter).toBe(900);
+
+    await act(() => hook.result.current.requestCode(OTHER));
+    expect(hook.result.current.state).toMatchObject({ status: "code_sent", email: OTHER });
+    // The check itself stays held.
+    const sent = page.browser.requests.length;
+    await act(() => hook.result.current.verifyCode(f.codeFor(OTHER)));
+    expect(page.browser.requests.length).toBe(sent);
+  });
+
+  it("keeps a newer action when an older one ends aborted after reset", async () => {
+    const f = await fixture();
+    const page = f.page();
+    const hook = track(page, useEmailSignIn);
+    const first = page.browser.hold(AUTH_ROUTES.emailRequest);
+    const older = start(() => hook.result.current.requestCode(EMAIL));
+    await first.reached;
+    act(() => hook.result.current.reset());
+    const second = page.browser.hold(AUTH_ROUTES.emailRequest);
+    const newer = start(() => hook.result.current.requestCode(OTHER));
+    await second.reached;
+    first.release();
+    await act(() => older);
+    expect(hook.result.current.state).toEqual({ status: "requesting", email: OTHER });
+    second.release();
+    await act(() => newer);
+    expect(hook.result.current.state).toMatchObject({ status: "code_sent", email: OTHER });
+  });
+
+  it.each(["Fri, 01 Jan 2100 00:00:00 GMT", "Thu, 01 Jan 1970 00:00:00 GMT", "0", "garbage"])(
+    "keeps the cooldown at resendAfter with a Date header of %j",
+    async (date) => {
+      const f = await fixture({
+        tamper: async (response) => {
+          const headers = new Headers(response.headers);
+          headers.set("date", date);
+          return new Response(response.body, { status: response.status, headers });
+        },
+      });
+      const page = f.page();
+      const hook = track(page, useEmailSignIn);
+      await act(() => hook.result.current.requestCode(EMAIL));
+      expect(hook.result.current.cooldown).toBe(30);
+      const sent = page.browser.requests.length;
+      await act(() => hook.result.current.resend());
+      expect(page.browser.requests.length).toBe(sent);
+    },
+  );
 
   it.each([
     ["ahead", 60_000],

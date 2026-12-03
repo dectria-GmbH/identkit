@@ -37,6 +37,14 @@ interface Model {
 
 const IDLE: StepUpState = { status: "idle" };
 
+/** The rate limit of each step-up route. */
+const HOLD = {
+  mail: "stepUpEmailRequest",
+  emailVerify: "stepUpEmailVerify",
+  passkey: "stepUpPasskey",
+  totp: "stepUpTotp",
+} as const;
+
 /** Errors after which the e-mail flow has no cookie any more, or no session to confirm. */
 const FLOW_GONE: ReadonlySet<AuthHookError["code"]> = new Set([
   "expired",
@@ -50,29 +58,35 @@ const FLOW_GONE: ReadonlySet<AuthHookError["code"]> = new Set([
  */
 export function useStepUp(): UseStepUp {
   const client = useAuthClient();
-  const { run, cancel } = useTask(client.now);
+  const { run, cancel, limit, heldUntil } = useTask(client.now);
   const [model, setModel] = useState<Model>({ state: IDLE, error: null, limitedUntil: null });
   const retryAfter = useSecondsUntil(model.limitedUntil, client.now);
   const sent = model.state.status === "code_sent" ? model.state : null;
   const resendAt = sent === null ? null : client.clientTime(sent.resendAfter);
   const untilResend = useSecondsUntil(resendAt, client.now);
-  const cooldown = Math.max(retryAfter, untilResend);
+  const untilMail = useSecondsUntil(heldUntil(HOLD.mail), client.now);
+  const cooldown = Math.max(untilMail, untilResend);
 
-  /** `back` is the state to return to on an error that leaves the flow open. */
+  /**
+   * `back` is the state to return to on an error that leaves the flow open. `hold` is the
+   * rate limit of the action's route.
+   */
   const fail = useCallback(
-    (error: AuthHookError, back: StepUpState) =>
+    (error: AuthHookError, back: StepUpState, hold: string) => {
+      limit(hold, error);
       setModel((m) => ({
         state: back,
         error,
         limitedUntil: limitedUntil(error, client.now) ?? m.limitedUntil,
-      })),
-    [client],
+      }));
+    },
+    [client, limit],
   );
 
   const finish = useCallback(
-    (result: AuthResult<StepUpGrantedResponse>, back: StepUpState) => {
+    (result: AuthResult<StepUpGrantedResponse>, back: StepUpState, hold: string) => {
       if (result.ok) setModel({ state: result.data, error: null, limitedUntil: null });
-      else fail(result.error, back);
+      else fail(result.error, back, hold);
     },
     [fail],
   );
@@ -81,7 +95,9 @@ export function useStepUp(): UseStepUp {
     const { state } = model;
     if (state.status !== "idle" && state.status !== "code_sent") return;
     if (state.status === "code_sent" && cooldown > 0) return;
-    const step = steps(setModel, state);
+    // An aborted request may have reached the handler, which then mailed a new code and
+    // replaced the flow. The hook cannot know, so it goes back to the start.
+    const step = steps(setModel, IDLE);
     await run(
       async (signal) => {
         step.enter({ status: "requesting" });
@@ -95,10 +111,10 @@ export function useStepUp(): UseStepUp {
             limitedUntil: null,
           });
         } else {
-          fail(result.error, state);
+          fail(result.error, state, HOLD.mail);
         }
       },
-      { undo: step.undo, limitedUntil: model.limitedUntil },
+      { undo: step.undo, hold: HOLD.mail },
     );
   }, [model, cooldown, client, run, fail]);
 
@@ -114,9 +130,9 @@ export function useStepUp(): UseStepUp {
           if (signal.aborted) return;
           // A wrong code or a failed request keeps the flow: the same code can work again.
           const gone = !result.ok && FLOW_GONE.has(result.error.code);
-          finish(result, gone ? IDLE : state);
+          finish(result, gone ? IDLE : state, HOLD.emailVerify);
         },
-        { undo: step.undo, limitedUntil: model.limitedUntil },
+        { undo: step.undo, hold: HOLD.emailVerify },
       );
     },
     [model, client, run, finish],
@@ -130,19 +146,19 @@ export function useStepUp(): UseStepUp {
         step.enter({ status: "verifying", method: "passkey" });
         const options = await client.stepUpPasskeyOptions({ signal });
         if (signal.aborted) return;
-        if (!options.ok) return fail(options.error, back);
+        if (!options.ok) return fail(options.error, back, HOLD.passkey);
         const assertion = await getAssertion(options.data.options, { signal });
         if (signal.aborted) return;
-        if (!assertion.ok) return fail(assertion.error, back);
+        if (!assertion.ok) return fail(assertion.error, back, HOLD.passkey);
         const result = await client.stepUpPasskeyVerify(
           { response: assertion.response },
           { signal },
         );
-        if (!signal.aborted) finish(result, back);
+        if (!signal.aborted) finish(result, back, HOLD.passkey);
       },
-      { undo: step.undo, limitedUntil: model.limitedUntil },
+      { undo: step.undo, hold: HOLD.passkey },
     );
-  }, [model.state, model.limitedUntil, client, run, fail, finish]);
+  }, [model.state, client, run, fail, finish]);
 
   const verifyTotp = useCallback(
     async (code: string) => {
@@ -152,12 +168,12 @@ export function useStepUp(): UseStepUp {
         async (signal) => {
           step.enter({ status: "verifying", method: "totp" });
           const result = await client.stepUpTotp({ code }, { signal });
-          if (!signal.aborted) finish(result, back);
+          if (!signal.aborted) finish(result, back, HOLD.totp);
         },
-        { undo: step.undo, limitedUntil: model.limitedUntil },
+        { undo: step.undo, hold: HOLD.totp },
       );
     },
-    [model.state, model.limitedUntil, client, run, finish],
+    [model.state, client, run, finish],
   );
 
   const reset = useCallback(() => {
