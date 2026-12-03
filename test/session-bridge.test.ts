@@ -8,6 +8,14 @@ import { randomToken } from "../src/crypto.js";
 import { setup, testConfig } from "./helpers.js";
 
 const TWELVE_HOURS = 43_200;
+const DAY = 86_400;
+const SEVEN_DAYS = 7 * DAY;
+
+/** The test configuration with these session timeouts. */
+const sessions = (idleTimeoutSeconds: number, absoluteTimeoutSeconds: number) => ({
+  ...testConfig,
+  sessions: { idleTimeoutSeconds, absoluteTimeoutSeconds, pendingTimeoutSeconds: 300 },
+});
 
 /** A session that ends only at its absolute limit: idle timeout equal to the absolute one. */
 const noIdleConfig = {
@@ -50,6 +58,37 @@ describe("session bridge", () => {
         sessions: { ...noIdleConfig.sessions, idleTimeoutSeconds: TWELVE_HOURS + 1 },
       }),
     ).toThrow(/absoluteTimeoutSeconds/);
+  });
+
+  it("rule: idle timeout up to 7 days - an unused session lives the whole idle time", async () => {
+    const config = {
+      ...testConfig,
+      sessions: {
+        idleTimeoutSeconds: SEVEN_DAYS,
+        absoluteTimeoutSeconds: 30 * DAY,
+        pendingTimeoutSeconds: 300,
+      },
+    };
+    const t = setup({ config });
+    const { token } = await t.signIn("person@example.org");
+    t.clock.advanceSeconds(SEVEN_DAYS - 1);
+    expect(await t.ik.sessions.validate(token)).not.toBeNull();
+    // Use restarts the idle time; a week without use then ends the session.
+    t.clock.advanceSeconds(SEVEN_DAYS);
+    expect(await t.ik.sessions.validate(token)).toBeNull();
+    expect(t.audit.ofType("session.expired")).toHaveLength(1);
+  });
+
+  it("rule: idle timeout up to 7 days - one second more is refused", () => {
+    expect(parseConfig(sessions(SEVEN_DAYS, SEVEN_DAYS)).sessions.idleTimeoutSeconds).toBe(
+      SEVEN_DAYS,
+    );
+    expect(() => parseConfig(sessions(SEVEN_DAYS + 1, 30 * DAY))).toThrow(/idleTimeoutSeconds/);
+    // The absolute timeout keeps its rule: at least the idle time, at most 30 days.
+    expect(() => parseConfig(sessions(SEVEN_DAYS, SEVEN_DAYS - 1))).toThrow(
+      /absoluteTimeoutSeconds/,
+    );
+    expect(() => parseConfig(sessions(SEVEN_DAYS, 30 * DAY + 1))).toThrow(/absoluteTimeoutSeconds/);
   });
 
   it("rule: unknown methods fail closed - a session of a later release reads with fewer methods and no extra rights", async () => {

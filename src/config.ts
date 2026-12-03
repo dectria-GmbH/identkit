@@ -106,7 +106,7 @@ export const identkitConfigSchema = z
       ),
     sessions: z
       .object({
-        idleTimeoutSeconds: seconds(60, DAY),
+        idleTimeoutSeconds: seconds(60, 7 * DAY),
         absoluteTimeoutSeconds: seconds(60, 30 * DAY),
         pendingTimeoutSeconds: seconds(30, 3600),
       })

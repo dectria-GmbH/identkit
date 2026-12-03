@@ -294,7 +294,7 @@ confirmed by a standard or an owner decision; choose your own from your risk ana
 | `emailOtp.lockout.maxLockSeconds`         | 86400                               | 60 to 30 days, at least `lockSeconds`                                         | Assumption                                                                                                                                                                |
 | `emailOtp.addressAttempts.max`            | 20                                  | 1 to 1000, above the most checks `lockout` lets one client make in the window | Code checks per address and purpose and window, from every client. Assumption, see "Guess odds"                                                                           |
 | `emailOtp.addressAttempts.windowSeconds`  | 86400                               | 3600 to 86400                                                                 | Assumption                                                                                                                                                                |
-| `sessions.idleTimeoutSeconds`             | 900                                 | 60 to 86400                                                                   | Assumption (ASVS 7.3.1 asks for a documented inactivity timeout, no value)                                                                                                |
+| `sessions.idleTimeoutSeconds`             | 900                                 | 60 to 604800 (7 days)                                                         | Assumption (ASVS 7.3.1 asks for a documented inactivity timeout, no value)                                                                                                |
 | `sessions.absoluteTimeoutSeconds`         | 43200                               | 60 to 30 days, at least the idle timeout                                      | Assumption (ASVS 7.3.2 asks for a documented maximum lifetime, no value)                                                                                                  |
 | `sessions.pendingTimeoutSeconds`          | 300                                 | 30 to 3600                                                                    | Assumption                                                                                                                                                                |
 | `stepUp.validitySeconds`                  | 300                                 | 30 to 3600                                                                    | Assumption                                                                                                                                                                |
@@ -502,9 +502,9 @@ Sessions:
   factor, every step-up, and `rotate`.
 - A fresh sign-in counts as a step-up by the method used.
 - A session waiting for its second factor is not a session: `validate` returns null for it.
-- No idle end: set `idleTimeoutSeconds` equal to `absoluteTimeoutSeconds` (both at most 86400).
-  The idle end then never comes before the absolute one, so a session lasts exactly the absolute
-  time, used or not. A test checks this with 43200 seconds.
+- No idle end: set `idleTimeoutSeconds` equal to `absoluteTimeoutSeconds` (both at most 604800,
+  7 days). The idle end then never comes before the absolute one, so a session lasts exactly the
+  absolute time, used or not. A test checks this with 43200 seconds.
 - The option `onAllSessionsRevoked(event)` is called after every `sessions.revokeAll`, also when
   `accounts.disable`, a passkey change, a TOTP change or `oidc.removeLink` calls it, and also
   when no session was live. It does not cover personal API tokens or OAuth grants:
