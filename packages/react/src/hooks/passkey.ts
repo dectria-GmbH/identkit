@@ -63,6 +63,8 @@ function rejected(result: Ceremony): boolean {
   return !result.ok && result.checked && REJECTED.has(result.error.code);
 }
 
+const IDLE: PasskeySignInState = { status: "idle" };
+
 /** A sign-in result. A late answer of the other flow must not replace it. */
 function finished(state: PasskeySignInState): boolean {
   return state.status !== "idle" && state.status !== "waiting" && state.status !== "verifying";
@@ -74,10 +76,12 @@ async function passkeyCeremony(
   signal: AbortSignal,
   conditional: boolean,
   onAssertion: () => void,
+  onRequest: () => void = () => {},
 ): Promise<Ceremony | null> {
   const options = await client.passkeySignInOptions({ signal });
   if (signal.aborted) return null;
   if (!options.ok) return { ok: false, error: options.error, checked: false };
+  onRequest();
   const assertion = await getAssertion(options.data.options, { signal, conditional });
   if (signal.aborted) return null;
   if (!assertion.ok) {
@@ -100,6 +104,9 @@ export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskey
   const client = useAuthClient();
   const { run } = useTask();
   const conditional = useRef<AbortController | null>(null);
+  // True while the handler checks a passkey from autofill. A ref, so a click in the same
+  // frame, before `verifying` renders, sees it too.
+  const checking = useRef(false);
   const [autofillRun, setAutofillRun] = useState(0);
   /** What the autofill request of run `run` reached. An older run renders as `ended`. */
   const [phase, setPhase] = useState<{ run: number; autofill: PasskeyAutofill } | null>(null);
@@ -136,19 +143,32 @@ export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskey
     const { signal } = controller;
     const setAutofill = (autofill: PasskeyAutofill) => setPhase({ run: attempt, autofill });
     void (async () => {
+      const release = () => {
+        if (conditional.current === controller) conditional.current = null;
+      };
       if (!(await conditionalMediationAvailable())) {
+        release();
         if (!signal.aborted) setAutofill("unavailable");
         return;
       }
       if (signal.aborted) return;
-      setAutofill("listening");
       const onAssertion = () => {
         // The check runs now: the button must not abort it.
-        if (conditional.current === controller) conditional.current = null;
+        release();
+        checking.current = true;
         setModel((m) => ({ ...m, state: { status: "verifying" } }));
       };
-      const result = await passkeyCeremony(client, signal, true, onAssertion);
-      if (signal.aborted) return;
+      const result = await passkeyCeremony(client, signal, true, onAssertion, () =>
+        setAutofill("listening"),
+      );
+      const checked = checking.current;
+      checking.current = false;
+      release();
+      if (signal.aborted) {
+        // Hidden, not unmounted (React Activity): do not leave `verifying` behind.
+        if (checked) setModel((m) => (m.state.status === "verifying" ? { ...m, state: IDLE } : m));
+        return;
+      }
       setAutofill("ended");
       // A dismissed autofill is not an error to show; the button stays.
       if (result === null || (!result.ok && result.error.code === "webauthn_cancelled")) return;
@@ -166,13 +186,13 @@ export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskey
   const signIn = useCallback(async () => {
     // A running autofill check finishes first; aborting it could lose a sign-in. After a
     // sign-in result the hook is done.
-    if (busy || signedIn) return;
+    if (busy || signedIn || checking.current) return;
     await run(async (signal) => {
       // The browser refuses a second request while the autofill request is pending.
       if (conditional.current !== null) {
         conditional.current.abort();
         conditional.current = null;
-        setPhase((p) => (p === null ? p : { ...p, autofill: "ended" }));
+        setPhase((p) => (p?.autofill === "listening" ? { ...p, autofill: "ended" } : p));
       }
       const unlessFinished = (state: PasskeySignInState, error?: null) =>
         setModel((m) =>
@@ -182,9 +202,13 @@ export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskey
       const result = await passkeyCeremony(client, signal, false, () =>
         unlessFinished({ status: "verifying" }),
       );
-      if (signal.aborted) return;
+      if (signal.aborted) {
+        // Hidden, not unmounted (React Activity): do not leave `waiting` behind.
+        unlessFinished(IDLE);
+        return;
+      }
       if (result === null) {
-        unlessFinished({ status: "idle" });
+        unlessFinished(IDLE);
       } else {
         settle(result);
       }

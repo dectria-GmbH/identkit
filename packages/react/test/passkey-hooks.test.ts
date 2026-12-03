@@ -215,6 +215,23 @@ describe("usePasskeySignIn", () => {
     await waitFor(() => expect(hook.result.current.state.status).toBe("signed_in"));
   });
 
+  it("keeps autofill unavailable after the button in a browser without autofill", async () => {
+    const f = await fixture({
+      tamper: async (response, request) => {
+        if (!request.url.endsWith(AUTH_ROUTES.passkeySignInOptions)) return response;
+        await response.body?.cancel();
+        return Response.json({ error: "rate_limited", retryAfter: 30 }, { status: 429 });
+      },
+    });
+    installFakeWebAuthn(f.authenticator, { conditional: false });
+    const hook = track(f.page(), () => usePasskeySignIn({ autofill: true }));
+    await waitFor(() => expect(hook.result.current.autofill).toBe("unavailable"));
+
+    await act(() => hook.result.current.signIn());
+    expect(hook.result.current.error?.code).toBe("rate_limited");
+    expect(hook.result.current.autofill).toBe("unavailable");
+  });
+
   it("reports a browser without WebAuthn", async () => {
     const f = await fixture();
     const page = f.page();

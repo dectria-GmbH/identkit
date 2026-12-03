@@ -24,6 +24,13 @@ export interface UseLinkSignIn {
   inspect(): void;
 }
 
+const RETRYABLE: ReadonlySet<string> = new Set([
+  "rate_limited",
+  "network_error",
+  "internal_error",
+  "unexpected_response",
+]);
+
 interface Model {
   /**
    * The check that `state` belongs to: an empty object per token and check run, so the
@@ -73,7 +80,8 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
     const controller = new AbortController();
     const { signal } = controller;
     void client.linkInspect({ token }, { signal }).then((result) => {
-      if (signal.aborted) return;
+      // After confirm() an older check must not replace its result.
+      if (signal.aborted || bound.current) return;
       setModel((m) =>
         result.ok
           ? { ...m, key, state: result.data, error: null }
@@ -117,19 +125,25 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
         error: null,
       }));
       const result = await client.linkRedeem({ token: linkToken }, { signal });
-      if (signal.aborted) return;
+      if (signal.aborted) {
+        // Hidden, not unmounted (React Activity): offer confirm() again instead of
+        // `redeeming`. A used token then answers `invalid`.
+        setModel((m) => ({ ...m, state: { status: "valid", ...link } }));
+        return;
+      }
       if (result.ok) {
         confirmedToken.current = null;
         setModel((m) => ({ ...m, state: result.data, error: null, limitedUntil: null }));
         return;
       }
       const failure = result.error;
-      const gone = failure.code === "invalid_link" || failure.code === "expired";
-      // A limit or a network error leaves the link unused: `confirm()` can try it again.
-      if (gone) confirmedToken.current = null;
+      // A limit, a network error or a server error leaves the link unused: `confirm()` can
+      // try it again. Every other answer is final.
+      const retry = RETRYABLE.has(failure.code);
+      if (!retry) confirmedToken.current = null;
       setModel((m) => ({
         ...m,
-        state: gone ? { status: "invalid" } : { status: "valid", ...link },
+        state: retry ? { status: "valid", ...link } : { status: "invalid" },
         error: failure,
         limitedUntil: limitedUntil(failure, client.now) ?? m.limitedUntil,
       }));

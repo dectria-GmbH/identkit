@@ -111,7 +111,14 @@ function resolveBaseUrl(baseUrl: string): string {
   if (absolute && origin === null) {
     throw new TypeError("baseUrl must be a path outside a browser page");
   }
-  if (origin === null) return trimmed;
+  if (origin === null) {
+    // A page with an opaque origin (a sandboxed frame, file:) has no `__Host-` cookies, and a
+    // relative URL there would follow a `<base href>`.
+    if (globalThis.document !== undefined) {
+      throw new TypeError("createAuthClient needs a page with an origin");
+    }
+    return trimmed;
+  }
   const url = new URL(trimmed === "" ? "/" : trimmed, origin);
   if (url.origin !== origin || url.username !== "" || url.password !== "") {
     throw new TypeError("baseUrl must be a path or a URL on the origin of the page");

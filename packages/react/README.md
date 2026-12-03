@@ -140,8 +140,9 @@ if (state.status === "valid") {
 The hook checks the token on mount (`inspecting`, then `valid` or `invalid`) and signs in only
 on `confirm()`, a POST that the person starts. A mail scanner that opens the link does not sign
 anyone in. The token stays out of the state. From `confirm()` on, the hook is bound to that
-token: it keeps the result of `confirm()` and checks no other token. After a limit or a network
-error, the state is `valid` with the error, and `confirm()` tries the same token again.
+token: it keeps the result of `confirm()` and checks no other token. After a limit, a network
+error or a server error, the state is `valid` with the error, and `confirm()` tries the same
+token again. Every other error is final: `invalid` with the error.
 
 ### usePasskeySignIn
 
@@ -224,7 +225,8 @@ from the back-forward cache, the state goes back to `idle`.
 - Origin: the handler checks the `Origin` header of every request that is not a GET. The browser
   sets it; the client cannot change it. Serve the page and the handler from the same origin. The
   client refuses a `baseUrl` on another origin and sends every request to an absolute URL on the
-  page origin, so an injected `<base href>` cannot redirect it. Still set `base-uri 'self'` in
+  page origin, so an injected `<base href>` cannot redirect it. On a page with an opaque origin
+  (a sandboxed frame, `file:`) `createAuthClient` throws. Still set `base-uri 'self'` in
   your Content Security Policy.
 - Requests use `cache: "no-store"` and `redirect: "error"`.
 - Codes and link tokens pass through the client once, in the request body. Do not log them.
