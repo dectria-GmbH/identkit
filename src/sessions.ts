@@ -1,6 +1,7 @@
 import { addSeconds } from "./clock.js";
 import type { AuthMethod, StepUpMethod } from "./config.js";
 import type { Context } from "./context.js";
+import { combineErrors } from "./first-error.js";
 import { isTokenShaped, randomId, randomToken } from "./crypto.js";
 import {
   AllSessionsRevokedHookError,
@@ -144,9 +145,10 @@ export const noRevocation: Revocation = {
 /**
  * Runs `events`, the caller's own audit events (and the writes that belong to them), then the
  * hook. `events` runs also after a sink failure on a `session.revoked` event of `revocation`,
- * and the hook runs also when `events` throws: a throwing audit sink skips neither. One error
- * goes up as it is. If both the revocation's events and `events` failed, an `AggregateError`
- * holds both, the revocation's first. It goes up after the hook ran. If the hook
+ * and the hook runs also when `events` throws: a throwing audit sink skips neither. If only
+ * the audit sink failed, its first error goes up. If `events` also failed for another reason, an
+ * `AggregateError` holds both errors, the revocation's first (see `combineErrors`). It goes up
+ * after the hook ran. If the hook
  * throws, its `AllSessionsRevokedHookError` goes up instead and carries that first error as
  * `auditError`.
  */
@@ -158,10 +160,9 @@ export async function finishThenRunHook(
   try {
     await events();
   } catch (error) {
-    // Both errors go up, the revocation's first, so a failing cleanup is not dropped.
-    failure = failure
-      ? { error: new AggregateError([failure.error, error], "more than one step failed") }
-      : { error };
+    // Sink errors only: the first goes up, as before. A failing cleanup is not dropped: then
+    // both go up in an `AggregateError`, the revocation's error first.
+    failure = { error: failure ? combineErrors([failure.error, error]) : error };
   }
   if (!failure) {
     await revocation.runHook();

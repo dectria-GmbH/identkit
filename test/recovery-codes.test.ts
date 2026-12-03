@@ -901,3 +901,44 @@ describe("recovery codes: a failing cleanup does not hide the audit error", () =
     expect(await t.ik.recoveryCodes.status(user.accountId)).toBeNull();
   });
 });
+
+describe("recovery codes: lockdown errors", () => {
+  it("two sink errors in recoveryCodes.revoke go up as the first sink error", async () => {
+    const t = recoverySetup();
+    const user = await t.userWithCodes("person@example.org");
+    await redeemToken(t, "person@example.org", user.codes);
+    const emit = t.audit.emit.bind(t.audit);
+    t.audit.emit = (event) => {
+      if (event.type === "recovery_codes.revoked") throw new Error("first sink error");
+      if (event.type === "enrollment.revoked") throw new Error("second sink error");
+      return emit(event);
+    };
+    const error = await t.ik.recoveryCodes.revoke(user.accountId).catch((e) => e);
+    expect(error).not.toBeInstanceOf(AggregateError);
+    expect((error as Error).message).toBe("first sink error");
+  });
+
+  it("a failing second token pass still records the deleted codes", async () => {
+    const base = createMemoryStore();
+    let passes = 0;
+    const store: IdentkitStore = {
+      ...base,
+      enrollment: {
+        ...base.enrollment,
+        revokeAllForAccount: async (accountId, at) => {
+          passes += 1;
+          if (passes === 2) throw new Error("token store down");
+          return base.enrollment.revokeAllForAccount(accountId, at);
+        },
+      },
+    };
+    const t = recoverySetup({ store });
+    const user = await t.userWithCodes("person@example.org");
+    passes = 0;
+    await expect(t.ik.recoveryCodes.revoke(user.accountId)).rejects.toThrow("token store down");
+    expect(t.audit.ofType("recovery_codes.revoked")).toEqual([
+      expect.objectContaining({ accountId: user.accountId, count: 10 }),
+    ]);
+    expect(await t.ik.recoveryCodes.status(user.accountId)).toBeNull();
+  });
+});

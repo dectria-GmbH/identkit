@@ -205,11 +205,12 @@ export function createRecoveryCodes(
     let deleted: number;
     try {
       deleted = await codes.deleteAllForAccount(accountId);
-      tokens += await store.enrollment.revokeAllForAccount(accountId, clock.now());
     } catch (error) {
       if (tokens > 0) await ctx.emit(tokensEvent).catch(() => undefined);
       throw error;
     }
+    // The codes are gone and a retry cannot record that, so each of the steps below runs also
+    // after an earlier one failed.
     await runAll(
       async () => {
         if (deleted > 0) {
@@ -222,6 +223,12 @@ export function createRecoveryCodes(
         }
       },
       async () => {
+        try {
+          tokens += await store.enrollment.revokeAllForAccount(accountId, clock.now());
+        } catch (error) {
+          if (tokens > 0) await ctx.emit(tokensEvent).catch(() => undefined);
+          throw error;
+        }
         if (tokens > 0) await ctx.emit(tokensEvent);
       },
     );
