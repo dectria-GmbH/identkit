@@ -2,6 +2,7 @@ import type { IssuedSession, SecondFactorMethod, SessionView } from "identkit";
 import type { SessionInfo, SignInResponse } from "../contract.js";
 import { clearCookie, readToken, secondsUntil, setCookie } from "../cookies.js";
 import { exhaustive } from "../exhaustive.js";
+import { reportError } from "../options.js";
 import { failure, identkitLimited, ok, type Reply } from "../http.js";
 import type { RouteContext } from "./route.js";
 
@@ -33,7 +34,14 @@ export async function signedIn(
   cookies: string[],
 ): Promise<Reply> {
   const previous = readToken(ctx.request.headers, ctx.options.cookies.session);
-  if (previous !== null) await ctx.identkit.sessions.revoke(previous);
+  if (previous !== null) {
+    // Best effort: the new session is issued already, so a failed revoke must not hide it.
+    try {
+      await ctx.identkit.sessions.revoke(previous);
+    } catch (error) {
+      reportError(ctx.options, error, ctx.request);
+    }
+  }
   const body: SignInResponse = { status: "signed_in", session: sessionInfo(issued.session) };
   return ok(body, [
     sessionCookie(ctx, issued),

@@ -90,6 +90,10 @@ describe("resolveOptions", () => {
     });
   });
 
+  it("names the control character when only that guard can see it", () => {
+    expect(() => resolveOptions(oidcWith("errorUrl", "/a\tb"))).toThrow("control character");
+  });
+
   it("refuses an invalid base path, body limit and retry step", () => {
     for (const basePath of ["api", "/api/", "/a b", "/a?x"]) {
       expect(() => resolveOptions({ ...valid, basePath })).toThrow(TypeError);

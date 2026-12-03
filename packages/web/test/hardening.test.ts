@@ -1,4 +1,4 @@
-import type { PasskeyRequestOptions } from "identkit";
+import type { Identkit, PasskeyRequestOptions } from "identkit";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_COOKIE_NAMES, type ErrorRequest } from "../src/index.js";
 import { identkitLimited, RETRY_AFTER_STEPS } from "../src/http.js";
@@ -156,17 +156,14 @@ describe("GET /session", () => {
     expect(seen.status).toBe(403);
   });
 
-  it("clears the cookie of a stale token, and sets none without a token", async () => {
+  it("answers signed_out for a stale token and sets no cookie", async () => {
     const f = await fixture();
     const b = await f.signedIn(EMAIL);
     const token = b.jar.get(COOKIES.session) ?? "";
     await f.identkit.sessions.revoke(token);
     const stale = await b.get("/session");
     expect(stale.body).toEqual({ status: "signed_out" });
-    expect(stale.setCookies).toHaveLength(1);
-    expect(stale.setCookies[0]).toMatch(/^__Host-identkit-session=; .*Max-Age=0/);
-    expect(b.jar.has(COOKIES.session)).toBe(false);
-    expect((await b.get("/session")).setCookies).toEqual([]);
+    expect(stale.setCookies).toEqual([]);
   });
 });
 
@@ -368,5 +365,56 @@ describe("sessions that end", () => {
     await b.post("/sign-out", {});
     // A pending token that is already revoked answers false.
     expect(await f.identkit.sessions.revoke(pending)).toBe(false);
+  });
+});
+
+describe("best-effort revokes", () => {
+  /** identkit whose `sessions.revoke` throws, as a store outage would. */
+  const failingRevoke = (identkit: Identkit): Identkit =>
+    new Proxy(identkit, {
+      get(target, name) {
+        const service: unknown = Reflect.get(target, name);
+        if (name !== "sessions" || service === null || typeof service !== "object") return service;
+        return new Proxy(service, {
+          get(inner, method) {
+            if (method === "revoke") {
+              return () => Promise.reject(new Error("store unavailable"));
+            }
+            return Reflect.get(inner, method);
+          },
+        });
+      },
+    });
+
+  it("answers signed_in with the new cookie when the old session cannot be revoked", async () => {
+    const reported: unknown[] = [];
+    const f = await fixture({
+      wrap: failingRevoke,
+      handler: { onError: (error) => void reported.push(error) },
+    });
+    const b = f.browser();
+    b.jar.set(COOKIES.session, "a".repeat(43));
+    await b.post("/email/request", { email: EMAIL });
+    const verified = await b.post("/email/verify", { code: f.codeFor(EMAIL) });
+    expect(verified.status).toBe(200);
+    expect((verified.body as { status: string }).status).toBe("signed_in");
+    expect(b.jar.get(COOKIES.session)).not.toBe("a".repeat(43));
+    expect(reported).toHaveLength(1);
+  });
+
+  it("clears every cookie on sign-out and reports every failed revoke", async () => {
+    const reported: unknown[] = [];
+    const f = await fixture({
+      wrap: failingRevoke,
+      handler: { onError: (error) => void reported.push(error) },
+    });
+    const b = f.browser();
+    b.jar.set(COOKIES.session, "a".repeat(43));
+    b.jar.set(COOKIES.pending, "b".repeat(43));
+    const out = await b.post("/sign-out", {});
+    expect(out.status).toBe(200);
+    expect(out.body).toEqual({ status: "signed_out" });
+    expect(out.setCookies).toHaveLength(Object.values(COOKIES).length);
+    expect(reported).toHaveLength(2);
   });
 });

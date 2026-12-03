@@ -7,6 +7,10 @@
 export function clientKeyFromIp(address: string): string {
   const text = address.trim().replace(/^\[(.*)]$/, "$1");
   const zone = text.indexOf("%");
+  // A zone id belongs to a link-local IPv6 address, and it is not empty.
+  if (zone !== -1 && (!text.includes(":") || zone === text.length - 1)) {
+    throw new TypeError("clientKeyFromIp: not an IP address");
+  }
   const bare = zone === -1 ? text : text.slice(0, zone);
   if (bare.includes(":")) return keyOfIpv6(bare);
   const octets = parseIpv4(bare);

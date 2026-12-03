@@ -54,6 +54,10 @@ every client into one bucket. `clientKeyFromIp` keeps an IPv4 address and shorte
 address to its /64 prefix, so one client cannot spread over 2^64 keys. It throws `TypeError` for
 text that is not an address.
 
+With Cloudflare Pseudo IPv4 set to "Overwrite headers", `CF-Connecting-IP` can hold a pseudo IPv4
+address for an IPv6 client. Read `CF-Connecting-IPv6` first then
+([source](https://developers.cloudflare.com/network/pseudo-ipv4/)).
+
 The default `basePath` is `/api/auth`. If you mount the handler at another path, set `basePath`
 to it.
 
@@ -287,12 +291,16 @@ Two GET routes have an effect:
 - `/session`: identkit extends the idle time of a valid session, so the handler refuses a request
   from another site before it reads the token. If the browser sends `Sec-Fetch-Site`, the value
   must be `same-origin`. Else a present `Origin` must be in `allowedOrigins`. A client that sends
-  neither header, for example a browser from before 2023 or a server, passes: the session cookie
-  is `SameSite=Lax`, so a request from another site does not carry it. A token that is no longer
-  valid clears the session cookie.
+  neither header, for example a browser from before 2023 or a server, passes. In such a
+  browser, a cross-site top-level navigation can extend the idle time, because the `SameSite=Lax`
+  cookie travels with it, but the other site cannot read the answer. A token that is no longer
+  valid gives `signed_out` and no `Set-Cookie`, so the route cannot race a parallel sign-in. Only
+  sign-out clears the cookies.
 
-A sign-in revokes the session that the browser still holds. A sign-out revokes the session and a
-pending second-factor token on the server, not only in the browser.
+A sign-in revokes the session that the browser still holds, and a sign-out revokes the session
+and a pending second-factor token on the server. Both are best effort: an error of identkit goes
+to `onError`, the sign-in still answers `signed_in` with the new cookie, and the sign-out still
+clears every cookie.
 
 ## Not built
 

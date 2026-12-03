@@ -92,8 +92,9 @@ export function originAllowed(request: Request, allowed: ReadonlySet<string>): b
  * A GET that has an effect (it extends the idle time of a session) must come from the own
  * origin. `Sec-Fetch-Site` decides if the browser sends it. Else a present `Origin` must be
  * allowed. A browser that sends neither (before 2023) cannot be told apart from a non-browser
- * client, so the request passes: the session cookie is `SameSite=Lax`, which a cross-site
- * subresource request does not carry in those browsers either.
+ * client, so the request passes. In such a browser, a cross-site top-level navigation to this
+ * route carries the `SameSite=Lax` cookie and can extend the idle time, but the other site
+ * cannot read the answer.
  */
 export function sameOriginRead(request: Request, allowed: ReadonlySet<string>): boolean {
   const site = request.headers.get("sec-fetch-site");
