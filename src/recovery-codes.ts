@@ -4,7 +4,7 @@ import { addSeconds } from "./clock.js";
 import type { IdentkitConfig, SignInPolicy } from "./config.js";
 import type { Context } from "./context.js";
 import { randomId, randomToken } from "./crypto.js";
-import { runAll } from "./first-error.js";
+import { markCleanupError, runAll } from "./first-error.js";
 import {
   InvalidArgumentError,
   MethodNotAllowedError,
@@ -227,7 +227,7 @@ export function createRecoveryCodes(
           tokens += await store.enrollment.revokeAllForAccount(accountId, clock.now());
         } catch (error) {
           if (tokens > 0) await ctx.emit(tokensEvent).catch(() => undefined);
-          throw error;
+          throw markCleanupError(error);
         }
         if (tokens > 0) await ctx.emit(tokensEvent);
       },
@@ -443,8 +443,13 @@ export function createRecoveryCodes(
 
   const factorHooks: SecondFactorHooks = {
     async removed(accountId) {
-      if ((await enrolledSecondFactors(ctx, accountId)).length > 0) return;
-      await lockDown(accountId, { codes: "last_factor_removed", tokens: "last_factor_removed" });
+      // A failure here is a cleanup error: the caller's own error must not hide it.
+      try {
+        if ((await enrolledSecondFactors(ctx, accountId)).length > 0) return;
+        await lockDown(accountId, { codes: "last_factor_removed", tokens: "last_factor_removed" });
+      } catch (error) {
+        throw markCleanupError(error);
+      }
     },
     async activating(accountId) {
       if ((await enrolledSecondFactors(ctx, accountId)).length > 0) return;

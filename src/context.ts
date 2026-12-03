@@ -3,7 +3,6 @@ import type { AuditEvent, AuditSink } from "./audit.js";
 import type { Clock } from "./clock.js";
 import type { IdentkitConfig, SignInPolicy } from "./config.js";
 import type { SecretHasher } from "./crypto.js";
-import { markSinkError } from "./first-error.js";
 import type { IdentityVerificationAdapter } from "./identity-verification.js";
 import type { InvitationView } from "./invitation-records.js";
 import type { SecretSealer } from "./sealer.js";
@@ -83,11 +82,6 @@ export function mailContext(context: unknown): { context?: unknown } {
 
 export function createEmitter(sink: AuditSink, clock: Clock): Context["emit"] {
   return async (event) => {
-    try {
-      await sink.emit({ ...event, at: event.at ?? clock.now() });
-    } catch (error) {
-      markSinkError(error);
-      throw error;
-    }
+    await sink.emit({ ...event, at: event.at ?? clock.now() });
   };
 }

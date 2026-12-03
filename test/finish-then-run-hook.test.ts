@@ -1,12 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { markSinkError } from "../src/first-error.js";
+import { combineErrors, markCleanupError } from "../src/first-error.js";
 import { finishThenRunHook, noRevocation, type Revocation } from "../src/sessions.js";
 
-const sinkError = (message: string) => {
-  const error = new Error(message);
-  markSinkError(error);
-  return error;
-};
+const sinkError = (message: string) => new Error(message);
+const cleanupError = (message: string) => markCleanupError(new Error(message));
 
 const withAuditFailure = (hookCalls: unknown[]): Revocation => ({
   ...noRevocation,
@@ -28,11 +25,18 @@ describe("finishThenRunHook", () => {
     expect(hookCalls[0]?.auditError).toBe(error);
   });
 
-  it("throws both errors, the sink's first, if the events failed otherwise", async () => {
+  it("throws the first error if the events failed for a reason besides the cleanup", async () => {
+    const error = await finishThenRunHook(withAuditFailure([]), async () => {
+      throw new Error("store down");
+    }).catch((e: unknown) => e);
+    expect((error as Error).message).toBe("sink down");
+  });
+
+  it("throws both errors, the sink's first, if the cleanup failed", async () => {
     const hookCalls: unknown[] = [];
     const revocation = withAuditFailure(hookCalls);
     const error = await finishThenRunHook(revocation, async () => {
-      throw new Error("cleanup down");
+      throw cleanupError("cleanup down");
     }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(AggregateError);
     expect((error as AggregateError).errors.map((e: Error) => e.message)).toEqual([
@@ -53,5 +57,22 @@ describe("finishThenRunHook", () => {
         throw new Error("cleanup down");
       }),
     ).rejects.toThrow("cleanup down");
+  });
+});
+
+describe("combineErrors", () => {
+  it("wraps a primitive cleanup error and keeps it as the cause", () => {
+    const wrapped = markCleanupError("down");
+    expect(wrapped).toBeInstanceOf(Error);
+    expect((wrapped as Error).cause).toBe("down");
+  });
+
+  it("keeps an aggregate through a further combination", async () => {
+    const inner = cleanupError("cleanup down");
+    const error = await finishThenRunHook(withAuditFailure([]), async () => {
+      throw combineErrors([new Error("sink two"), inner]);
+    }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AggregateError);
+    expect((error as AggregateError).errors[1]).toBeInstanceOf(AggregateError);
   });
 });

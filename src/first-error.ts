@@ -1,30 +1,39 @@
-/** Errors that an audit sink threw, as far as they can carry a mark (objects). */
-const sinkErrors = new WeakSet<object>();
+/** Errors of the recovery code cleanup, which must not hide another error. */
+const cleanupErrors = new WeakSet<object>();
 
-/** Marks an error as one that the audit sink threw. */
-export function markSinkError(error: unknown): void {
-  if (typeof error === "object" && error !== null) sinkErrors.add(error);
+/**
+ * Marks an error as one of the recovery code cleanup and returns it. A value that is no object
+ * cannot carry a mark: an `Error` wraps it and keeps it as `cause`.
+ */
+export function markCleanupError(error: unknown): object {
+  const marked =
+    typeof error === "object" && error !== null
+      ? error
+      : new Error(String(error), { cause: error });
+  cleanupErrors.add(marked);
+  return marked;
 }
 
 /**
- * Turns the errors of several steps into one error to throw. One error goes up as it is. If all
- * are sink errors, the first goes up, as the audit sink contract says. If a step failed for
- * another reason (a cleanup hook, a store), an `AggregateError` holds all errors in step order,
- * so `errors[0]` is the first failure.
+ * Turns the errors of several steps into one error to throw. The first error goes up as it is,
+ * as before the recovery codes. Only if one of the errors comes from the recovery code cleanup
+ * (see `markCleanupError`), an `AggregateError` holds all errors in step order, so `errors[0]`
+ * is the first failure. The `AggregateError` counts as a cleanup error itself, so that it
+ * survives a further combination.
  */
 export function combineErrors(errors: unknown[]): unknown {
   const [first] = errors;
-  const onlySink = errors.every(
-    (error) => typeof error === "object" && error !== null && sinkErrors.has(error),
+  const involved = errors.some(
+    (error) => typeof error === "object" && error !== null && cleanupErrors.has(error),
   );
-  if (errors.length === 1 || onlySink) return first;
-  return new AggregateError(errors, "more than one step failed");
+  if (errors.length === 1 || !involved) return first;
+  return markCleanupError(new AggregateError(errors, "more than one step failed"));
 }
 
 /**
  * Runs every step in order, also after a step failed, and then throws the errors as
  * `combineErrors` combines them. For cleanup that must run when an audit sink throws, without
- * hiding any error.
+ * hiding the cleanup's error.
  */
 export async function runAll(...steps: Array<() => Promise<unknown>>): Promise<void> {
   const failures: unknown[] = [];
