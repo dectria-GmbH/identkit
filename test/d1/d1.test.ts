@@ -237,7 +237,10 @@ describe("d1", { timeout: 30_000 }, () => {
         )
         .bind(T0.getTime(), addSeconds(T0, 600).getTime())
         .run();
-      expect(await migrateIdentkitD1(db)).toEqual(["0009_otp_client.sql"]);
+      expect(await migrateIdentkitD1(db)).toEqual([
+        "0009_otp_client.sql",
+        "0010_recovery_codes.sql",
+      ]);
       const flow = await createD1Store(db).otp.findById("old-flow");
       expect(flow).toMatchObject({ id: "old-flow", clientDigest: null, consumedAt: null });
       expect((await createD1Store(db).otp.reserveAttempt("old-flow", T0)).status).toBe("reserved");

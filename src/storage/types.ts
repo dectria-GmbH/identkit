@@ -281,6 +281,27 @@ export interface EnrollmentTokenRecord {
   revokedAt: Date | null;
 }
 
+/** One recovery code of an account. identkit stores only its keyed hash. */
+export interface RecoveryCodeRecord {
+  id: string;
+  accountId: string;
+  /** The set the code belongs to. `generate` replaces the whole set. */
+  setId: string;
+  /** Keyed hash of the account id and the normalized code. Unique. */
+  codeDigest: string;
+  createdAt: Date;
+  /** Set when the code was redeemed. Never cleared. */
+  usedAt: Date | null;
+}
+
+/** The recovery code set of an account, without digests. */
+export interface RecoveryCodeSetSummary {
+  setId: string;
+  createdAt: Date;
+  total: number;
+  unused: number;
+}
+
 /** `processing`: the vendor reported success and identkit is linking the person. */
 export type VerificationStatus =
   "pending" | "processing" | "verified" | "failed" | "expired" | "conflict";
@@ -978,6 +999,33 @@ export interface IdentkitStore {
     revokeAllForAccount(accountId: string, at: Date, reason: string): Promise<string[]>;
     /** Deletes the token of the account, for a rollback. Returns false if it is gone. */
     delete(id: string, accountId: string): Promise<boolean>;
+  };
+  /**
+   * Recovery codes. Optional, so a store written for an earlier release still fits the type;
+   * `createIdentkit` throws `NotConfiguredError("store.recoveryCodes")` if the `recoveryCodes`
+   * option is set and the store has no `recoveryCodes`. The built-in stores implement it.
+   */
+  recoveryCodes?: {
+    /**
+     * Atomically deletes every code of the account and inserts `codes`, one set. Two concurrent
+     * calls for one account leave the codes of exactly one call. A `consume` that runs at the
+     * same time finds either the earlier set or the new one, never both. Returns how many
+     * codes it deleted.
+     */
+    replaceSet(accountId: string, codes: RecoveryCodeRecord[]): Promise<number>;
+    /**
+     * Atomically sets `usedAt` to `at` on the unused code of the account with this digest.
+     * Returns its id and set, or null. Of concurrent calls for one code, exactly one gets it.
+     */
+    consume(
+      accountId: string,
+      codeDigest: string,
+      at: Date,
+    ): Promise<{ id: string; setId: string } | null>;
+    /** The account's set with its unused count, or null if it has no codes. */
+    summary(accountId: string): Promise<RecoveryCodeSetSummary | null>;
+    /** Deletes every code of the account. Returns how many it deleted. */
+    deleteAllForAccount(accountId: string): Promise<number>;
   };
   /**
    * Invitations. Optional, so a store written for an earlier release still fits the type;

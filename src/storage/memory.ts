@@ -1,5 +1,6 @@
 import { addSeconds } from "../clock.js";
 import { knownAuthMethods } from "./auth-methods.js";
+import { summarizeRecoveryCodes } from "./recovery-code-summary.js";
 import { applyThrottle, type ThrottleState } from "./throttle-logic.js";
 import type {
   AccountRecord,
@@ -18,6 +19,7 @@ import type {
   OAuthPurgeStoreResult,
   OidcLinkRecord,
   OtpFlowRecord,
+  RecoveryCodeRecord,
   SessionRecord,
   TotpFactorRecord,
   VerificationRecord,
@@ -87,6 +89,8 @@ export function createMemoryStore(): IdentkitStore {
   /** Send limit counters by key. */
   const windowCounts = new Map<string, { windowStart: Date; count: number }>();
   const invitations = new Map<string, InvitationRecord>();
+  /** Recovery codes by digest. */
+  const recoveryCodes = new Map<string, RecoveryCodeRecord>();
 
   /**
    * Deletes the grant and its access tokens, as the foreign key cascade does. An imported grant
@@ -151,6 +155,17 @@ export function createMemoryStore(): IdentkitStore {
       return { grant: copy(grant), accountStatus: account.status };
     }
     return null;
+  }
+
+  function deleteRecoveryCodes(accountId: string): number {
+    let deleted = 0;
+    for (const [digest, code] of recoveryCodes) {
+      if (code.accountId === accountId) {
+        recoveryCodes.delete(digest);
+        deleted += 1;
+      }
+    }
+    return deleted;
   }
 
   function revokeEnrollment(accountId: string, at: Date): number {
@@ -643,6 +658,36 @@ export function createMemoryStore(): IdentkitStore {
         }
         found.consumedAt = at;
         return Promise.resolve(copy(found));
+      },
+    },
+    recoveryCodes: {
+      replaceSet(accountId, codes) {
+        // As the unique digest in the database stores: a digest of another account is refused.
+        const taken = (code: RecoveryCodeRecord) => {
+          const existing = recoveryCodes.get(code.codeDigest);
+          return existing !== undefined && existing.accountId !== accountId;
+        };
+        if (codes.some((code) => code.accountId !== accountId || taken(code))) {
+          throw new Error("invalid recovery code set");
+        }
+        const deleted = deleteRecoveryCodes(accountId);
+        for (const code of codes) recoveryCodes.set(code.codeDigest, copy(code));
+        return Promise.resolve(deleted);
+      },
+      consume(accountId, codeDigest, at) {
+        const found = recoveryCodes.get(codeDigest);
+        if (!found || found.accountId !== accountId || found.usedAt !== null) {
+          return Promise.resolve(null);
+        }
+        found.usedAt = new Date(at);
+        return Promise.resolve({ id: found.id, setId: found.setId });
+      },
+      summary(accountId) {
+        const codes = [...recoveryCodes.values()].filter((code) => code.accountId === accountId);
+        return Promise.resolve(summarizeRecoveryCodes(codes));
+      },
+      deleteAllForAccount(accountId) {
+        return Promise.resolve(deleteRecoveryCodes(accountId));
       },
     },
     verifications: {

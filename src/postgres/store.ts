@@ -7,6 +7,7 @@ import {
 } from "kysely";
 import { addSeconds } from "../clock.js";
 import { knownAuthMethods } from "../storage/auth-methods.js";
+import { summarizeRecoveryCodes } from "../storage/recovery-code-summary.js";
 import { applyThrottle } from "../storage/throttle-logic.js";
 import type {
   AccountRecord,
@@ -1382,6 +1383,72 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
             .execute();
           return rows.length;
         });
+      },
+    },
+
+    recoveryCodes: {
+      async replaceSet(accountId, codes) {
+        return db.transaction().execute(async (trx) => {
+          // The account row lock serializes concurrent calls: without it, two deletes see no
+          // uncommitted insert of the other, and both sets stay.
+          await trx
+            .selectFrom("identkit_accounts")
+            .select("id")
+            .where("id", "=", accountId)
+            .forUpdate()
+            .executeTakeFirst();
+          const deleted = await trx
+            .deleteFrom("identkit_recovery_codes")
+            .where("account_id", "=", accountId)
+            .returning("id")
+            .execute();
+          if (codes.length > 0) {
+            await trx
+              .insertInto("identkit_recovery_codes")
+              .values(
+                codes.map((code) => ({
+                  id: code.id,
+                  account_id: code.accountId,
+                  set_id: code.setId,
+                  code_digest: code.codeDigest,
+                  created_at: code.createdAt,
+                  used_at: code.usedAt,
+                })),
+              )
+              .execute();
+          }
+          return deleted.length;
+        });
+      },
+      async consume(accountId, codeDigest, at) {
+        // One conditional statement: of concurrent calls for one code, one updates the row.
+        const r = await db
+          .updateTable("identkit_recovery_codes")
+          .set({ used_at: at })
+          .where("account_id", "=", accountId)
+          .where("code_digest", "=", codeDigest)
+          .where("used_at", "is", null)
+          .returning(["id", "set_id"])
+          .executeTakeFirst();
+        return r ? { id: r.id, setId: r.set_id } : null;
+      },
+      async summary(accountId) {
+        const rows = await db
+          .selectFrom("identkit_recovery_codes")
+          .select(["set_id", "created_at", "used_at"])
+          .where("account_id", "=", accountId)
+          .execute();
+        return summarizeRecoveryCodes(
+          rows.map((r) => ({ setId: r.set_id, createdAt: r.created_at, usedAt: r.used_at })),
+        );
+      },
+      async deleteAllForAccount(accountId) {
+        const rows = await db
+          .deleteFrom("identkit_recovery_codes")
+          .where("account_id", "=", accountId)
+          .returning("id")
+          .execute();
+        return rows.length;
       },
     },
 
