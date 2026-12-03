@@ -236,6 +236,18 @@ describe("client contract", () => {
     date = null;
     await client.session();
     expect(client.clientTime("2030-01-01T00:00:30.000Z")).toBe(server + 90_000);
+    // So does a header more than 24 hours off, or one that does not parse.
+    for (const odd of [
+      "Fri, 01 Jan 2100 00:00:00 GMT",
+      "Thu, 01 Jan 1970 00:00:00 GMT",
+      "0",
+      "1",
+      "garbage",
+    ]) {
+      date = odd;
+      await client.session();
+      expect(client.clientTime("2030-01-01T00:00:30.000Z"), odd).toBe(server + 90_000);
+    }
   });
 
   it("drops fields that the contract does not name, such as a token", async () => {

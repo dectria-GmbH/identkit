@@ -35,6 +35,9 @@ import {
 } from "./parse.js";
 import type { AuthResult } from "./types.js";
 
+/** The largest clock offset that the client takes from a `Date` header: 24 hours. */
+const MAX_OFFSET_MS = 24 * 60 * 60 * 1000;
+
 const readCodeSent = readMailSent("code_sent");
 const readLinkSent = readMailSent("link_sent");
 
@@ -56,8 +59,8 @@ export interface AuthClient {
   /**
    * A time of the handler (an ISO string) on the clock of `now`, or null if it does not
    * parse. The `Date` header of the last answer gives the offset between the two clocks, so
-   * a page clock that is off does not shorten or lengthen a cooldown. Without the header the
-   * offset is 0.
+   * a page clock that is off does not shorten or lengthen a cooldown. An answer without the
+   * header, or with one more than 24 hours off, keeps the last offset (0 at the start).
    */
   readonly clientTime: (iso: string) => number | null;
   session: EmptyCall<SessionResponse>;
@@ -164,7 +167,9 @@ export function createAuthClient(options: AuthClientOptions = {}): AuthClient {
   function readOffset(response: Response): void {
     const date = response.headers.get("date");
     const server = date === null ? Number.NaN : Date.parse(date);
-    if (!Number.isNaN(server)) offset = now() - server;
+    const next = now() - server;
+    // A header that far off is a broken proxy or clock, not a skew to correct.
+    if (Math.abs(next) <= MAX_OFFSET_MS) offset = next;
   }
 
   function clientTime(iso: string): number | null {
