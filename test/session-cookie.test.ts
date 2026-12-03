@@ -83,6 +83,13 @@ describe("readSessionToken", () => {
     expect(readSessionToken(withCookie(`\t${NAME}\t=\t${real}\t`), options)).toBe(real);
   });
 
+  it("reads a long run of spaces inside a name in linear time", () => {
+    const started = performance.now();
+    expect(readSessionToken(withCookie(`a${" ".repeat(100_000)}b=x`), options)).toBeNull();
+    expect(readSessionToken(withCookie(`${NAME}=${" ".repeat(100_000)}x`), options)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(50);
+  });
+
   it("answers null if the header source returns no string", () => {
     expect(readSessionToken({ get: () => undefined as unknown as null }, options)).toBeNull();
     expect(readSessionToken({ get: () => 7 as unknown as string }, options)).toBeNull();

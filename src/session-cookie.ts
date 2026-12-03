@@ -15,7 +15,15 @@ export interface ReadSessionTokenOptions {
 const COOKIE_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 /** Strips only space and horizontal tab, as RFC 6265bis parsing does; `trim()` strips more. */
-const stripWhitespace = (text: string) => text.replace(/^[ \t]+|[ \t]+$/g, "");
+const isBlank = (char: string | undefined) => char === " " || char === "\t";
+
+function stripWhitespace(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && isBlank(text[start])) start += 1;
+  while (end > start && isBlank(text[end - 1])) end -= 1;
+  return text.slice(start, end);
+}
 
 /**
  * The session token from the `Cookie` header, or null if the cookie is missing, occurs more than
