@@ -80,8 +80,9 @@ export interface RecoveryCodes {
    * Generates a new set of codes for the session's account and returns them, the only time they
    * are visible. Deletes the earlier set. Needs a full session, a second factor and a fresh
    * step-up with the strongest factor of the account (passkey, else TOTP). Calls `notify`.
-   * Denies with `superseded` if a concurrent `generate` of the account replaced this set: the
-   * codes of this call are then gone and none is shown.
+   * Denies with `superseded` if a concurrent `generate` replaced this set, or a `revoke` or a
+   * last-factor removal deleted it, also while `notify` runs: the codes of this call are then
+   * dead and none is shown.
    */
   generate(sessionToken: string): Promise<GenerateRecoveryCodesResult>;
   /** The state of the session's code set, or null without a session or without codes. */
@@ -189,19 +190,22 @@ export function createRecoveryCodes(
   }
 
   /**
-   * Ends the account's enrollment tokens, then deletes its codes, and records both. The tokens
-   * go first: a registration that runs with one of them fails its check after the insert. An
-   * error from the sink does not skip the other event. Returns how many codes it deleted.
+   * Ends the account's enrollment tokens, deletes its codes, ends the tokens again, and records
+   * both. The tokens go first: a registration that runs with one of them fails its check after
+   * the insert. The second pass ends a token that a redemption issued between the first pass
+   * and the delete: that redemption still saw its set. An error from the sink does not skip the
+   * other event. Returns how many codes it deleted.
    */
   async function lockDown(
     accountId: string,
     reasons: { codes: string; tokens: string },
   ): Promise<number> {
     const tokensEvent = { type: "enrollment.revoked", accountId, reason: reasons.tokens } as const;
-    const tokens = await store.enrollment.revokeAllForAccount(accountId, clock.now());
+    let tokens = await store.enrollment.revokeAllForAccount(accountId, clock.now());
     let deleted: number;
     try {
       deleted = await codes.deleteAllForAccount(accountId);
+      tokens += await store.enrollment.revokeAllForAccount(accountId, clock.now());
     } catch (error) {
       if (tokens > 0) await ctx.emit(tokensEvent).catch(() => undefined);
       throw error;

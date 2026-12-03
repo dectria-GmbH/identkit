@@ -697,7 +697,8 @@ export function createPasskeys(
       }
       // Hook last: a throwing hook must not skip the audit events, nor a throwing sink the hook.
       await finishThenRunHook(revoked, async () => {
-        // Each step runs also when the other throws; the first error goes up. The removal event
+        // Each step runs also when the other throws; one error goes up as it is, several as an
+        // `AggregateError` (see `runAll`). The removal event
         // first: a retry finds no passkey and cannot record it any more. The recovery code
         // cleanup also runs on a retry.
         await runAll(

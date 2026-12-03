@@ -58,8 +58,9 @@ function hookedRecoveryStore() {
   return { store, hooks };
 }
 
-function raceSetup() {
-  const { store, hooks } = hookedRecoveryStore();
+function raceSetup(custom?: IdentkitStore) {
+  const { store: hooked, hooks } = hookedRecoveryStore();
+  const store = custom ?? hooked;
   /** Runs inside `notify`, with the notice. */
   const notifier: { current: ((notice: RecoveryCodeNotice) => Promise<void>) | null } = {
     current: null,
@@ -194,6 +195,65 @@ describe("recovery code races", () => {
     ).toEqual({ status: "failed", reason: "invalid" });
     const issued = t.enrollmentTokens.slice(before);
     expect(issued).toHaveLength(1);
+    expect(await t.ik.passkeys.startRegistration({ enrollmentToken: issued[0] ?? "" })).toEqual({
+      status: "denied",
+      reason: "invalid_enrollment",
+    });
+  });
+
+  it("a revoke that deletes codes after the redeem check still ends the token", async () => {
+    const inner = createMemoryStore();
+    const codes = inner.recoveryCodes;
+    if (!codes) throw new Error("store has no recoveryCodes");
+    const gate = { armed: false, tokensRevoked: Promise.withResolvers<void>() };
+    const redeemDone = Promise.withResolvers<void>();
+    let beforeIssue: (() => Promise<void>) | null = null;
+    const store: IdentkitStore = {
+      ...inner,
+      enrollment: {
+        ...inner.enrollment,
+        issue: async (token) => {
+          const hook = beforeIssue;
+          beforeIssue = null;
+          await hook?.();
+          await inner.enrollment.issue(token);
+        },
+        revokeAllForAccount: async (accountId, at) => {
+          const count = await inner.enrollment.revokeAllForAccount(accountId, at);
+          if (gate.armed) gate.tokensRevoked.resolve();
+          return count;
+        },
+      },
+      recoveryCodes: {
+        ...codes,
+        deleteAllForAccount: async (accountId) => {
+          if (gate.armed) await redeemDone.promise;
+          return codes.deleteAllForAccount(accountId);
+        },
+      },
+    };
+    const t = raceSetup(store);
+    const user = await t.passkeyUser("person@example.org");
+    const { codes: plain } = await t.generated(user.token);
+    const pending = await t.pendingSignIn("person@example.org");
+    const before = t.enrollmentTokens.length;
+    const revoking: Array<Promise<number>> = [];
+    beforeIssue = async () => {
+      gate.armed = true;
+      revoking.push(t.ik.recoveryCodes.revoke(user.accountId));
+      await gate.tokensRevoked.promise;
+    };
+    const result = await t.ik.recoveryCodes.redeem(
+      { pendingToken: pending },
+      { code: plain[0] ?? "" },
+    );
+    redeemDone.resolve();
+    await Promise.all(revoking);
+    expect(await t.ik.recoveryCodes.status(user.accountId)).toBeNull();
+    const issued = t.enrollmentTokens.slice(before);
+    expect(issued).toHaveLength(1);
+    // Whether the redemption answered a token or not, the token no longer registers a passkey.
+    expect(result.status).toBe("enrollment_granted");
     expect(await t.ik.passkeys.startRegistration({ enrollmentToken: issued[0] ?? "" })).toEqual({
       status: "denied",
       reason: "invalid_enrollment",
