@@ -747,11 +747,14 @@ TOTP:
   with `sessions.revokeAll(error.accountId, error.revokeAllOptions)`, which also runs the hook.
   With recovery codes on, the cleanup of the codes still runs. If it fails too, the `cause` of
   `SessionsNotRevokedError` is an `AggregateError` of the revocation error and the cleanup error,
-  in this order; otherwise the cause is the revocation error. If more than one step fails in
-  `passkeys.remove`, `passkeys.revoke`, `totp.remove`, `totp.revoke` or `recoveryCodes.revoke`
-  (the audit sink, the cleanup, the sink on a revoked session), the call throws an
-  `AggregateError` whose `errors` hold the sink's error first. One failure is thrown as it is.
-  An `AggregateError` can nest inside another: read `errors` recursively.
+  in this order; otherwise the cause is the revocation error. Sink errors alone keep the rule
+  of "Audit events": the first sink error goes up, also with a fully failing sink. Only a
+  failure of another step makes an `AggregateError`: with the option `recoveryCodes`, a failing
+  cleanup in `passkeys.remove`, `passkeys.revoke`, `totp.remove` or `totp.revoke`, and in
+  `recoveryCodes.revoke` a failing store call after the codes were deleted. Its `errors` hold the
+  errors in step order, the sink's first, and `auditError` of an `AllSessionsRevokedHookError`
+  then holds the `AggregateError`. A `session.revoked` sink error and a failing cleanup nest:
+  read `errors` recursively.
   If the first attempt committed and lost its reply, the retry finds no live session: the hook
   gets an empty `revokedSessionIds`, and no `session.revoked` event is recorded for the sessions
   that the first attempt revoked.
@@ -2854,11 +2857,11 @@ the option `recoveryCodes`.
 
 A custom store needs the member `recoveryCodes` (`replaceSet`, `consume`, `summary`,
 `deleteSet`, `deleteAllForAccount`) to use recovery codes. It is optional in the type, so a
-custom store from an earlier release still compiles. `replaceSet` deletes the account's codes and inserts the new set
-atomically, serialized per account. `consume` marks one unused code as used in one conditional
-write, so of concurrent calls with the same code exactly one gets it. The store contract tests
-check both with concurrent calls. `deleteSet(accountId, setId)` deletes one set and returns the
-count; it leaves a newer set of the account alone.
+custom store from an earlier release still compiles. `replaceSet` deletes the account's codes
+and inserts the new set atomically, serialized per account. `consume` marks one unused code as
+used in one conditional write, so of concurrent calls with the same code exactly one gets it. The
+store contract tests check both with concurrent calls. `deleteSet(accountId, setId)` deletes one
+set and returns the count; it leaves a newer set of the account alone.
 
 The e-mail code rules of 0.6.0 change the store contract:
 
@@ -3130,7 +3133,8 @@ identkit leaves these to the consumer:
 ## Upgrade to 0.8.0
 
 0.8.0 adds recovery codes (see "Recovery codes" under "How the rules work"). Without the option
-`recoveryCodes`, only `totp.revoke` and `totp.remove` change at runtime (items 7 and 8). Type additions can stop a build:
+`recoveryCodes`, only `totp.revoke` and `totp.remove` change at runtime (items 7 and 8). Type
+additions can stop a build:
 
 1. `AuditEventType` gains `recovery_codes.generated`, `recovery_codes.revoked`,
    `recovery_code.redeemed`, `recovery_code.redeem_failed` and `recovery_code.locked`. An
