@@ -2,17 +2,22 @@ import type { AccountView } from "./accounts.js";
 import type { SecondFactorMethod, SignInPolicy } from "./config.js";
 import type { Context } from "./context.js";
 import { normalizeEmail } from "./email.js";
-import { NotConfiguredError } from "./errors.js";
+import { InvalidArgumentError, NotConfiguredError } from "./errors.js";
 import { completeFirstFactor } from "./first-factor.js";
 import {
   assertMethodAllowed,
+  flowFields,
   type CodeFailure,
+  type MailLimited,
   type OtpEngine,
   type RequestCodeResult,
 } from "./email-otp.js";
 import type { InvitationStore } from "./invitation-records.js";
+import { addSeconds } from "./clock.js";
+import { SIGN_IN_LOCKOUT_PREFIX } from "./otp-keys.js";
 import { isRecord } from "./records.js";
-import type { ClientSendLimit } from "./send-limits.js";
+import { boundedLimit } from "./token-parts.js";
+import { requireClientKey, type ClientSendLimit } from "./send-limits.js";
 import { accountForSignIn, knownRecipients } from "./sign-in-account.js";
 import type { IssuedSession, SessionInternals } from "./sessions.js";
 import {
@@ -43,29 +48,30 @@ export type EmailSignInResult =
 
 /**
  * `rate_limited`: the send limit of the `clientKey` refused the request. The same for every
- * address. Answer it with HTTP 429.
+ * address. Answer it with HTTP 429. `mail_limited`: a mail cap of the address refused it; it
+ * has no end time.
  */
 export type RequestSignInCodeResult =
-  RequestCodeResult | { status: "rate_limited"; retryAfterSeconds: number };
+  RequestCodeResult | MailLimited | { status: "rate_limited"; retryAfterSeconds: number };
 
 export interface EmailSignIn {
   /**
    * Sends a sign-in code to the address. With the policy `signInMailRecipients: "known"`, only
    * to an active account, or to an address without an account that has an open invitation. The
-   * result is the same for every address. `clientKey` identifies the
-   * caller for the per-client send limit (for example the client IP); 1 to 256 characters, else
-   * `InvalidArgumentError`. Throws `MethodNotAllowedError` if the policy does not allow e-mail
-   * codes.
+   * result is the same for every address. `clientKey` (required, 1 to 256 characters, else
+   * `InvalidArgumentError`) identifies the caller, for example the client IP: the send limit,
+   * the cooldown, the code lockout and the supersede of an earlier code apply per client.
+   * Throws `MethodNotAllowedError` if the policy does not allow e-mail codes.
    */
-  requestCode(input: { email: string; clientKey?: string }): Promise<RequestSignInCodeResult>;
+  requestCode(input: { email: string; clientKey: string }): Promise<RequestSignInCodeResult>;
   /** Verifies the code of a flow. A code works once, only for the flow that requested it. */
   verifyCode(input: { flowId: string; code: string }): Promise<EmailSignInResult>;
   /**
    * Sends a single-use sign-in link: the same recipient rule, cooldown and client limit as a
-   * code (one sign-in mail per address and cooldown, code or link). Returns no token and no
-   * flow id. Throws `NotConfiguredError` without the option `signInLinks`.
+   * code (one sign-in mail per address, client and cooldown, code or link). Returns no token
+   * and no flow id. Throws `NotConfiguredError` without the option `signInLinks`.
    */
-  requestLink(input: { email: string; clientKey?: string }): Promise<RequestSignInLinkResult>;
+  requestLink(input: { email: string; clientKey: string }): Promise<RequestSignInLinkResult>;
   /**
    * Read only: whether the link can be redeemed, and its address, for a page that asks "Sign
    * in as ...?". Never consumes and never writes. Without `email_otp` in the policy it throws
@@ -77,7 +83,27 @@ export interface EmailSignIn {
    * the person starts. A link works once.
    */
   redeemLink(input: { token: string }): Promise<EmailSignInResult>;
+  /**
+   * Deletes what e-mail codes and links leave behind: flows that expired more than a day ago
+   * (sign-in and step-up), send gates last used more than a day ago, and sign-in failure
+   * counters whose window started and whose lock ended more than a day plus
+   * `emailOtp.lockout.windowSeconds` ago. A running window or lock is never deleted. At most
+   * `limit` rows per table (default 1000, at most 10000). Returns how many of each. Call it on
+   * a schedule.
+   */
+  purge(options?: { limit?: number }): Promise<EmailSignInPurgeResult>;
 }
+
+/** What `emailSignIn.purge` deleted. */
+export interface EmailSignInPurgeResult {
+  flows: number;
+  sendGates: number;
+  throttles: number;
+}
+
+const DAY_SECONDS = 86_400;
+const DEFAULT_PURGE_LIMIT = 1000;
+const MAX_PURGE_LIMIT = 10_000;
 
 /** What e-mail sign-in uses besides the engine. Null members are not configured. */
 export interface EmailSignInParts {
@@ -103,7 +129,7 @@ export function createEmailSignIn(
    */
   async function reserveClient(
     email: string,
-    clientKey: unknown,
+    clientKey: string,
     purpose: "sign_in" | "sign_in_link",
   ): Promise<{ status: "rate_limited"; retryAfterSeconds: number } | null> {
     const limited = await clientLimit.reserve(clientKey);
@@ -112,6 +138,7 @@ export function createEmailSignIn(
       type: "otp.send_refused",
       addressDigest: await hasher.digest("address", email),
       purpose,
+      clientDigest: await hasher.digest("otp-client-key", clientKey),
       reason: "client_limit",
     });
     return { status: "rate_limited", retryAfterSeconds: limited.retryAfterSeconds };
@@ -129,9 +156,7 @@ export function createEmailSignIn(
       // Only the holder of a valid code or link reaches this point; the answer stays generic.
       await ctx.emit({
         type: "otp.verify_failed",
-        flowId: flow.id,
-        addressDigest: flow.addressDigest,
-        purpose: flow.purpose,
+        ...flowFields(flow),
         reason: found ? "account_disabled" : "no_account",
       });
       return { status: "failed", reason: "invalid" };
@@ -156,11 +181,12 @@ export function createEmailSignIn(
       const policy = await ctx.getPolicy();
       assertMethodAllowed(policy.signInMethods, "email_otp");
       const email = normalizeEmail(input.email);
-      const limited = await reserveClient(email, input.clientKey, "sign_in");
+      const clientKey = requireClientKey(input.clientKey);
+      const limited = await reserveClient(email, clientKey, "sign_in");
       if (limited) return limited;
-      return otp.issueCode({
-        gate: "sign_in",
+      return otp.issueSignInCode({
         email,
+        clientDigest: await hasher.digest("otp-client-key", clientKey),
         ...(policy.signInMailRecipients === "known" ? { deliver: toKnownRecipients } : {}),
       });
     },
@@ -178,10 +204,12 @@ export function createEmailSignIn(
       const policy = await ctx.getPolicy();
       assertMethodAllowed(policy.signInMethods, "email_otp");
       const email = normalizeEmail(input.email);
-      const limited = await reserveClient(email, input.clientKey, "sign_in_link");
+      const clientKey = requireClientKey(input.clientKey);
+      const limited = await reserveClient(email, clientKey, "sign_in_link");
       if (limited) return limited;
       return otp.issueLink({
         email,
+        clientDigest: await hasher.digest("otp-client-key", clientKey),
         ttlSeconds,
         ...(policy.signInMailRecipients === "known" ? { deliver: toKnownRecipients } : {}),
       });
@@ -202,6 +230,24 @@ export function createEmailSignIn(
       const checked = await checkLink(ctx, token);
       if (checked.status !== "verified") return checked;
       return signInWith(checked.flow, policy);
+    },
+
+    async purge(options) {
+      if (options !== undefined && !isRecord(options)) {
+        throw new InvalidArgumentError("purge options must be an object");
+      }
+      const limit = boundedLimit(options?.limit, DEFAULT_PURGE_LIMIT, MAX_PURGE_LIMIT);
+      // Codes and cooldowns last at most a day; a lock is checked on its own.
+      const before = addSeconds(clock.now(), -DAY_SECONDS);
+      const { flows, sendGates } = await ctx.store.otp.purge({ before, limit });
+      // A counter goes only when its last failure window ended more than a day ago, so no
+      // address budget window (at most a day) holds checks from before and after the purge.
+      const throttles = await ctx.store.throttle.purge({
+        prefix: SIGN_IN_LOCKOUT_PREFIX,
+        before: addSeconds(before, -ctx.config.emailOtp.lockout.windowSeconds),
+        limit,
+      });
+      return { flows, sendGates, throttles };
     },
   };
 }

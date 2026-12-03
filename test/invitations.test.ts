@@ -54,23 +54,6 @@ describe("invitations: configuration", () => {
     expect(() =>
       createIdentkit({ ...base, store: createMemoryStore(), mail: mailWithout }),
     ).toThrow("not configured: mail.sendInvitation");
-    const { windowCounts: ___, ...noCounts } = createMemoryStore();
-    expect(() =>
-      createIdentkit({
-        ...base,
-        store: noCounts,
-        mail: createRecordingMailSender(),
-        sendLimits: { perClient: null },
-      }),
-    ).toThrow("not configured: store.windowCounts");
-    expect(() =>
-      createIdentkit({
-        ...base,
-        store: noCounts,
-        mail: createRecordingMailSender(),
-        sendLimits: { perClient: null, invitationsPerLimitKey: null, invitationsPerRef: null },
-      }),
-    ).not.toThrow();
   });
 
   it("createIdentkit refuses invalid options", () => {
@@ -317,7 +300,6 @@ describe("invitations: send limits", () => {
   it("the store holds no limit key or ref in a counter key", async () => {
     const store = createMemoryStore();
     const counts = store.windowCounts;
-    if (!counts) throw new Error("store has no windowCounts");
     const keys: string[] = [];
     store.windowCounts = {
       ...counts,

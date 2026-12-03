@@ -1,14 +1,28 @@
 import { addSeconds, secondsUntil } from "./clock.js";
 import type { Context } from "./context.js";
-import { digestsEqual, randomId, randomNumericCode, randomToken, OTP_DIGITS } from "./crypto.js";
+import { digestsEqual, randomId, randomToken } from "./crypto.js";
 import { normalizeEmail } from "./email.js";
 import { MethodNotAllowedError, NotConfiguredError } from "./errors.js";
+import { codeNormalizer, randomCode } from "./otp-code.js";
+import { lockoutKey, sendGateKey } from "./otp-keys.js";
+import { createAddressBudget } from "./address-budget.js";
+import type { AddressSendLimit } from "./send-limits.js";
 import type { OtpFlowRecord, OtpPurpose } from "./storage/types.js";
 
+/**
+ * `locked`: code sign-in is paused for this address and client (or, for step-up, this address).
+ * It carries no end time: a caller without a session must not learn when a lock ends.
+ */
 export type RequestCodeResult =
   | { status: "sent"; flowId: string; expiresAt: Date; resendAfter: Date }
   | { status: "cooldown"; retryAfterSeconds: number }
-  | { status: "locked"; retryAfterSeconds: number };
+  | { status: "locked" };
+
+/**
+ * A sign-in mail cap (`sendLimits.perAddress` or `perAddressClient`) is reached. No end time:
+ * the caps count other clients' mails too.
+ */
+export type MailLimited = { status: "mail_limited" };
 
 export type CodeFailure = { status: "failed"; reason: "invalid" | "expired" | "locked" };
 
@@ -17,11 +31,6 @@ export type CheckCodeResult = { status: "verified"; flow: OtpFlowRecord } | Code
 /** The purposes of a code. A link is redeemed by its token and never checked as a code. */
 export type CodePurpose = Exclude<OtpPurpose, "sign_in_link">;
 
-/** Failures count per address and purpose, so step-up use does not affect sign-in. */
-export const throttleKey = (purpose: CodePurpose, addressDigest: string) =>
-  `otp:${purpose}:${addressDigest}`;
-
-const CODE_PATTERN = new RegExp(`^[0-9]{${OTP_DIGITS}}$`);
 const FLOW_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
@@ -34,18 +43,26 @@ export type Delivery = (address: {
 }) => Promise<"send" | "not_eligible">;
 
 /**
- * A code to issue. `gate` is its purpose and names its send cooldown
- * (`<gate>:<address digest>`).
+ * A sign-in code to issue: no session. `clientDigest` is the keyed hash of the caller's
+ * `clientKey`; `deliver` with the recipient policy `known`.
  */
-export type IssueCodeInput =
-  /** Sign-in code: no session; `deliver` with the recipient policy `known`. */
-  | { gate: "sign_in"; email: string; deliver?: Delivery }
-  /** Step-up code: bound to the live session. */
-  | { gate: "step_up"; email: string; sessionId: string };
+export interface IssueSignInCodeInput {
+  email: string;
+  clientDigest: string;
+  deliver?: Delivery;
+}
+
+/** A step-up code to issue: bound to the live session. */
+export interface IssueStepUpCodeInput {
+  email: string;
+  sessionId: string;
+}
 
 /** A sign-in link to issue: single use, no address lock, the cooldown of the sign-in code. */
 export interface IssueLinkInput {
   email: string;
+  /** The keyed hash of the caller's `clientKey`. */
+  clientDigest: string;
   ttlSeconds: number;
   /** With the recipient policy `known`. */
   deliver?: Delivery;
@@ -54,7 +71,8 @@ export interface IssueLinkInput {
 /** No flow id: the link reaches only the mailbox, and no caller can wait for its redeem. */
 export type IssueLinkResult =
   | { status: "sent"; expiresAt: Date; resendAfter: Date }
-  | { status: "cooldown"; retryAfterSeconds: number };
+  | { status: "cooldown"; retryAfterSeconds: number }
+  | MailLimited;
 
 /** The digest of a sign-in link token. It binds the link's id and address. */
 export function signInLinkDigest(
@@ -67,10 +85,38 @@ export function signInLinkDigest(
   );
 }
 
-type FlowEvent = { flowId: string; addressDigest: string; purpose: OtpPurpose };
+/**
+ * The client field of an audit event: the client digest of a sign-in flow, `none` for a flow
+ * written before 0.6.0, nothing for step-up.
+ */
+export function clientField(
+  purpose: OtpPurpose,
+  clientDigest: string | null,
+): { clientDigest?: string } {
+  return purpose === "step_up" ? {} : { clientDigest: clientDigest ?? "none" };
+}
+
+/** The audit fields of a flow. */
+export function flowFields(flow: OtpFlowRecord) {
+  return {
+    flowId: flow.id,
+    addressDigest: flow.addressDigest,
+    purpose: flow.purpose,
+    ...clientField(flow.purpose, flow.clientDigest),
+  };
+}
+
+type FlowEvent = {
+  flowId: string;
+  addressDigest: string;
+  purpose: OtpPurpose;
+  clientDigest?: string;
+};
 
 export interface OtpEngine {
-  issueCode(input: IssueCodeInput): Promise<RequestCodeResult>;
+  /** Sign-in mails count against the address caps of `sendLimits`; step-up mails do not. */
+  issueSignInCode(input: IssueSignInCodeInput): Promise<RequestCodeResult | MailLimited>;
+  issueStepUpCode(input: IssueStepUpCodeInput): Promise<RequestCodeResult>;
   issueLink(input: IssueLinkInput): Promise<IssueLinkResult>;
   check(input: {
     flowId: string;
@@ -89,6 +135,8 @@ interface FlowSpec {
   email: string;
   addressDigest: string;
   sessionId: string | null;
+  /** The requesting client of a sign-in mail; it counts against the mail caps. Null for step-up. */
+  clientDigest: string | null;
   ttlSeconds: number;
   maxAttempts: number;
   deliver: Delivery | undefined;
@@ -101,6 +149,13 @@ interface FlowSpec {
 type IssuedFlow =
   | { status: "sent"; flow: OtpFlowRecord; resendAfter: Date }
   | { status: "cooldown"; retryAfterSeconds: number };
+
+/** The answer of a code request for an issued flow, or its cooldown. */
+function codeSent(issued: IssuedFlow): RequestCodeResult {
+  if (issued.status === "cooldown") return issued;
+  const { flow, resendAfter } = issued;
+  return { status: "sent", flowId: flow.id, expiresAt: flow.expiresAt, resendAfter };
+}
 
 /** True if the sender took the mail; a sender error, also a synchronous one, is false. */
 async function trySend(send: () => Promise<void>): Promise<boolean> {
@@ -117,9 +172,11 @@ async function trySend(send: () => Promise<void>): Promise<boolean> {
  * same work for a known and an unknown address. With `deliver`, every address runs the same
  * store calls, and a mail error or a deferred send does not change the answer.
  */
-export function createOtpEngine(ctx: Context): OtpEngine {
+export function createOtpEngine(ctx: Context, addressLimit: AddressSendLimit): OtpEngine {
   const { config, store, hasher, clock, mail } = ctx;
   const rules = config.emailOtp;
+  const normalizeCode = codeNormalizer(rules.code);
+  const budget = createAddressBudget(ctx);
 
   const codeDigest = (flow: FlowBase, code: string) =>
     hasher.digest(
@@ -134,9 +191,7 @@ export function createOtpEngine(ctx: Context): OtpEngine {
   ): Promise<CodeFailure> {
     await ctx.emit({
       type: "otp.verify_failed",
-      ...(flow
-        ? { flowId: flow.id, addressDigest: flow.addressDigest, purpose: flow.purpose }
-        : {}),
+      ...(flow ? flowFields(flow) : {}),
       reason: detail,
     });
     return { status: "failed", reason };
@@ -187,28 +242,48 @@ export function createOtpEngine(ctx: Context): OtpEngine {
     return { email, addressDigest: await hasher.digest("address", email) };
   }
 
-  /** The send cooldown, the recipient policy, then one open flow per address and purpose. */
-  async function issueFlow(spec: FlowSpec, now: Date): Promise<IssuedFlow> {
-    const { purpose, addressDigest } = spec;
+  /**
+   * The send cooldown, the mail caps, the recipient policy, then one open flow per address,
+   * purpose and client. Cooldown and supersede are per client: another client's request never
+   * holds back or ends the owner's code. The caps count after the cooldown, so a request inside
+   * the cooldown spends none, and before the recipient decision, so every address counts alike.
+   */
+  function issueFlow(spec: FlowSpec & { clientDigest: null }, now: Date): Promise<IssuedFlow>;
+  function issueFlow(spec: FlowSpec, now: Date): Promise<IssuedFlow | MailLimited>;
+  async function issueFlow(spec: FlowSpec, now: Date): Promise<IssuedFlow | MailLimited> {
+    const { purpose, addressDigest, clientDigest } = spec;
+    const refused = (reason: string) =>
+      ctx.emit({
+        type: "otp.send_refused",
+        addressDigest,
+        purpose,
+        ...clientField(purpose, clientDigest),
+        reason,
+      });
     const slot = await store.otp.claimSendSlot(
-      `${spec.gate}:${addressDigest}`,
+      sendGateKey(spec.gate, addressDigest, clientDigest),
       now,
       rules.resendCooldownSeconds,
     );
     if (!slot.claimed) {
-      await ctx.emit({ type: "otp.send_refused", addressDigest, purpose, reason: "cooldown" });
+      await refused("cooldown");
       return { status: "cooldown", retryAfterSeconds: secondsUntil(now, slot.nextAllowedAt) };
+    }
+    if (clientDigest !== null && !(await addressLimit.reserve({ addressDigest, clientDigest }))) {
+      await refused("mail_limit");
+      return { status: "mail_limited" };
     }
 
     const decision = spec.deliver
       ? await spec.deliver({ email: spec.email, addressDigest })
       : "send";
-    await store.otp.supersedeOpen(addressDigest, purpose, now);
+    await store.otp.supersedeOpen({ addressDigest, purpose, clientDigest }, now);
     const secret = spec.newSecret(decision === "send");
     const base: FlowBase = { id: randomId(), purpose, addressDigest, sessionId: spec.sessionId };
     const flow: OtpFlowRecord = {
       ...base,
       email: spec.email,
+      clientDigest: spec.clientDigest,
       codeDigest: await spec.digest(base, secret),
       createdAt: now,
       expiresAt: addSeconds(now, spec.ttlSeconds),
@@ -219,7 +294,7 @@ export function createOtpEngine(ctx: Context): OtpEngine {
     };
     await store.otp.insert(flow);
     const send = () => spec.send(flow, secret, Math.floor(spec.ttlSeconds / 60));
-    const event = { flowId: flow.id, addressDigest, purpose };
+    const event = flowFields(flow);
     if (spec.deliver) {
       await sendToKnownRecipient(send, event, decision);
     } else {
@@ -229,43 +304,89 @@ export function createOtpEngine(ctx: Context): OtpEngine {
     return { status: "sent", flow, resendAfter: slot.nextAllowedAt };
   }
 
-  async function issueCode(input: IssueCodeInput): Promise<RequestCodeResult> {
+  /**
+   * Why no code can be checked for the address and client: its lock, or the address budget.
+   * Null if a code can be issued.
+   */
+  async function codeRefusal(
+    purpose: CodePurpose,
+    addressDigest: string,
+    clientDigest: string | null,
+    now: Date,
+  ): Promise<{ status: "locked" } | null> {
+    const refused = async (reason: "locked" | "address_budget") => {
+      await ctx.emit({
+        type: "otp.send_refused",
+        addressDigest,
+        purpose,
+        ...clientField(purpose, clientDigest),
+        reason,
+      });
+      return { status: "locked" } as const;
+    };
+    if (await store.throttle.peek(lockoutKey(purpose, addressDigest, clientDigest), now)) {
+      return refused("locked");
+    }
+    if (!(await budget.available(purpose, addressDigest))) return refused("address_budget");
+    return null;
+  }
+
+  /** The parts of a code flow; the caller adds purpose, session, client and delivery. */
+  function codeSpec(email: string, addressDigest: string, purpose: CodePurpose) {
+    return {
+      purpose,
+      gate: purpose,
+      email,
+      addressDigest,
+      ttlSeconds: rules.codeTtlSeconds,
+      maxAttempts: rules.maxAttemptsPerCode,
+      // A flow without a mail stores the digest of a random 256-bit value: no code verifies it.
+      newSecret: (mailed: boolean) => (mailed ? randomCode(rules.code) : randomToken()),
+      digest: codeDigest,
+      send: (_flow: OtpFlowRecord, code: string, expiresInMinutes: number) =>
+        mail.sendCode({ to: email, code, purpose, expiresInMinutes }),
+    };
+  }
+
+  async function issueSignInCode(
+    input: IssueSignInCodeInput,
+  ): Promise<RequestCodeResult | MailLimited> {
     const { email, addressDigest } = await address(input.email);
     const now = clock.now();
-    const purpose = input.gate;
-
-    const lockedUntil = await store.throttle.peek(throttleKey(purpose, addressDigest), now);
-    if (lockedUntil) {
-      await ctx.emit({ type: "otp.send_refused", addressDigest, purpose, reason: "locked" });
-      return { status: "locked", retryAfterSeconds: secondsUntil(now, lockedUntil) };
-    }
-
+    const refused = await codeRefusal("sign_in", addressDigest, input.clientDigest, now);
+    if (refused) return refused;
     const issued = await issueFlow(
       {
-        purpose,
-        gate: input.gate,
-        email,
-        addressDigest,
-        sessionId: input.gate === "step_up" ? input.sessionId : null,
-        ttlSeconds: rules.codeTtlSeconds,
-        maxAttempts: rules.maxAttemptsPerCode,
-        deliver: input.gate === "sign_in" ? input.deliver : undefined,
-        // A flow without a mail stores the digest of a random 256-bit value: no code verifies it.
-        newSecret: (mailed) => (mailed ? randomNumericCode() : randomToken()),
-        digest: codeDigest,
-        send: (flow, code, expiresInMinutes) =>
-          mail.sendCode({ to: email, code, purpose, expiresInMinutes }),
+        ...codeSpec(email, addressDigest, "sign_in"),
+        sessionId: null,
+        clientDigest: input.clientDigest,
+        deliver: input.deliver,
       },
       now,
     );
-    if (issued.status === "cooldown") return issued;
-    const { flow, resendAfter } = issued;
-    return { status: "sent", flowId: flow.id, expiresAt: flow.expiresAt, resendAfter };
+    return issued.status === "mail_limited" ? issued : codeSent(issued);
+  }
+
+  async function issueStepUpCode(input: IssueStepUpCodeInput): Promise<RequestCodeResult> {
+    const { email, addressDigest } = await address(input.email);
+    const now = clock.now();
+    const refused = await codeRefusal("step_up", addressDigest, null, now);
+    if (refused) return refused;
+    const issued = await issueFlow(
+      {
+        ...codeSpec(email, addressDigest, "step_up"),
+        sessionId: input.sessionId,
+        clientDigest: null,
+        deliver: undefined,
+      },
+      now,
+    );
+    return codeSent(issued);
   }
 
   async function issueLink(input: IssueLinkInput): Promise<IssueLinkResult> {
     const { email, addressDigest } = await address(input.email);
-    // No address lock: a 6-digit code can be guessed, a 256-bit link cannot.
+    // No address lock: a code can be guessed, a 256-bit link cannot.
     const issued = await issueFlow(
       {
         purpose: "sign_in_link",
@@ -273,6 +394,7 @@ export function createOtpEngine(ctx: Context): OtpEngine {
         email,
         addressDigest,
         sessionId: null,
+        clientDigest: input.clientDigest,
         ttlSeconds: input.ttlSeconds,
         // The attempt counter counts redemptions, so one makes the link single use.
         maxAttempts: 1,
@@ -284,7 +406,7 @@ export function createOtpEngine(ctx: Context): OtpEngine {
       },
       clock.now(),
     );
-    if (issued.status === "cooldown") return issued;
+    if (issued.status !== "sent") return issued;
     const { flow, resendAfter } = issued;
     return { status: "sent", expiresAt: flow.expiresAt, resendAfter };
   }
@@ -295,8 +417,7 @@ export function createOtpEngine(ctx: Context): OtpEngine {
     purpose: CodePurpose;
     sessionId: string | null;
   }): Promise<CheckCodeResult> {
-    const code: unknown = input.code;
-    const codeIsWellFormed = typeof code === "string" && CODE_PATTERN.test(code);
+    const code = normalizeCode(input.code);
     const flow =
       typeof input.flowId === "string" && FLOW_ID_PATTERN.test(input.flowId)
         ? await store.otp.findById(input.flowId)
@@ -306,49 +427,62 @@ export function createOtpEngine(ctx: Context): OtpEngine {
       !flow ||
       flow.purpose !== input.purpose ||
       flow.sessionId !== input.sessionId ||
-      !codeIsWellFormed
+      code === null
     ) {
       // Same hashing work as a real comparison, then the same failure as a wrong code.
-      await hasher.digest("otp-code", `unknown\u0000${typeof code === "string" ? code : ""}`);
+      await hasher.digest("otp-code", `unknown\u0000${code ?? ""}`);
       return fail("invalid", flow ? "flow_mismatch" : "unknown_flow", flow);
     }
 
     const now = clock.now();
-    const addressKey = throttleKey(input.purpose, flow.addressDigest);
-    if (await store.throttle.peek(addressKey, now)) {
-      return fail("locked", "address_locked", flow);
+    // The client that requested the flow, not the caller: a client's guesses are bound to the
+    // flows it requested, which its send limit bounds.
+    const failureKey = lockoutKey(input.purpose, flow.addressDigest, flow.clientDigest);
+    const lockedReason = input.purpose === "sign_in" ? "client_locked" : "address_locked";
+    if (await store.throttle.peek(failureKey, now)) {
+      return fail("locked", lockedReason, flow);
     }
     if (now.getTime() >= flow.expiresAt.getTime()) {
       return fail("expired", "expired", flow);
+    }
+    // A read before any count: a check that this read refuses costs neither the flow nor the
+    // client. The reserve below stays the gate: checks that pass this read together cannot
+    // compare more than `max` codes, and one that loses the race there has spent both.
+    if (!(await budget.available(input.purpose, flow.addressDigest))) {
+      return fail("locked", "address_budget", flow);
     }
 
     const attempt = await store.otp.reserveAttempt(flow.id, now);
     if (attempt.status === "unavailable") return fail("invalid", "not_open", flow);
     if (attempt.status === "exhausted") return fail("locked", "attempts_exhausted", flow);
 
-    const throttle = await store.throttle.reserve(addressKey, now, rules.addressLockout);
+    const throttle = await store.throttle.reserve(failureKey, now, rules.lockout);
     if (!throttle.allowed) {
       if (throttle.lockedNow) {
-        await ctx.emit({
-          type: "address.locked",
-          addressDigest: flow.addressDigest,
-          purpose: flow.purpose,
-        });
+        await ctx.emit(
+          input.purpose === "sign_in"
+            ? {
+                type: "otp.client_locked",
+                addressDigest: flow.addressDigest,
+                purpose: flow.purpose,
+                clientDigest: flow.clientDigest ?? "none",
+              }
+            : { type: "address.locked", addressDigest: flow.addressDigest, purpose: flow.purpose },
+        );
       }
-      return fail("locked", "address_locked", flow);
+      return fail("locked", lockedReason, flow);
+    }
+    // After the client's own counter: a locked client cannot spend the address's budget.
+    if (!(await budget.reserve(input.purpose, flow.addressDigest))) {
+      return fail("locked", "address_budget", flow);
     }
 
-    const matches = digestsEqual(await codeDigest(flow, input.code), flow.codeDigest);
+    const matches = digestsEqual(await codeDigest(flow, code), flow.codeDigest);
     if (!matches) {
       const lastAttempt = attempt.attempts >= flow.maxAttempts;
       const failure = await fail(lastAttempt ? "locked" : "invalid", "wrong_code", flow);
       if (lastAttempt) {
-        await ctx.emit({
-          type: "otp.locked",
-          flowId: flow.id,
-          addressDigest: flow.addressDigest,
-          purpose: flow.purpose,
-        });
+        await ctx.emit({ type: "otp.locked", ...flowFields(flow) });
       }
       return failure;
     }
@@ -356,17 +490,12 @@ export function createOtpEngine(ctx: Context): OtpEngine {
     if (!(await store.otp.consume(flow.id, now))) {
       return fail("invalid", "not_open", flow);
     }
-    await store.throttle.reset(addressKey);
-    await ctx.emit({
-      type: "otp.verified",
-      flowId: flow.id,
-      addressDigest: flow.addressDigest,
-      purpose: flow.purpose,
-    });
+    await store.throttle.reset(failureKey);
+    await ctx.emit({ type: "otp.verified", ...flowFields(flow) });
     return { status: "verified", flow };
   }
 
-  return { issueCode, issueLink, check };
+  return { issueSignInCode, issueStepUpCode, issueLink, check };
 }
 
 export function assertMethodAllowed(allowed: readonly string[], method: string): void {

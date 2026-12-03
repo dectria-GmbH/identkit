@@ -197,6 +197,19 @@ describe("d1", { timeout: 30_000 }, () => {
     });
   });
 
+  it("migrations: the send gate purge reads an index, not the whole table", async () => {
+    const { results } = await requireDb()
+      .prepare(
+        "EXPLAIN QUERY PLAN SELECT gate_key FROM identkit_otp_send_gates " +
+          "WHERE last_sent_at < ?1 LIMIT ?2",
+      )
+      .bind(0, 1)
+      .all();
+    expect(results.map((row) => String(row["detail"])).join("\n")).toMatch(
+      /USING (COVERING )?INDEX identkit_otp_send_gates_last_sent_idx/,
+    );
+  });
+
   it("migrations: concurrent runs apply each migration once", async () => {
     const { db, stop } = await startLocalD1();
     try {
@@ -204,6 +217,30 @@ describe("d1", { timeout: 30_000 }, () => {
       expect(runs.flat().toSorted()).toEqual(D1_MIGRATIONS.map((m) => m.name));
       const { results } = await db.prepare("SELECT name FROM identkit_migrations").all();
       expect(results).toHaveLength(D1_MIGRATIONS.length);
+    } finally {
+      await stop();
+    }
+  }, 60_000);
+
+  it("migrations: 0009 keeps earlier open flows, with clientDigest null", async () => {
+    const { db, stop } = await startLocalD1();
+    try {
+      const earlier = D1_MIGRATIONS.filter((m) => m.name < "0009_");
+      expect(earlier.map((m) => m.name)).toContain("0008_invitations.sql");
+      await migrateIdentkitD1(db, { migrations: earlier });
+      await db
+        .prepare(
+          `INSERT INTO identkit_otp_flows (id, purpose, email, address_digest, session_id,
+             code_digest, created_at, expires_at, attempts, max_attempts)
+           VALUES ('old-flow', 'sign_in', 'old@example.org', 'old-addr', NULL, 'digest', ?1, ?2,
+             0, 5)`,
+        )
+        .bind(T0.getTime(), addSeconds(T0, 600).getTime())
+        .run();
+      expect(await migrateIdentkitD1(db)).toEqual(["0009_otp_client.sql"]);
+      const flow = await createD1Store(db).otp.findById("old-flow");
+      expect(flow).toMatchObject({ id: "old-flow", clientDigest: null, consumedAt: null });
+      expect((await createD1Store(db).otp.reserveAttempt("old-flow", T0)).status).toBe("reserved");
     } finally {
       await stop();
     }

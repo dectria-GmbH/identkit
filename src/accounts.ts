@@ -5,7 +5,8 @@ import { randomBytes, toBase64Url } from "./bytes.js";
 import { randomId } from "./crypto.js";
 import { normalizeEmail } from "./email.js";
 import { AllSessionsRevokedHookError } from "./errors.js";
-import { throttleKey as otpThrottleKey } from "./email-otp.js";
+import { createAddressBudget } from "./address-budget.js";
+import { clientLockoutPrefix, lockoutKey } from "./otp-keys.js";
 import { totpEnrolmentThrottleKey, totpThrottleKey } from "./throttle-keys.js";
 import { emitOAuthGrantsEnded, endAllOAuthGrants } from "./oauth/grant-end.js";
 import { finishThenRunHook, type Revocation } from "./sessions.js";
@@ -86,11 +87,16 @@ export function createAccounts(
   revokeAll: (accountId: string) => Promise<Revocation>,
 ): Accounts {
   const { store, clock, hasher } = ctx;
+  const budget = createAddressBudget(ctx);
 
-  /** Resets the e-mail code throttles of an address digest. */
+  /**
+   * Resets the e-mail code limits of an address digest: the lockout of every sign-in client, the
+   * step-up lockout and the attempt budget.
+   */
   async function releaseAddress(addressDigest: string): Promise<void> {
-    await store.throttle.reset(otpThrottleKey("sign_in", addressDigest));
-    await store.throttle.reset(otpThrottleKey("step_up", addressDigest));
+    await store.throttle.resetPrefix(clientLockoutPrefix(addressDigest));
+    await store.throttle.reset(lockoutKey("step_up", addressDigest, null));
+    await budget.reset(addressDigest);
   }
 
   return {

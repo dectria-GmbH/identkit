@@ -117,6 +117,18 @@ function stringList(value: unknown): string[] {
   return parsed;
 }
 
+/**
+ * The least string after every string that starts with `prefix`, in byte order: the prefix with
+ * its last character raised by one. Only for a prefix that ends with an ASCII character.
+ */
+function prefixEnd(prefix: string): string {
+  const last = prefix.charCodeAt(prefix.length - 1);
+  if (Number.isNaN(last) || last >= 0x7f) {
+    throw new Error("a key prefix must end with an ASCII character");
+  }
+  return `${prefix.slice(0, -1)}${String.fromCharCode(last + 1)}`;
+}
+
 /** D1 binds an ArrayBuffer as a BLOB. A copy holds exactly the bytes of the view. */
 const blob = (bytes: Uint8Array): ArrayBuffer => new Uint8Array(bytes).buffer;
 
@@ -396,6 +408,7 @@ const toFlow = (r: Row): OtpFlowRecord => ({
   email: text(r["email"]),
   addressDigest: text(r["address_digest"]),
   sessionId: textOrNull(r["session_id"]),
+  clientDigest: textOrNull(r["client_digest"]),
   codeDigest: text(r["code_digest"]),
   createdAt: date(r["created_at"]),
   expiresAt: date(r["expires_at"]),
@@ -661,22 +674,24 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
           nextAllowedAt: addSeconds(date(row["last_sent_at"]), cooldownSeconds),
         };
       },
-      async supersedeOpen(addressDigest, purpose, at) {
+      async supersedeOpen({ addressDigest, purpose, clientDigest }, at) {
+        // `IS` compares null like a value: a null client matches only flows without one.
         await run(
           `UPDATE identkit_otp_flows SET superseded_at = ?3
-           WHERE address_digest = ?1 AND purpose = ?2
+           WHERE address_digest = ?1 AND purpose = ?2 AND client_digest IS ?4
              AND consumed_at IS NULL AND superseded_at IS NULL`,
           addressDigest,
           purpose,
           ms(at),
+          clientDigest,
         );
       },
       async insert(f) {
         await run(
           `INSERT INTO identkit_otp_flows (id, purpose, email, address_digest, session_id,
              code_digest, created_at, expires_at, attempts, max_attempts, consumed_at,
-             superseded_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
+             superseded_at, client_digest)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`,
           f.id,
           f.purpose,
           f.email,
@@ -689,6 +704,7 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
           f.maxAttempts,
           msOrNull(f.consumedAt),
           msOrNull(f.supersededAt),
+          f.clientDigest,
         );
       },
       async findById(id) {
@@ -730,6 +746,26 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
           ms(at),
         );
         return row !== null;
+      },
+      async purge({ before, limit }) {
+        // Bounded: one DELETE of at most `limit` rows that match the rule, per table.
+        const flows = await all(
+          `DELETE FROM identkit_otp_flows WHERE id IN (
+             SELECT id FROM identkit_otp_flows WHERE expires_at < ?1 LIMIT ?2
+           )
+           RETURNING id`,
+          ms(before),
+          limit,
+        );
+        const gates = await all(
+          `DELETE FROM identkit_otp_send_gates WHERE gate_key IN (
+             SELECT gate_key FROM identkit_otp_send_gates WHERE last_sent_at < ?1 LIMIT ?2
+           )
+           RETURNING gate_key`,
+          ms(before),
+          limit,
+        );
+        return { flows: flows.length, sendGates: gates.length };
       },
     },
 
@@ -795,6 +831,32 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
       },
       async reset(key) {
         await run("DELETE FROM identkit_throttles WHERE key = ?1", key);
+      },
+      async resetPrefix(prefix) {
+        // SQLite compares text by its bytes (BINARY), so the range is exactly the keys that
+        // start with the prefix, and the primary key index serves it.
+        await run(
+          "DELETE FROM identkit_throttles WHERE key >= ?1 AND key < ?2",
+          prefix,
+          prefixEnd(prefix),
+        );
+      },
+      async purge({ prefix, before, limit }) {
+        // Bounded: one DELETE of at most `limit` idle rows in the key range of the prefix.
+        const rows = await all(
+          `DELETE FROM identkit_throttles WHERE key IN (
+             SELECT key FROM identkit_throttles
+             WHERE key >= ?1 AND key < ?2 AND window_start < ?3
+               AND (locked_until IS NULL OR locked_until < ?3)
+             LIMIT ?4
+           )
+           RETURNING key`,
+          prefix,
+          prefixEnd(prefix),
+          ms(before),
+          limit,
+        );
+        return rows.length;
       },
     },
 
@@ -1963,6 +2025,18 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
           if (row === null) return { limitReached: key };
         }
         return "reserved";
+      },
+      async get(key) {
+        const row = await one(
+          "SELECT window_start, count FROM identkit_window_counts WHERE key = ?1",
+          key,
+        );
+        return row
+          ? { windowStart: date(row["window_start"]), count: integer(row["count"]) }
+          : null;
+      },
+      async reset(key) {
+        await run("DELETE FROM identkit_window_counts WHERE key = ?1", key);
       },
       async purge({ before, limit }) {
         // Bounded: one DELETE of at most `limit` keys that match the rule.

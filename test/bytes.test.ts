@@ -13,7 +13,7 @@ import {
   utf8,
   webCryptoBytes,
 } from "../src/bytes.js";
-import { digestsEqual, randomNumericCode } from "../src/crypto.js";
+import { digestsEqual } from "../src/crypto.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -66,7 +66,6 @@ describe("byte helpers", () => {
     }
     expect(() => randomInt(3, 3)).toThrow(RangeError);
     expect(() => randomInt(0, 2 ** 32 + 1)).toThrow(RangeError);
-    expect(randomNumericCode()).toMatch(/^\d{6}$/);
   });
 
   it("randomBytes fills more than one getRandomValues block", () => {

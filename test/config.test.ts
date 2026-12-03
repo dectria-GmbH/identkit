@@ -5,7 +5,28 @@ import {
   parseConfig,
   signInPolicySchema,
 } from "../src/index.js";
-import { testConfig } from "./helpers.js";
+import { budgetConfig, testConfig } from "./helpers.js";
+
+/** The paths of the config issues with this address attempt budget, or null if it parses. */
+function budgetIssuePaths(addressAttempts: object): string | null {
+  const config = structuredClone(testConfig);
+  const parsed = identkitConfigSchema.safeParse({
+    ...config,
+    emailOtp: { ...config.emailOtp, addressAttempts },
+  });
+  return parsed.success ? null : parsed.error.issues.map((i) => i.path.join(".")).join(",");
+}
+
+/** The README budget config with `lockout` members replaced and a daily budget of `max`. */
+const parseWithLockout = (lockout: object, max: number) =>
+  identkitConfigSchema.safeParse({
+    ...budgetConfig,
+    emailOtp: {
+      ...budgetConfig.emailOtp,
+      lockout: { ...budgetConfig.emailOtp.lockout, ...lockout },
+      addressAttempts: { max, windowSeconds: 86_400 },
+    },
+  });
 
 describe("configuration", () => {
   it("accepts the example configuration", () => {
@@ -14,10 +35,12 @@ describe("configuration", () => {
 
   it("has no hidden defaults: every time and limit value is required", () => {
     const paths: [string, string][] = [
+      ["emailOtp", "code"],
       ["emailOtp", "codeTtlSeconds"],
       ["emailOtp", "maxAttemptsPerCode"],
       ["emailOtp", "resendCooldownSeconds"],
-      ["emailOtp", "addressLockout"],
+      ["emailOtp", "lockout"],
+      ["emailOtp", "addressAttempts"],
       ["sessions", "idleTimeoutSeconds"],
       ["sessions", "absoluteTimeoutSeconds"],
       ["sessions", "pendingTimeoutSeconds"],
@@ -41,18 +64,54 @@ describe("configuration", () => {
   });
 
   it("requires the consecutive-failure limit: at most 100, at least the window limit", () => {
-    for (const section of ["addressLockout", "lockout"] as const) {
+    for (const section of ["emailOtp", "totp"] as const) {
       const missing = structuredClone(testConfig);
-      const rules = section === "lockout" ? missing.totp.lockout : missing.emailOtp.addressLockout;
+      const rules = missing[section].lockout;
       delete (rules as Partial<typeof rules>).maxConsecutiveFailures;
       expect(() => parseConfig(missing), `${section} missing`).toThrow();
       for (const value of [101, 9, 0]) {
         const config = structuredClone(testConfig);
-        const target = section === "lockout" ? config.totp.lockout : config.emailOtp.addressLockout;
+        const target = config[section].lockout;
         target.maxConsecutiveFailures = value;
         expect(() => parseConfig(config), `${section}=${value}`).toThrow();
       }
     }
+  });
+
+  it("error: refuses an address attempt budget outside its bounds and names the key", () => {
+    for (const [value, path] of [
+      [{ max: 0, windowSeconds: 86_400 }, "emailOtp.addressAttempts.max"],
+      [{ max: 1001, windowSeconds: 86_400 }, "emailOtp.addressAttempts.max"],
+      [{ max: 20.5, windowSeconds: 86_400 }, "emailOtp.addressAttempts.max"],
+      [{ max: 200, windowSeconds: 3599 }, "emailOtp.addressAttempts.windowSeconds"],
+      [{ max: 200, windowSeconds: 86_401 }, "emailOtp.addressAttempts.windowSeconds"],
+      [{ max: 200, windowSeconds: 86_400, extra: 1 }, "emailOtp.addressAttempts"],
+    ] as const) {
+      expect(budgetIssuePaths(value), JSON.stringify(value)).toBe(path);
+    }
+    expect(budgetIssuePaths({ max: 1000, windowSeconds: 3600 })).toBeNull();
+  });
+
+  it("error: refuses a budget that one client can reach in its window and names both keys", () => {
+    // The README values: 10 consecutive, then the ends of locks of 900, 1800, ... 28,800 s: 16.
+    expect(parseWithLockout({}, 20).success).toBe(true);
+    expect(parseWithLockout({}, 17).success).toBe(true);
+    // Locks up to an hour: 10, then 3 lock ends, then one per hour: 35 in a day.
+    for (const [lockout, max] of [
+      [{}, 16],
+      [{ maxLockSeconds: 3600 }, 20],
+      [{ maxLockSeconds: 3600 }, 35],
+      [{ lockSeconds: 60, maxLockSeconds: 60 }, 1000],
+    ] as const) {
+      const parsed = parseWithLockout(lockout, max);
+      const label = `${JSON.stringify(lockout)} max ${max}`;
+      expect(parsed.success, label).toBe(false);
+      expect(parsed.error?.issues, label).toHaveLength(1);
+      expect(parsed.error?.issues[0]?.path).toEqual(["emailOtp", "addressAttempts", "max"]);
+      expect(parsed.error?.issues[0]?.message).toContain("emailOtp.lockout");
+      expect(parsed.error?.issues[0]?.message).toContain("emailOtp.addressAttempts.max");
+    }
+    expect(parseWithLockout({ maxLockSeconds: 3600 }, 36).success).toBe(true);
   });
 
   it("refuses a code lifetime above 10 minutes", () => {

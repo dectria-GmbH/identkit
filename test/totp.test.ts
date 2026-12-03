@@ -19,6 +19,7 @@ import {
   setup,
   STEP,
   testConfig,
+  CLIENT,
 } from "./helpers.js";
 import { baseOAuthOptions } from "./oauth-helpers.js";
 
@@ -309,7 +310,10 @@ describe("TOTP enrolment", () => {
       policy: emailFirstPolicy,
       isPrivilegedAccount: (() => undefined) as unknown as () => boolean,
     });
-    const requested = await ik.emailSignIn.requestCode({ email: "x@example.org" });
+    const requested = await ik.emailSignIn.requestCode({
+      email: "x@example.org",
+      clientKey: CLIENT,
+    });
     if (requested.status !== "sent") throw new Error("not sent");
     await expect(
       ik.emailSignIn.verifyCode({ flowId: requested.flowId, code: mail.last()?.code ?? "" }),
@@ -939,7 +943,10 @@ describe("TOTP as second factor and step-up", () => {
         throw new Error("directory unavailable");
       },
     });
-    const requested = await throwing.emailSignIn.requestCode({ email: "x@example.org" });
+    const requested = await throwing.emailSignIn.requestCode({
+      email: "x@example.org",
+      clientKey: CLIENT,
+    });
     if (requested.status !== "sent") throw new Error("not sent");
     await expect(
       throwing.emailSignIn.verifyCode({ flowId: requested.flowId, code: mail.last()?.code ?? "" }),

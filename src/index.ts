@@ -67,7 +67,6 @@ export { systemClock, type Clock } from "./clock.js";
 export {
   createHmacHasher,
   MIN_HASH_KEY_BYTES,
-  OTP_DIGITS,
   TOKEN_BYTES,
   type HashPurpose,
   type SecretHasher,
@@ -89,8 +88,14 @@ export {
 } from "./errors.js";
 export { NodeCryptoUnavailableError } from "./node-crypto.js";
 export { normalizeEmail, InvalidEmailError } from "./email.js";
-export type { RequestCodeResult, CodeFailure } from "./email-otp.js";
-export type { EmailSignIn, EmailSignInResult, RequestSignInCodeResult } from "./email-sign-in.js";
+export type { RequestCodeResult, MailLimited, CodeFailure } from "./email-otp.js";
+export type { CodeFormat } from "./otp-code.js";
+export type {
+  EmailSignIn,
+  EmailSignInPurgeResult,
+  EmailSignInResult,
+  RequestSignInCodeResult,
+} from "./email-sign-in.js";
 export { sendLimitOptionsSchema, type SendLimitOptions, type SendLimits } from "./send-limits.js";
 export {
   invitationOptionsSchema,

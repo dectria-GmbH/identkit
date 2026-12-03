@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Context } from "./context.js";
 import { digestsEqual, randomToken } from "./crypto.js";
-import { signInLinkDigest, type IssueLinkResult } from "./email-otp.js";
+import { flowFields, signInLinkDigest, type IssueLinkResult } from "./email-otp.js";
 import { InvalidArgumentError } from "./errors.js";
 import { parseIdToken } from "./id-tokens.js";
 import type { OtpFlowRecord } from "./storage/types.js";
@@ -96,9 +96,7 @@ export async function checkLink(ctx: Context, token: unknown): Promise<LinkCheck
   ): Promise<LinkCheck> {
     await ctx.emit({
       type: "otp.verify_failed",
-      ...(flow
-        ? { flowId: flow.id, addressDigest: flow.addressDigest, purpose: flow.purpose }
-        : {}),
+      ...(flow ? flowFields(flow) : {}),
       reason: detail,
     });
     return { status: "failed", reason };
@@ -112,11 +110,6 @@ export async function checkLink(ctx: Context, token: unknown): Promise<LinkCheck
   const attempt = await ctx.store.otp.reserveAttempt(flow.id, now);
   if (attempt.status !== "reserved") return fail("invalid", "not_open", flow);
   if (!(await ctx.store.otp.consume(flow.id, now))) return fail("invalid", "not_open", flow);
-  await ctx.emit({
-    type: "otp.verified",
-    flowId: flow.id,
-    addressDigest: flow.addressDigest,
-    purpose: flow.purpose,
-  });
+  await ctx.emit({ type: "otp.verified", ...flowFields(flow) });
   return { status: "verified", flow };
 }

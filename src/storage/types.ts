@@ -28,6 +28,11 @@ export interface OtpFlowRecord {
   addressDigest: string;
   /** Session the code belongs to. Set for `step_up`, null for `sign_in`. */
   sessionId: string | null;
+  /**
+   * Keyed hash of the `clientKey` that requested a sign-in code or link. Null for `step_up`, and
+   * for a flow that a release before 0.6.0 wrote.
+   */
+  clientDigest: string | null;
   codeDigest: string;
   createdAt: Date;
   expiresAt: Date;
@@ -616,8 +621,14 @@ export interface IdentkitStore {
       at: Date,
       cooldownSeconds: number,
     ): Promise<{ claimed: boolean; nextAllowedAt: Date }>;
-    /** Marks all open flows of the address and purpose as superseded. */
-    supersedeOpen(addressDigest: string, purpose: OtpPurpose, at: Date): Promise<void>;
+    /**
+     * Marks the open flows of the address, purpose and client as superseded. A null
+     * `clientDigest` matches only flows without one (step-up, and flows written before 0.6.0).
+     */
+    supersedeOpen(
+      scope: { addressDigest: string; purpose: OtpPurpose; clientDigest: string | null },
+      at: Date,
+    ): Promise<void>;
     insert(flow: OtpFlowRecord): Promise<void>;
     findById(id: string): Promise<OtpFlowRecord | null>;
     /**
@@ -627,6 +638,11 @@ export interface IdentkitStore {
     reserveAttempt(id: string, at: Date): Promise<ReserveAttemptResult>;
     /** Atomically marks an open flow consumed. Returns false if it was not open. */
     consume(id: string, at: Date): Promise<boolean>;
+    /**
+     * Deletes at most `limit` flows that expired before `before`, and at most `limit` send
+     * gates whose last send was before `before`. Returns how many of each.
+     */
+    purge(options: { before: Date; limit: number }): Promise<{ flows: number; sendGates: number }>;
   };
   throttle: {
     /**
@@ -645,6 +661,17 @@ export interface IdentkitStore {
      * incomplete.
      */
     reset(key: string): Promise<void>;
+    /**
+     * `reset` of every key that starts with `prefix`, compared character by character (no
+     * collation, no pattern characters). identkit passes a prefix that ends with `:`.
+     */
+    resetPrefix(prefix: string): Promise<void>;
+    /**
+     * Deletes at most `limit` rows of keys that start with `prefix` (compared as in
+     * `resetPrefix`) whose window started before `before` and that have no lock ending at or
+     * after `before`. A running lock is never deleted. Returns how many.
+     */
+    purge(options: { prefix: string; before: Date; limit: number }): Promise<number>;
   };
   sessions: {
     insert(session: SessionRecord): Promise<void>;
@@ -1020,11 +1047,11 @@ export interface IdentkitStore {
     purge(options: { before: Date; limit: number }): Promise<number>;
   };
   /**
-   * Fixed-window counters, one row per key. Optional in the type, so a store of an earlier
-   * release still compiles; `createIdentkit` throws `NotConfiguredError("store.windowCounts")`
-   * if a send limit is on and the store has no `windowCounts`. The built-in stores implement it.
+   * Fixed-window counters, one row per key: the send limits and the attempt budget of e-mail
+   * codes. Required since 0.6.0; `createIdentkit` throws `NotConfiguredError("store.windowCounts")`
+   * for a store without it.
    */
-  windowCounts?: {
+  windowCounts: {
     /**
      * For each key in order: if the stored window starts before `windowStart`, starts the window
      * at `windowStart` with count 1; else adds 1 if the count is below `max` (at least 1). Stops
@@ -1035,6 +1062,10 @@ export interface IdentkitStore {
     reserve(
       keys: readonly { key: string; windowStart: Date; max: number }[],
     ): Promise<"reserved" | { limitReached: string }>;
+    /** The stored window and count of the key, or null. Writes nothing. */
+    get(key: string): Promise<{ windowStart: Date; count: number } | null>;
+    /** Deletes the row of the key. */
+    reset(key: string): Promise<void>;
     /** Deletes at most `limit` rows whose window started before `before`. Returns how many. */
     purge(options: { before: Date; limit: number }): Promise<number>;
   };

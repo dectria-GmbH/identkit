@@ -19,7 +19,7 @@ import {
   createRecordingMailSender,
   createTestSealer,
 } from "../src/testing/index.js";
-import { emailFirstPolicy, mfaPolicy, setup, STEP, testConfig } from "./helpers.js";
+import { emailFirstPolicy, mfaPolicy, setup, STEP, testConfig, CLIENT } from "./helpers.js";
 import { keyPair, nodeVerifies } from "./jwt-helpers.js";
 
 const ISSUER = "https://id.example.com";
@@ -86,7 +86,7 @@ function jwtSetup(jwt: JwtOptions | null = baseJwt()) {
     });
   const ik = build(jwt);
   async function signIn(email = `p-${Math.random().toString(36).slice(2)}@example.org`) {
-    const requested = await ik.emailSignIn.requestCode({ email });
+    const requested = await ik.emailSignIn.requestCode({ email, clientKey: CLIENT });
     if (requested.status !== "sent") throw new Error(requested.status);
     const result = await ik.emailSignIn.verifyCode({
       flowId: requested.flowId,

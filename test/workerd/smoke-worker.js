@@ -80,7 +80,7 @@ function setup(store = createMemoryStore()) {
     oauth: OAUTH,
   });
   async function signIn(email) {
-    const requested = await ik.emailSignIn.requestCode({ email });
+    const requested = await ik.emailSignIn.requestCode({ email, clientKey: "198.51.100.7" });
     check(requested.status === "sent", `code not sent: ${requested.status}`);
     return ik.emailSignIn.verifyCode({ flowId: requested.flowId, code: mail.last()?.code ?? "" });
   }
@@ -458,7 +458,10 @@ async function jwtIssueCheck(alg) {
     policy: basePolicy,
     jwt: { issuer: ORIGIN, signer, audiences: { sync: {} } },
   });
-  const requested = await ik.emailSignIn.requestCode({ email: "jwt@example.org" });
+  const requested = await ik.emailSignIn.requestCode({
+    email: "jwt@example.org",
+    clientKey: "198.51.100.7",
+  });
   const user = await ik.emailSignIn.verifyCode({
     flowId: requested.flowId,
     code: mail.last()?.code ?? "",

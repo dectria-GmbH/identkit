@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { maxClientChecks } from "./attempt-bound.js";
+import { codeFormatSchema } from "./otp-code.js";
 
 /**
  * Upper bound for the lifetime of a one-time code. NIST SP 800-63B-4 and OWASP ASVS 5.0.0
@@ -64,12 +66,44 @@ export const identkitConfigSchema = z
   .object({
     emailOtp: z
       .object({
+        /** Alphabet and length of sign-in and step-up codes. */
+        code: codeFormatSchema,
         codeTtlSeconds: seconds(60, MAX_CODE_TTL_SECONDS),
         maxAttemptsPerCode: z.number().int().min(1).max(10),
         resendCooldownSeconds: seconds(1, 3600),
-        addressLockout: lockoutSchema,
+        /**
+         * Failed codes per address and requesting client for sign-in, per address for step-up.
+         * A success resets only that counter.
+         */
+        lockout: lockoutSchema,
+        /**
+         * Code checks per address and purpose, from every client, per fixed window. A success
+         * does not reset it; an unlock does. Bounds the guesses of an attacker with many clients.
+         * `max` must lie above what `lockout` lets one client check within the window, so one
+         * client alone never spends it.
+         */
+        addressAttempts: z
+          .object({
+            max: z.number().int().min(1).max(1000),
+            windowSeconds: seconds(3600, DAY),
+          })
+          .strict(),
       })
-      .strict(),
+      .strict()
+      .refine(
+        (value) =>
+          maxClientChecks(value.lockout, value.addressAttempts.windowSeconds) <
+          value.addressAttempts.max,
+        {
+          message:
+            "emailOtp.lockout lets one client reach emailOtp.addressAttempts.max within " +
+            "addressAttempts.windowSeconds: lower maxConsecutiveFailures, raise maxLockSeconds " +
+            "or raise addressAttempts.max",
+          path: ["addressAttempts", "max"],
+          // Only for values that passed their own bounds: one issue per wrong value.
+          when: (payload) => payload.issues.length === 0,
+        },
+      ),
     sessions: z
       .object({
         idleTimeoutSeconds: seconds(60, DAY),

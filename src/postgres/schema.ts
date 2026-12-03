@@ -18,6 +18,7 @@ export interface IdentkitDatabase {
     email: string;
     address_digest: string;
     session_id: string | null;
+    client_digest: string | null;
     code_digest: string;
     created_at: Date;
     expires_at: Date;

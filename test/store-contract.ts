@@ -33,6 +33,17 @@ function account(email = `${uid("a")}@example.org`) {
   };
 }
 
+/** A throttle rule that locks at the second attempt for `lockSeconds`. */
+function lockRule(lockSeconds: number) {
+  return {
+    maxFailures: 1,
+    windowSeconds: 900,
+    maxConsecutiveFailures: 1,
+    lockSeconds,
+    maxLockSeconds: lockSeconds,
+  };
+}
+
 function flow(overrides: Partial<OtpFlowRecord> = {}): OtpFlowRecord {
   return {
     id: uid("flow"),
@@ -40,6 +51,7 @@ function flow(overrides: Partial<OtpFlowRecord> = {}): OtpFlowRecord {
     email: "x@example.org",
     addressDigest: uid("addr"),
     sessionId: null,
+    clientDigest: uid("client"),
     codeDigest: "c",
     createdAt: T0,
     expiresAt: addSeconds(T0, 600),
@@ -264,11 +276,6 @@ function oauthCode(
 
 const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : 1);
 
-function windowCountsOf(store: IdentkitStore) {
-  if (!store.windowCounts) throw new Error("store has no windowCounts");
-  return store.windowCounts;
-}
-
 function invitationsOf(store: IdentkitStore) {
   if (!store.invitations) throw new Error("store has no invitations");
   return store.invitations;
@@ -343,6 +350,16 @@ export function runStoreContract(
       expect((await store.otp.claimSendSlot(key, addSeconds(T0, 30), 30)).claimed).toBe(true);
     });
 
+    it("otp: a flow reads back with its client digest, also a null one", async () => {
+      const store = await factory();
+      const withClient = flow();
+      const withoutClient = flow({ purpose: "step_up", sessionId: uid("ses"), clientDigest: null });
+      await store.otp.insert(withClient);
+      await store.otp.insert(withoutClient);
+      expect(await store.otp.findById(withClient.id)).toEqual(withClient);
+      expect(await store.otp.findById(withoutClient.id)).toEqual(withoutClient);
+    });
+
     it("otp: attempts are capped, also under concurrency", async () => {
       const store = await factory();
       const f = flow({ maxAttempts: 3 });
@@ -363,11 +380,35 @@ export function runStoreContract(
       expect(await store.otp.consume(f.id, f.expiresAt)).toBe(false);
       const g = flow();
       await store.otp.insert(g);
-      await store.otp.supersedeOpen(g.addressDigest, "step_up", T0);
+      const scope = { addressDigest: g.addressDigest, clientDigest: g.clientDigest };
+      await store.otp.supersedeOpen({ ...scope, purpose: "step_up" }, T0);
       expect((await store.otp.reserveAttempt(g.id, T0)).status).toBe("reserved");
-      await store.otp.supersedeOpen(g.addressDigest, "sign_in", T0);
+      await store.otp.supersedeOpen({ ...scope, purpose: "sign_in" }, T0);
       expect(await store.otp.reserveAttempt(g.id, T0)).toEqual({ status: "unavailable" });
       expect(await store.otp.reserveAttempt("missing", T0)).toEqual({ status: "unavailable" });
+    });
+
+    it("otp: supersedeOpen ends only open flows of its address, purpose and client", async () => {
+      const store = await factory();
+      const addressDigest = uid("addr");
+      const mine = uid("client");
+      const target = flow({ addressDigest, clientDigest: mine });
+      const kept = [
+        flow({ addressDigest, clientDigest: uid("client") }),
+        flow({ addressDigest, clientDigest: null }),
+        flow({ addressDigest, clientDigest: mine, purpose: "sign_in_link" }),
+        flow({ clientDigest: mine }),
+      ];
+      for (const f of [target, ...kept]) await store.otp.insert(f);
+      await store.otp.supersedeOpen({ addressDigest, purpose: "sign_in", clientDigest: mine }, T0);
+      expect((await store.otp.findById(target.id))?.supersededAt).toEqual(T0);
+      for (const f of kept) {
+        expect((await store.otp.findById(f.id))?.supersededAt, f.id).toBeNull();
+      }
+      // A null client matches only the flows without one.
+      await store.otp.supersedeOpen({ addressDigest, purpose: "sign_in", clientDigest: null }, T0);
+      expect((await store.otp.findById(kept[1]?.id ?? ""))?.supersededAt).toEqual(T0);
+      expect((await store.otp.findById(kept[0]?.id ?? ""))?.supersededAt).toBeNull();
     });
 
     it("otp: a flow is consumed once, also under concurrency", async () => {
@@ -393,6 +434,103 @@ export function runStoreContract(
       expect(reserved.filter((r) => r.status === "reserved")).toHaveLength(1);
       expect(await store.otp.consume(f.id, T0)).toBe(true);
       expect(await store.otp.consume(f.id, T0)).toBe(false);
+    });
+
+    it("throttle: resetPrefix resets only the keys that start with the prefix", async () => {
+      const store = await factory();
+      const rule = {
+        maxFailures: 1,
+        windowSeconds: 900,
+        maxConsecutiveFailures: 1,
+        lockSeconds: 900,
+        maxLockSeconds: 900,
+      };
+      // `_` and `%` are pattern characters of LIKE; the prefix must match them literally.
+      const prefix = `${uid("thr")}_%:`;
+      const reset = [`${prefix}a`, `${prefix}b`, prefix];
+      const kept = [
+        prefix.slice(0, -1),
+        `${prefix.slice(0, -1)};a`,
+        `${prefix.slice(0, -3)}xx:a`,
+        `x${prefix}a`,
+      ];
+      for (const key of [...reset, ...kept]) {
+        await store.throttle.reserve(key, T0, rule);
+        expect((await store.throttle.reserve(key, T0, rule)).lockedNow, key).toBe(true);
+      }
+      await store.throttle.resetPrefix(prefix);
+      for (const key of reset) expect(await store.throttle.peek(key, T0), key).toBeNull();
+      for (const key of kept) expect(await store.throttle.peek(key, T0), key).not.toBeNull();
+    });
+
+    it("throttle: purge deletes idle keys of the prefix, never a running lock", async () => {
+      const store = await factory();
+      // Long before the rows of the other cases, so a shared database gives exact counts.
+      const old = new Date("2000-01-01T00:00:00.000Z");
+      const before = addSeconds(old, 2 * 86_400);
+      const prefix = `${uid("thr")}_%:`;
+      const idle = [`${prefix}a`, `${prefix}b`];
+      const endedLock = `${prefix}ended`;
+      const runningLock = `${prefix}running-lock`;
+      const runningWindow = `${prefix}running-window`;
+      const outside = [`${prefix.slice(0, -3)}xx:a`, `x${prefix}a`];
+      for (const key of [...idle, ...outside])
+        await store.throttle.reserve(key, old, lockRule(900));
+      await store.throttle.reserve(endedLock, old, lockRule(900));
+      expect((await store.throttle.reserve(endedLock, old, lockRule(900))).lockedNow).toBe(true);
+      // The window started before `before`; the lock ends after it.
+      const late = addSeconds(before, -60);
+      await store.throttle.reserve(runningLock, late, lockRule(3600));
+      expect((await store.throttle.reserve(runningLock, late, lockRule(3600))).lockedNow).toBe(
+        true,
+      );
+      await store.throttle.reserve(runningWindow, before, lockRule(900));
+
+      expect(await store.throttle.purge({ prefix, before, limit: 2 })).toBe(2);
+      expect(await store.throttle.purge({ prefix, before, limit: 1000 })).toBe(1);
+      expect(await store.throttle.purge({ prefix, before, limit: 1000 })).toBe(0);
+
+      // A deleted key starts again; a kept key still counts its earlier attempt or lock.
+      for (const key of [...idle, endedLock]) {
+        expect((await store.throttle.reserve(key, old, lockRule(900))).allowed, key).toBe(true);
+      }
+      for (const key of outside) {
+        expect((await store.throttle.reserve(key, old, lockRule(900))).allowed, key).toBe(false);
+      }
+      expect(await store.throttle.peek(runningLock, before)).not.toBeNull();
+      expect((await store.throttle.reserve(runningWindow, before, lockRule(900))).allowed).toBe(
+        false,
+      );
+    });
+
+    it("otp: purge deletes expired flows and old gates up to its limit per table", async () => {
+      const store = await factory();
+      const old = new Date("2000-01-01T00:00:00.000Z");
+      const before = addSeconds(old, 2 * 86_400);
+      const expired = [0, 1, 2].map(() =>
+        flow({ createdAt: old, expiresAt: addSeconds(old, 600) }),
+      );
+      const kept = [
+        flow({ createdAt: old, expiresAt: before }),
+        flow({ createdAt: before, expiresAt: addSeconds(before, 600) }),
+      ];
+      for (const f of [...expired, ...kept]) await store.otp.insert(f);
+      const oldGates = [uid("gate"), uid("gate"), uid("gate")];
+      const recentGate = uid("gate");
+      for (const gate of oldGates) await store.otp.claimSendSlot(gate, old, 30);
+      await store.otp.claimSendSlot(recentGate, before, 30);
+
+      expect(await store.otp.purge({ before, limit: 2 })).toEqual({ flows: 2, sendGates: 2 });
+      expect(await store.otp.purge({ before, limit: 1000 })).toEqual({ flows: 1, sendGates: 1 });
+      expect(await store.otp.purge({ before, limit: 1000 })).toEqual({ flows: 0, sendGates: 0 });
+
+      for (const f of expired) expect(await store.otp.findById(f.id)).toBeNull();
+      for (const f of kept) expect(await store.otp.findById(f.id)).toEqual(f);
+      // A deleted gate has no cooldown; the kept one still has its own.
+      for (const gate of oldGates) {
+        expect((await store.otp.claimSendSlot(gate, old, 30)).claimed, gate).toBe(true);
+      }
+      expect((await store.otp.claimSendSlot(recentGate, before, 30)).claimed).toBe(false);
     });
 
     it("throttle: locks after the limit, unlocks after the lock time, resets", async () => {
@@ -1937,7 +2075,7 @@ export function runStoreContract(
     });
 
     it("window counts: each key stops at its max and a refusal keeps earlier counts", async () => {
-      const counts = windowCountsOf(await factory());
+      const counts = (await factory()).windowCounts;
       const windowStart = T0;
       const narrow = { key: uid("narrow"), windowStart, max: 2 };
       const wide = { key: uid("wide"), windowStart, max: 3 };
@@ -1953,7 +2091,7 @@ export function runStoreContract(
     });
 
     it("window counts: concurrent reserves never pass max", async () => {
-      const counts = windowCountsOf(await factory());
+      const counts = (await factory()).windowCounts;
       const burst = { key: uid("burst"), windowStart: T0, max: 5 };
       const results = await Promise.all(Array.from({ length: 20 }, () => counts.reserve([burst])));
       expect(results.filter((r) => r === "reserved")).toHaveLength(5);
@@ -1961,7 +2099,7 @@ export function runStoreContract(
     });
 
     it("window counts: a new window starts again at one", async () => {
-      const counts = windowCountsOf(await factory());
+      const counts = (await factory()).windowCounts;
       const key = uid("client");
       expect(await counts.reserve([{ key, windowStart: T0, max: 1 }])).toBe("reserved");
       expect(await counts.reserve([{ key, windowStart: T0, max: 1 }])).toEqual({
@@ -1976,7 +2114,7 @@ export function runStoreContract(
     });
 
     it("window counts: an older windowStart counts in the stored window", async () => {
-      const counts = windowCountsOf(await factory());
+      const counts = (await factory()).windowCounts;
       const key = uid("client");
       const current = addSeconds(T0, 900);
       expect(await counts.reserve([{ key, windowStart: current, max: 2 }])).toBe("reserved");
@@ -1990,8 +2128,38 @@ export function runStoreContract(
       });
     });
 
+    it("window counts: get reads without counting, reset deletes one key", async () => {
+      const counts = (await factory()).windowCounts;
+      const key = uid("budget");
+      const neighbour = `${key}x`;
+      expect(await counts.get(key)).toBeNull();
+      for (const k of [key, key, neighbour]) {
+        expect(await counts.reserve([{ key: k, windowStart: T0, max: 3 }])).toBe("reserved");
+      }
+      expect(await counts.get(key)).toEqual({ windowStart: T0, count: 2 });
+      expect(await counts.get(key)).toEqual({ windowStart: T0, count: 2 });
+      await counts.reset(key);
+      await counts.reset(uid("never-stored"));
+      expect(await counts.get(key)).toBeNull();
+      expect(await counts.get(neighbour)).toEqual({ windowStart: T0, count: 1 });
+      // A reset key starts again at one.
+      expect(await counts.reserve([{ key, windowStart: T0, max: 1 }])).toBe("reserved");
+      expect(await counts.get(key)).toEqual({ windowStart: T0, count: 1 });
+    });
+
+    it("window counts: at max - 1, of many concurrent reserves exactly one passes", async () => {
+      const counts = (await factory()).windowCounts;
+      const budget = { key: uid("budget"), windowStart: T0, max: 20 };
+      for (let i = 0; i < budget.max - 1; i += 1) {
+        expect(await counts.reserve([budget])).toBe("reserved");
+      }
+      const results = await Promise.all(Array.from({ length: 10 }, () => counts.reserve([budget])));
+      expect(results.filter((r) => r === "reserved")).toHaveLength(1);
+      expect(await counts.get(budget.key)).toEqual({ windowStart: T0, count: budget.max });
+    });
+
     it("window counts: purge deletes old windows up to its limit, not a running one", async () => {
-      const counts = windowCountsOf(await factory());
+      const counts = (await factory()).windowCounts;
       const old = [uid("old"), uid("old"), uid("old")];
       for (const key of old) {
         expect(await counts.reserve([{ key, windowStart: T0, max: 1 }])).toBe("reserved");

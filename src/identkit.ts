@@ -145,10 +145,10 @@ export interface IdentkitOptions {
    */
   agents?: AgentOptions;
   /**
-   * Limits on the mails identkit sends. Every value has a default: sign-in mails are limited to
-   * 30 per `clientKey` per 15 minutes. Needs a store with `windowCounts` while a limit is on;
-   * `createIdentkit` throws `NotConfiguredError("store.windowCounts")` if it is missing, also if
-   * no call passes a `clientKey`, and `InvalidArgumentError` for invalid options.
+   * Limits on the mails identkit sends. Every value has a default: sign-in mails (codes and
+   * links) are limited to 30 per `clientKey` per 15 minutes, 10 per address per hour and 3 per
+   * address and `clientKey` per hour. `createIdentkit` throws `InvalidArgumentError` for
+   * invalid options.
    *
    * Apply the migrations (PostgreSQL 0009, D1 0007) before you deploy this release.
    */
@@ -208,6 +208,11 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
     throw new TypeError("isPrivilegedAccount is required: pass () => false if no account is");
   }
 
+  // Required since 0.6.0 (the attempt budget of e-mail codes counts in it). A store of an
+  // earlier release that is used without types lacks it.
+  const windowCounts: unknown = options.store.windowCounts;
+  if (windowCounts === undefined) throw new NotConfiguredError("store.windowCounts");
+
   const ctx: Context = {
     config,
     store: options.store,
@@ -232,15 +237,14 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
     emit: createEmitter(options.audit, clock),
   };
 
-  const otp = createOtpEngine(ctx);
   const invitationSettings = options.invitations
     ? parseInvitationOptions(options.invitations)
     : null;
-  const { sendLimits, clientLimit, invitationLimit } = createSendLimits(
+  const { sendLimits, clientLimit, addressLimit, invitationLimit } = createSendLimits(
     ctx,
     parseSendLimitOptions(options.sendLimits),
-    { invitations: invitationSettings !== null },
   );
+  const otp = createOtpEngine(ctx, addressLimit);
   const onAllSessionsRevoked = options.onAllSessionsRevoked ?? null;
   if (onAllSessionsRevoked !== null && typeof onAllSessionsRevoked !== "function") {
     throw new TypeError("onAllSessionsRevoked must be a function");

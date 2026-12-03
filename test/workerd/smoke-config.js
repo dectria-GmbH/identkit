@@ -3,16 +3,18 @@ export const ORIGIN = "https://portal.example";
 
 export const config = {
   emailOtp: {
+    code: { alphabet: "digits", length: 8 },
     codeTtlSeconds: 600,
     maxAttemptsPerCode: 5,
     resendCooldownSeconds: 30,
-    addressLockout: {
+    lockout: {
       maxFailures: 10,
       windowSeconds: 900,
       maxConsecutiveFailures: 100,
       lockSeconds: 900,
       maxLockSeconds: 86_400,
     },
+    addressAttempts: { max: 1000, windowSeconds: 86_400 },
   },
   sessions: { idleTimeoutSeconds: 900, absoluteTimeoutSeconds: 43_200, pendingTimeoutSeconds: 300 },
   stepUp: { validitySeconds: 300 },

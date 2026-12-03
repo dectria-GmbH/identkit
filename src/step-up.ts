@@ -71,8 +71,7 @@ export function createStepUp(
       const account = await store.accounts.findById(loaded.record.accountId);
       if (!account || account.status !== "active")
         return { status: "denied", reason: "no_session" };
-      return otp.issueCode({
-        gate: "step_up",
+      return otp.issueStepUpCode({
         email: account.email,
         sessionId: loaded.record.id,
       });

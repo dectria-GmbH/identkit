@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InvitationAcceptedEvent, SignInPolicy } from "../src/index.js";
-import { emailFirstPolicy, testConfig, tracingStore } from "./helpers.js";
+import { emailFirstPolicy, testConfig, tracingStore, CLIENT } from "./helpers.js";
 import { hookedInvitationStore, invitationSetup, newAddress } from "./invitation-helpers.js";
 
 const DAY = 86_400;
@@ -45,7 +45,7 @@ describe("invitations and the recipient policy known", () => {
       const mails = t.mail.sent.length;
       const answers = [];
       for (const email of Object.values(kinds)) {
-        answers.push(shape(await t.ik.emailSignIn.requestCode({ email })));
+        answers.push(shape(await t.ik.emailSignIn.requestCode({ email, clientKey: CLIENT })));
       }
       for (const answer of answers) expect(answer).toEqual(answers[0]);
       expect(answers[0]?.status).toBe("sent");
@@ -66,6 +66,7 @@ describe("invitations and the recipient policy known", () => {
     expect(traces[0]).toEqual([
       "windowCounts.reserve",
       "throttle.peek",
+      "windowCounts.get",
       "otp.claimSendSlot",
       "accounts.findByEmail",
       "invitations.listOpenByAddress",
@@ -79,7 +80,7 @@ describe("invitations and the recipient policy known", () => {
     const t = invitationSetup({ policy: knownPolicy });
     const { email } = await t.invite();
     t.clock.advanceSeconds(7 * DAY);
-    await t.ik.emailSignIn.requestCode({ email });
+    await t.ik.emailSignIn.requestCode({ email, clientKey: CLIENT });
     expect(t.mail.sent).toHaveLength(0);
     expect(t.audit.ofType("otp.send_refused")).toEqual([
       expect.objectContaining({ reason: "not_eligible" }),

@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { addSeconds, secondsUntil } from "./clock.js";
+import { addSeconds, secondsUntil, windowStartAt } from "./clock.js";
 import type { Context } from "./context.js";
-import { InvalidArgumentError, NotConfiguredError } from "./errors.js";
+import { InvalidArgumentError } from "./errors.js";
 import { isRecord } from "./records.js";
 import type { IdentkitStore } from "./storage/types.js";
 import { boundedLimit } from "./token-parts.js";
@@ -25,11 +25,20 @@ const windowLimitSchema = z
  */
 export const sendLimitOptionsSchema = z
   .object({
-    /**
-     * Sign-in mails per `clientKey` and fixed window. Applies only when a call passes a
-     * `clientKey`. Default 30 per 900 seconds.
-     */
+    /** Sign-in mails per `clientKey` and fixed window. Default 30 per 900 seconds. */
     perClient: windowLimitSchema.nullable().default({ max: 30, windowSeconds: 900 }),
+    /**
+     * Sign-in mails (codes and links) per address and fixed window, from every client. Default
+     * 10 per 3600 seconds.
+     */
+    perAddress: windowLimitSchema.nullable().default({ max: 10, windowSeconds: 3600 }),
+    /**
+     * Sign-in mails per address and client, per fixed window, so one client cannot fill
+     * `perAddress`. Default 3 per 3600 seconds. Required while `perAddress` is on, and `max`
+     * times the windows of it that one `perAddress` window overlaps must stay below
+     * `perAddress.max`.
+     */
+    perAddressClient: windowLimitSchema.nullable().default({ max: 3, windowSeconds: 3600 }),
     /**
      * Invitation mails (`create` and `resend`) per `limitKey` and fixed window. Applies only when
      * a call passes a `limitKey`. Default 50 per 3600 seconds.
@@ -43,11 +52,43 @@ export const sendLimitOptionsSchema = z
     /** All invitation mails of the deployment per fixed window. Default null (off). */
     invitationsCap: windowLimitSchema.nullable().default(null),
   })
-  .strict();
+  .strict()
+  .refine((value) => value.perAddress === null || value.perAddressClient !== null, {
+    message: "must be set while perAddress is on, so one client cannot fill perAddress",
+    path: ["perAddressClient"],
+    when: (payload) => payload.issues.length === 0,
+  })
+  .refine(
+    ({ perAddress, perAddressClient }) =>
+      perAddress === null ||
+      perAddressClient === null ||
+      perAddressClient.max * overlappingWindows(perAddress, perAddressClient) < perAddress.max,
+    {
+      message:
+        "lets one client fill perAddress: perAddressClient.max times the perAddressClient " +
+        "windows that one perAddress window overlaps must stay below perAddress.max",
+      path: ["perAddressClient", "max"],
+      when: (payload) => payload.issues.length === 0,
+    },
+  );
+
+const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+
+/**
+ * The windows of `inner` that one window of `outer` overlaps. Both start at multiples of their
+ * length, so an `outer` window starts at most `inner - gcd` seconds into an `inner` window.
+ */
+function overlappingWindows(
+  outer: { windowSeconds: number },
+  inner: { windowSeconds: number },
+): number {
+  const g = gcd(outer.windowSeconds, inner.windowSeconds);
+  return 1 + Math.ceil((outer.windowSeconds - g) / inner.windowSeconds);
+}
 
 export type SendLimitOptions = z.input<typeof sendLimitOptionsSchema>;
 type SendLimitSettings = z.output<typeof sendLimitOptionsSchema>;
-type WindowCounts = NonNullable<IdentkitStore["windowCounts"]>;
+type WindowCounts = IdentkitStore["windowCounts"];
 
 export interface SendLimits {
   /**
@@ -74,15 +115,23 @@ export interface InvitationSendLimit {
   >;
 }
 
+/** The per-address caps of sign-in mails, as the e-mail code engine uses them. */
+export interface AddressSendLimit {
+  /**
+   * Counts one sign-in mail (code or link): per address and client, then per address. A
+   * refusal keeps the count of the earlier key. False if a cap is reached.
+   */
+  reserve(input: { addressDigest: string; clientDigest: string }): Promise<boolean>;
+}
+
 /** The per-client limit of sign-in mails, as the sign-in calls use it. */
 export interface ClientSendLimit {
   /**
-   * Counts one sign-in mail for the client. Throws `InvalidArgumentError` for a key that is not
-   * a string of 1 to 256 characters. Without a `clientKey`, or with the limit off, it counts
-   * nothing.
+   * Counts one sign-in mail for the client. Pass a key checked with `requireClientKey`. With
+   * the limit off it counts nothing.
    */
   reserve(
-    clientKey: unknown,
+    clientKey: string,
   ): Promise<{ status: "reserved" } | { status: "refused"; retryAfterSeconds: number }>;
 }
 
@@ -98,12 +147,6 @@ export function parseSendLimitOptions(options: unknown): SendLimitSettings {
   return parsed.data;
 }
 
-/** Windows start at multiples of their length since the epoch, so every instance agrees. */
-function windowStartAt(now: Date, windowSeconds: number): Date {
-  const length = windowSeconds * 1000;
-  return new Date(Math.floor(now.getTime() / length) * length);
-}
-
 /** A `clientKey` or `limitKey`: undefined, or a string of 1 to 256 characters. */
 export function checkSendKey(value: unknown, name: "clientKey" | "limitKey"): string | undefined {
   if (value === undefined) return undefined;
@@ -111,6 +154,15 @@ export function checkSendKey(value: unknown, name: "clientKey" | "limitKey"): st
     throw new InvalidArgumentError(`${name} must be a string of 1 to 256 characters`);
   }
   return value;
+}
+
+/** A `clientKey`: required, a string of 1 to 256 characters. */
+export function requireClientKey(value: unknown): string {
+  const key = checkSendKey(value, "clientKey");
+  if (key === undefined) {
+    throw new InvalidArgumentError("clientKey must be a string of 1 to 256 characters");
+  }
+  return key;
 }
 
 type WindowRule = z.output<typeof windowLimitSchema>;
@@ -148,42 +200,52 @@ async function reserveCounters<R extends string>(
   return { reason: refused.reason, retryAfterSeconds: secondsUntil(now, windowEnd) };
 }
 
-/**
- * The send limits. Throws `NotConfiguredError("store.windowCounts")` if a limit is on and the
- * store has no `windowCounts`; the invitation limits count only with `invitations` true.
- */
+/** The send limits; the invitation limits count only with invitations configured. */
 export function createSendLimits(
   ctx: Context,
   settings: SendLimitSettings,
-  scope: { invitations: boolean },
-): { sendLimits: SendLimits; clientLimit: ClientSendLimit; invitationLimit: InvitationSendLimit } {
-  const counts = ctx.store.windowCounts ?? null;
-  const invitationRules = [
-    settings.invitationsPerLimitKey,
-    settings.invitationsPerRef,
-    settings.invitationsCap,
-  ];
-  const limitOn =
-    settings.perClient !== null ||
-    (scope.invitations && invitationRules.some((rule) => rule !== null));
-  if (limitOn && counts === null) throw new NotConfiguredError("store.windowCounts");
-  const requireCounts = (): WindowCounts => {
-    if (counts === null) throw new NotConfiguredError("store.windowCounts");
-    return counts;
-  };
+): {
+  sendLimits: SendLimits;
+  clientLimit: ClientSendLimit;
+  addressLimit: AddressSendLimit;
+  invitationLimit: InvitationSendLimit;
+} {
+  const counts = ctx.store.windowCounts;
 
   const clientLimit: ClientSendLimit = {
     async reserve(clientKey) {
-      const key = checkSendKey(clientKey, "clientKey");
       const rule = settings.perClient;
-      if (key === undefined || rule === null) return { status: "reserved" };
-      const counterKey = `mail:client:${await ctx.hasher.digest("send-client-key", key)}`;
-      const refused = await reserveCounters(requireCounts(), ctx.clock.now(), [
+      if (rule === null) return { status: "reserved" };
+      const counterKey = `mail:client:${await ctx.hasher.digest("send-client-key", clientKey)}`;
+      const refused = await reserveCounters(counts, ctx.clock.now(), [
         { key: counterKey, rule, reason: "client_limit" },
       ]);
       return refused
         ? { status: "refused", retryAfterSeconds: refused.retryAfterSeconds }
         : { status: "reserved" };
+    },
+  };
+
+  const addressLimit: AddressSendLimit = {
+    async reserve({ addressDigest, clientDigest }) {
+      const { perAddress, perAddressClient } = settings;
+      const counters: Counter<"mail_limit">[] = [];
+      // Per client first: a client at its own cap does not spend the address cap.
+      if (perAddressClient !== null) {
+        counters.push({
+          key: `mail:address-client:${addressDigest}:${clientDigest}`,
+          rule: perAddressClient,
+          reason: "mail_limit",
+        });
+      }
+      if (perAddress !== null) {
+        counters.push({
+          key: `mail:address:${addressDigest}`,
+          rule: perAddress,
+          reason: "mail_limit",
+        });
+      }
+      return (await reserveCounters(counts, ctx.clock.now(), counters)) === null;
     },
   };
 
@@ -217,7 +279,7 @@ export function createSendLimits(
         });
       }
       if (counters.length === 0) return { status: "reserved" };
-      const refused = await reserveCounters(requireCounts(), ctx.clock.now(), counters);
+      const refused = await reserveCounters(counts, ctx.clock.now(), counters);
       return refused ? { status: "refused", ...refused } : { status: "reserved" };
     },
   };
@@ -230,9 +292,9 @@ export function createSendLimits(
       const limit = boundedLimit(options?.limit, DEFAULT_PURGE_LIMIT, MAX_PURGE_LIMIT);
       // Windows last at most one day, so a running window never started this long ago.
       const before = addSeconds(ctx.clock.now(), -DAY_SECONDS);
-      return requireCounts().purge({ before, limit });
+      return counts.purge({ before, limit });
     },
   };
 
-  return { sendLimits, clientLimit, invitationLimit };
+  return { sendLimits, clientLimit, addressLimit, invitationLimit };
 }

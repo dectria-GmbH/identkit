@@ -210,6 +210,7 @@ const toFlow = (r: Row<"identkit_otp_flows">): OtpFlowRecord => ({
   email: r.email,
   addressDigest: r.address_digest,
   sessionId: r.session_id,
+  clientDigest: r.client_digest,
   codeDigest: r.code_digest,
   createdAt: r.created_at,
   expiresAt: r.expires_at,
@@ -596,12 +597,14 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
           .executeTakeFirstOrThrow();
         return { claimed: false, nextAllowedAt: addSeconds(row.last_sent_at, cooldownSeconds) };
       },
-      async supersedeOpen(addressDigest, purpose, at) {
+      async supersedeOpen({ addressDigest, purpose, clientDigest }, at) {
+        // The open-flow index finds the few open flows of the address; the client filters them.
         await db
           .updateTable("identkit_otp_flows")
           .set({ superseded_at: at })
           .where("address_digest", "=", addressDigest)
           .where("purpose", "=", purpose)
+          .where("client_digest", clientDigest === null ? "is" : "=", clientDigest)
           .where("consumed_at", "is", null)
           .where("superseded_at", "is", null)
           .execute();
@@ -615,6 +618,7 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
             email: f.email,
             address_digest: f.addressDigest,
             session_id: f.sessionId,
+            client_digest: f.clientDigest,
             code_digest: f.codeDigest,
             created_at: f.createdAt,
             expires_at: f.expiresAt,
@@ -672,6 +676,32 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
           .returning("id")
           .executeTakeFirst();
         return row !== undefined;
+      },
+      async purge({ before, limit }) {
+        // Bounded: the ids first, then one DELETE that checks the rule again.
+        const flows = await db
+          .deleteFrom("identkit_otp_flows")
+          .where("id", "in", (eb) =>
+            eb
+              .selectFrom("identkit_otp_flows")
+              .select("id")
+              .where("expires_at", "<", before)
+              .limit(limit),
+          )
+          .where("expires_at", "<", before)
+          .executeTakeFirst();
+        const gates = await db
+          .deleteFrom("identkit_otp_send_gates")
+          .where("gate_key", "in", (eb) =>
+            eb
+              .selectFrom("identkit_otp_send_gates")
+              .select("gate_key")
+              .where("last_sent_at", "<", before)
+              .limit(limit),
+          )
+          .where("last_sent_at", "<", before)
+          .executeTakeFirst();
+        return { flows: Number(flows.numDeletedRows), sendGates: Number(gates.numDeletedRows) };
       },
     },
 
@@ -733,6 +763,30 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
       },
       async reset(key) {
         await db.deleteFrom("identkit_throttles").where("key", "=", key).execute();
+      },
+      async resetPrefix(prefix) {
+        // starts_with compares characters; a range or LIKE on the key would follow the
+        // database collation or need an escape. An unlock is rare, so a scan is fine.
+        await sql`DELETE FROM identkit_throttles WHERE starts_with(key, ${prefix})`.execute(db);
+      },
+      async purge({ prefix, before, limit }) {
+        // Bounded: the keys first, then one DELETE that checks the rule again, so a row that
+        // locked in between stays.
+        const result = await db
+          .deleteFrom("identkit_throttles")
+          .where("key", "in", (eb) =>
+            eb
+              .selectFrom("identkit_throttles")
+              .select("key")
+              .where(sql<boolean>`starts_with(key, ${prefix})`)
+              .where("window_start", "<", before)
+              .where((w) => w.or([w("locked_until", "is", null), w("locked_until", "<", before)]))
+              .limit(limit),
+          )
+          .where("window_start", "<", before)
+          .where((w) => w.or([w("locked_until", "is", null), w("locked_until", "<", before)]))
+          .executeTakeFirst();
+        return Number(result.numDeletedRows);
       },
     },
 
@@ -2048,6 +2102,17 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
           if (rows.length === 0) return { limitReached: key };
         }
         return "reserved";
+      },
+      async get(key) {
+        const row = await db
+          .selectFrom("identkit_window_counts")
+          .select(["window_start", "count"])
+          .where("key", "=", key)
+          .executeTakeFirst();
+        return row ? { windowStart: row.window_start, count: row.count } : null;
+      },
+      async reset(key) {
+        await db.deleteFrom("identkit_window_counts").where("key", "=", key).execute();
       },
       async purge({ before, limit }) {
         // Bounded: the keys first, then one DELETE that checks the rule again.

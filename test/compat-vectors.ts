@@ -451,6 +451,23 @@ export const LATER_DIGESTS: [string, string, string][] = [
     "lone \ud800 surrogate",
     "43ca73835d4de1a041bbb71765863dae128972361ca80746b7ce86c13641705e",
   ],
+  ["otp-client-key", "", "bae958214ab3d27fe4444664e34373a4877b8b407a2448339ef43bb1c55ac606"],
+  ["otp-client-key", "123456", "5a0dbf9108bd99a368ebb22a7e15f558e88d2eda8245256db2b08a534e9f59be"],
+  [
+    "otp-client-key",
+    "person@example.org",
+    "a9c4d869eee50935bd307b2a99d9c9e97a8f9b1ec9c7415cdeed1abe78e707d7",
+  ],
+  [
+    "otp-client-key",
+    "Grüße 🔑 \u0000 end",
+    "c515747fd89888c959921a325fcd7227eadffa54e1bece8b9cc1b8c6dd3c78ab",
+  ],
+  [
+    "otp-client-key",
+    "lone \ud800 surrogate",
+    "17d98a8dc543fd92f2ef7e08a52b1c10bcc43a705c7f3638e65170d7001aa9cd",
+  ],
 ];
 
 /** [plaintext hex, context, sealed] for createAesGcmSealer({ k1, old }). */

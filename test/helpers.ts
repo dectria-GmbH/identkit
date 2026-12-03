@@ -16,6 +16,7 @@ import {
   type SendLimitOptions,
   type SignInPolicy,
 } from "../src/index.js";
+import type { CodeFormat } from "../src/otp-code.js";
 import type { SecretSealer } from "../src/sealer.js";
 import type { IdentkitStore } from "../src/storage/types.js";
 import {
@@ -29,22 +30,27 @@ import {
   type FakeIdentityVerificationOptions,
 } from "../src/testing/index.js";
 
+/** The `clientKey` of the test calls that request a sign-in mail. */
+export const CLIENT = "198.51.100.7";
 export const ORIGIN = "https://portal.example";
 export const RP_ID = "portal.example";
 
 /** Example values for tests. See the README for which values are assumptions. */
 export const testConfig = {
   emailOtp: {
+    code: { alphabet: "digits", length: 8 } as CodeFormat,
     codeTtlSeconds: 600,
     maxAttemptsPerCode: 5,
     resendCooldownSeconds: 30,
-    addressLockout: {
+    lockout: {
       maxFailures: 10,
       windowSeconds: 900,
       maxConsecutiveFailures: 100,
       lockSeconds: 900,
       maxLockSeconds: 86_400,
     },
+    // High, so the tests of the other rules never reach it; `budgetConfig` has the README values.
+    addressAttempts: { max: 1000, windowSeconds: 86_400 },
   },
   sessions: { idleTimeoutSeconds: 900, absoluteTimeoutSeconds: 43_200, pendingTimeoutSeconds: 300 },
   stepUp: { validitySeconds: 300 },
@@ -65,6 +71,25 @@ export const testConfig = {
       lockSeconds: 900,
       maxLockSeconds: 86_400,
     },
+  },
+};
+
+/**
+ * The README example values of the e-mail code rules: client lockout 5 per 15 minutes, 10 in a
+ * row, then escalating locks; 20 code checks per address and day.
+ */
+export const budgetConfig = {
+  ...testConfig,
+  emailOtp: {
+    ...testConfig.emailOtp,
+    lockout: {
+      maxFailures: 5,
+      windowSeconds: 900,
+      maxConsecutiveFailures: 10,
+      lockSeconds: 900,
+      maxLockSeconds: 86_400,
+    },
+    addressAttempts: { max: 20, windowSeconds: 86_400 },
   },
 };
 
@@ -143,7 +168,9 @@ export function setup(options: SetupOptions = {}) {
     ...(options.jwt ? { jwt: options.jwt } : {}),
     ...(options.devices ? { devices: options.devices } : {}),
     ...(options.agents ? { agents: options.agents } : {}),
-    ...(options.sendLimits ? { sendLimits: options.sendLimits } : {}),
+    // The address mail caps are off unless a test turns them on: the tests of the other rules
+    // request more mails per address than the caps allow.
+    sendLimits: { perAddress: null, perAddressClient: null, ...options.sendLimits },
     ...(options.invitations ? { invitations: options.invitations } : {}),
     ...(options.signInLinks ? { signInLinks: options.signInLinks } : {}),
   });
@@ -152,8 +179,8 @@ export function setup(options: SetupOptions = {}) {
     ...(options.counterStep !== undefined ? { counterStep: options.counterStep } : {}),
   });
 
-  async function codeFor(email: string) {
-    const requested = await ik.emailSignIn.requestCode({ email });
+  async function codeFor(email: string, clientKey = CLIENT) {
+    const requested = await ik.emailSignIn.requestCode({ email, clientKey });
     if (requested.status !== "sent") throw new Error(`code not sent: ${requested.status}`);
     const code = mail.last()?.code;
     if (!code) throw new Error("no mail");
@@ -223,9 +250,10 @@ export function setup(options: SetupOptions = {}) {
   };
 }
 
-/** A code from the same alphabet that differs from `code`. */
+/** A code of the same length and alphabet that differs from `code`. */
 export function otherCode(code: string): string {
-  return code === "000000" ? "000001" : "000000";
+  const zeros = "0".repeat(code.length);
+  return code === zeros ? `${zeros.slice(1)}1` : zeros;
 }
 
 /** E-mail code first, then a second factor (passkey or TOTP) if the account has one. */
