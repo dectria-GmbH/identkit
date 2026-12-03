@@ -214,19 +214,56 @@ describe("onError", () => {
     expect(recorder.calls).toEqual([]);
   });
 
+  /** Runs `act`, waits for pending rejections, and returns the unhandled ones. */
+  async function unhandledDuring(act: () => Promise<void>): Promise<unknown[]> {
+    const unhandled: unknown[] = [];
+    const collect = (reason: unknown) => void unhandled.push(reason);
+    process.on("unhandledRejection", collect);
+    try {
+      await act();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    } finally {
+      process.off("unhandledRejection", collect);
+    }
+    return unhandled;
+  }
+
+  const failingClientKey = () => {
+    throw new Error("no client address");
+  };
+
   it("drops the rejection of an async onError", async () => {
     const { f, recorder } = await recordedFixture({
       handler: {
-        clientKey: () => {
-          throw new Error("no client address");
-        },
+        clientKey: failingClientKey,
         onError: () => Promise.reject(new Error("the logger is down")),
       },
     });
-    const seen = await f.browser().post("/email/request", { email: EMAIL });
-    expect(seen.status).toBe(500);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    const unhandled = await unhandledDuring(async () => {
+      const seen = await f.browser().post("/email/request", { email: EMAIL });
+      expect(seen.status).toBe(500);
+    });
+    expect(unhandled).toEqual([]);
     expect(recorder.calls).toEqual([]);
+  });
+
+  it("drops the rejection of a thenable whose catch throws", async () => {
+    class StubbornPromise<T> extends Promise<T> {
+      override catch(): never {
+        throw new Error("catch is broken");
+      }
+    }
+    const { f } = await recordedFixture({
+      handler: {
+        clientKey: failingClientKey,
+        onError: () => StubbornPromise.reject(new Error("the logger is down")),
+      },
+    });
+    const unhandled = await unhandledDuring(async () => {
+      const seen = await f.browser().post("/email/request", { email: EMAIL });
+      expect(seen.status).toBe(500);
+    });
+    expect(unhandled).toEqual([]);
   });
 
   it("warns once per handler when rateLimit is not set", async () => {
@@ -416,6 +453,7 @@ describe("best-effort revokes", () => {
     expect(b.jar.get(COOKIES.session)).not.toBe("a".repeat(43));
     expect(reported).toHaveLength(1);
     expect(reported[0]).toBeInstanceOf(SessionRevokeFailed);
+    expect((reported[0] as SessionRevokeFailed).reason).toBe("sign_in");
     expect((reported[0] as SessionRevokeFailed).cause).toEqual(new Error("store unavailable"));
   });
 
@@ -434,5 +472,9 @@ describe("best-effort revokes", () => {
     expect(out.setCookies).toHaveLength(Object.values(COOKIES).length);
     expect(reported).toHaveLength(2);
     expect(reported.every((error) => error instanceof SessionRevokeFailed)).toBe(true);
+    expect(reported.map((error) => (error as SessionRevokeFailed).reason)).toEqual([
+      "sign_out",
+      "sign_out_pending",
+    ]);
   });
 });

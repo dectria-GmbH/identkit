@@ -31,13 +31,17 @@ export const sessionRoutes: RouteTable<"session" | "signOut"> = {
     if (!body.ok) return body.reply;
     const { cookies } = ctx.options;
     // The pending token of a half-finished sign-in ends on the server too, not only in the browser.
-    for (const name of [cookies.session, cookies.pending]) {
+    const revokes = [
+      { name: cookies.session, reason: "sign_out" },
+      { name: cookies.pending, reason: "sign_out_pending" },
+    ] as const;
+    for (const { name, reason } of revokes) {
       const token = readToken(ctx.request.headers, name);
       if (token === null) continue;
       try {
         await ctx.identkit.sessions.revoke(token);
       } catch (error) {
-        reportError(ctx.options, new SessionRevokeFailed("sign_out", error), ctx.request);
+        reportError(ctx.options, new SessionRevokeFailed(reason, error), ctx.request);
       }
     }
     const reply: SignedOutResponse = { status: "signed_out" };

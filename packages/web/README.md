@@ -134,10 +134,11 @@ the process ends first, loses the mail without a trace. Use a durable queue if t
   callback: `signedInUrl`, `secondFactorUrl`, `errorUrl`. A path must be plain: no control
   character, no backslash, no dot segment.
 - `clock` (default system clock): pass identkit's clock in tests, so that cookie lifetimes match.
-- `onError` (default none): `(error, { method, path }) => void`. Receives every unexpected
-  error, an identkit that is not configured, and the warning about a missing `rateLimit`. The
-  response never contains the error. The second argument holds no header, so a log line cannot
-  leak a cookie. An error that `onError` throws is dropped, and the handler still answers.
+- `onError` (default none): `(error, { method, path }) => void | Promise<void>`. Receives
+  every unexpected error, an identkit that is not configured, and the warning about a missing
+  `rateLimit`. The response never contains the error. The second argument holds no header, so a
+  log line cannot leak a cookie. An error that `onError` throws, or rejects with, is dropped, and
+  the handler still answers.
 
 `createAuthHandler` throws `TypeError` for an invalid option.
 
@@ -299,11 +300,14 @@ Two GET routes have an effect:
 
 A sign-in revokes the session that the browser still holds, and a sign-out revokes the session
 and a pending second-factor token on the server. Both are best effort: an error of identkit goes
-to `onError` as a `SessionRevokeFailed` (the identkit error is its `cause`), the sign-in still
-answers `signed_in` with the new cookie, and the sign-out still clears every cookie. If a
-sign-out revoke fails, the session stays valid on the server until its idle or absolute timeout.
-If the revoke of the previous session fails at sign-in, that old session stays valid outside the
-browser until it times out. Alert on `SessionRevokeFailed` to catch both.
+to `onError` as a `SessionRevokeFailed`, the sign-in still answers `signed_in` with the new
+cookie, and the sign-out still clears every cookie. If a sign-out revoke fails, the session may
+stay valid on the server until its idle or absolute timeout. If the revoke of the previous
+session fails at sign-in, that old session may stay valid outside the browser until it times
+out. Alert on `SessionRevokeFailed` to catch both.
+
+Hosts receive `SessionRevokeFailed` (exported by the package) in `onError`, with the identkit
+error as `cause`. Its `reason` is `sign_in`, `sign_out` or `sign_out_pending`.
 
 ## Not built
 

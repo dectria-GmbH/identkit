@@ -107,15 +107,23 @@ export interface ResolvedOptions {
 /** Hands an error to the host's `onError`. A throwing `onError` must not change the answer. */
 export function reportError(options: ResolvedOptions, error: unknown, request: Request): void {
   try {
-    const result = options.onError(error, {
+    const result: unknown = options.onError(error, {
       method: request.method,
       path: new URL(request.url).pathname,
     });
     // An async `onError` that rejects must not become an unhandled rejection.
-    if (result instanceof Promise) result.catch(() => {});
+    if (isThenable(result)) Promise.resolve(result).catch(() => {});
   } catch {
     // The host's logging failed. The handler still answers.
   }
+}
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { then?: unknown }).then === "function"
+  );
 }
 
 const COOKIE_NAME = /^__Host-[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
