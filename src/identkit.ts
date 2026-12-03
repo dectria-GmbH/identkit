@@ -150,7 +150,7 @@ export interface IdentkitOptions {
    * address and `clientKey` per hour. `createIdentkit` throws `InvalidArgumentError` for
    * invalid options.
    *
-   * Apply the migrations (PostgreSQL 0009, D1 0007) before you deploy this release.
+   * Apply all migrations (PostgreSQL up to 0012, D1 up to 0009) before you deploy.
    */
   sendLimits?: SendLimitOptions;
   /**

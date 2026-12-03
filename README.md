@@ -2,7 +2,7 @@
 
 Identity toolkit for TypeScript: accounts, e-mail codes, passkeys, TOTP, sessions, step-up and approval evidence.
 
-Status: early development, release 0.5.0. It covers sign-in by e-mail code or e-mail link,
+Status: early development, release 0.6.0. It covers sign-in by e-mail code or e-mail link,
 invitations, send limits for sign-in mails, passkeys, TOTP (authenticator apps), sign-in through an
 external OpenID Connect provider (Microsoft, Google or any other), sessions, device sessions for
 apps, delegated agents, personal API tokens, short-lived JWTs for other services, an OAuth
@@ -2911,7 +2911,8 @@ identkit leaves these to the consumer:
 networks. It breaks configuration, results, the store contract and the audit types:
 
 1. Configuration: `emailOtp.code` is required (example `{ alphabet: "digits", length: 8 }`).
-   Mail templates and code inputs with six boxes must take the configured length.
+   Mail templates and code inputs with six boxes must take the configured length. The export
+   `OTP_DIGITS` is removed; read the length from your `emailOtp.code` setting.
 2. Configuration: `emailOtp.addressLockout` is renamed `emailOtp.lockout`. For sign-in it now
    counts per address and client, for step-up per address as before.
 3. Configuration: `emailOtp.addressAttempts` is required, and its `max` must lie above the most
