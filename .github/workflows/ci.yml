@@ -81,14 +81,23 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: pnpm
-      # .turbo/cache is Turborepo's default local cache directory.
+      # .turbo/cache is Turborepo's default local cache directory. A cache entry never changes
+      # once saved, so a key per commit would save a new copy of the whole directory on every
+      # run and push older caches out of the repository's quota. The key changes with the branch
+      # and the lockfile only. A branch starts from the newest cache of its own branch, then of
+      # main. A run that hits its exact key saves nothing, so entries that Turborepo adds later
+      # on the same lockfile are not kept; the next lockfile change saves them.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
-          key: turbo-node${{ matrix.node }}-${{ github.sha }}
-          restore-keys: turbo-node${{ matrix.node }}-
+          key: turbo-node${{ matrix.node }}-${{ github.ref_name }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            turbo-node${{ matrix.node }}-${{ github.ref_name }}-
+            turbo-node${{ matrix.node }}-main-
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:packages
+      # Runs the built handler in workerd without nodejs_compat (a few seconds).
+      - run: pnpm check:workerd:web
 
   style:
     # Warn mode: annotations on added lines over 100 characters and on review ids in test names

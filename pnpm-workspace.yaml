@@ -1,8 +1,7 @@
 # The core package `identkit` stays at the repository root. Further packages live under
-# packages/ and, later, example apps under apps/.
+# packages/. Add `apps/*` here when the first example app exists.
 packages:
   - packages/*
-  - apps/*
 
 # workerd (through miniflare, used by the runtime smoke test and the local D1 tests) has a
 # postinstall that only downloads its binary when the platform package is missing. The platform

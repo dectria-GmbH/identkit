@@ -67,6 +67,7 @@
     "test:d1": "vitest run --maxWorkers=2 test/d1",
     "check:runtime": "node scripts/check-runtime-imports.mjs",
     "check:workerd": "node scripts/check-workerd.mjs",
+    "check:workerd:web": "node scripts/check-workerd-web.mjs",
     "warn:style": "node scripts/warn-style.mjs",
     "generate:d1-migrations": "node scripts/generate-d1-migrations.mjs",
     "prepublishOnly": "pnpm build",
