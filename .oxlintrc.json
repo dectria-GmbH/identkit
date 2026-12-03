@@ -9,7 +9,7 @@
     "typescript/await-thenable": "error",
     "typescript/no-misused-promises": "error"
   },
-  "ignorePatterns": ["dist", "node_modules"],
+  "ignorePatterns": ["dist", "node_modules", "packages"],
   "overrides": [
     {
       "files": ["test/**/*.ts"],
