@@ -1,7 +1,15 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { SignInPolicy } from "../src/index.js";
-import { CLIENT, emailFirstPolicy, setup, testConfig, tracingStore } from "./helpers.js";
+import {
+  budgetConfig,
+  CLIENT,
+  emailFirstPolicy,
+  otherCode,
+  setup,
+  testConfig,
+  tracingStore,
+} from "./helpers.js";
 import { invitationSetup, newAddress } from "./invitation-helpers.js";
 
 const knownPolicy: SignInPolicy = { ...emailFirstPolicy, signInMailRecipients: "known" };
@@ -151,6 +159,41 @@ describe("mail context", () => {
     });
     expect(unknown.status).toBe("sent");
 
+    expect(t.mail.sent).toHaveLength(sentBefore);
+    expect(t.mail.links).toHaveLength(0);
+  });
+
+  it("a refused send calls no sender: lockout and address budget", async () => {
+    const { maxFailures } = budgetConfig.emailOtp.lockout;
+    const { max } = budgetConfig.emailOtp.addressAttempts;
+    const config = {
+      ...budgetConfig,
+      emailOtp: { ...budgetConfig.emailOtp, maxAttemptsPerCode: 2 * maxFailures },
+    };
+    const t = setup({ config });
+    const email = "person@example.org";
+    const request = (clientKey: string) => {
+      t.clock.advanceSeconds(budgetConfig.emailOtp.resendCooldownSeconds);
+      return t.ik.emailSignIn.requestCode({ email, clientKey, context: newContext() });
+    };
+    // Each client spends its own failure allowance; together they spend the address budget.
+    for (let n = 1; n <= max / maxFailures; n += 1) {
+      const client = `203.0.113.${n}`;
+      const sent = await request(client);
+      if (sent.status !== "sent") throw new Error(sent.status);
+      const wrong = otherCode(t.mail.last()?.code ?? "");
+      for (let i = 0; i < 2 * maxFailures; i += 1) {
+        await t.ik.emailSignIn.verifyCode({ flowId: sent.flowId, code: wrong });
+      }
+      // The client is now locked out.
+      const sentBefore = t.mail.sent.length;
+      expect(await request(client)).toEqual({ status: "locked" });
+      expect(t.mail.sent).toHaveLength(sentBefore);
+    }
+    // A fresh client meets the spent address budget.
+    const sentBefore = t.mail.sent.length;
+    expect(await request("203.0.113.200")).toEqual({ status: "locked" });
+    expect(t.audit.ofType("otp.send_refused").map((e) => e.reason)).toContain("address_budget");
     expect(t.mail.sent).toHaveLength(sentBefore);
     expect(t.mail.links).toHaveLength(0);
   });

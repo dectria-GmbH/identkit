@@ -29,7 +29,19 @@ describe("sessions.requireStepUp options", () => {
   it("error: maxAgeSeconds not an integer from 1 to 3600 throws, before any read", async () => {
     const t = setup();
     const { token } = await t.signIn("person@example.org");
-    for (const maxAgeSeconds of [0, -1, 3601, 1.5, Number.NaN, "60", null]) {
+    for (const maxAgeSeconds of [
+      0,
+      -0,
+      -1,
+      3601,
+      1.5,
+      Number.NaN,
+      Infinity,
+      -Infinity,
+      "60",
+      null,
+      new Number(60),
+    ]) {
       for (const candidate of [token, randomToken()]) {
         await expect(
           t.ik.sessions.requireStepUp(candidate, { maxAgeSeconds } as { maxAgeSeconds: number }),

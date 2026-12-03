@@ -63,6 +63,16 @@ describe("policy privilegedSecondFactor", () => {
     }
   });
 
+  it("a malformed value is never weaker: a privileged account still needs a factor", async () => {
+    for (const value of ["As_Policy", "AS_POLICY", true, null, 0, "none"]) {
+      const t = setup({ policy: emailFirstPolicy, privilegedEmails: [ADMIN] });
+      const { flowId, code } = await t.codeFor(ADMIN);
+      t.policy.current = { ...emailFirstPolicy, privilegedSecondFactor: value } as never;
+      const result = await t.ik.emailSignIn.verifyCode({ flowId, code }).catch((e: unknown) => e);
+      expect(result, String(value)).not.toMatchObject({ status: "signed_in" });
+    }
+  });
+
   it("the value is read per call from a policy function", async () => {
     const t = setup({ policy: emailFirstPolicy, privilegedEmails: [ADMIN] });
     const first = await t.codeFor(ADMIN);
