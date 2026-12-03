@@ -106,7 +106,7 @@ export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskey
   const conditional = useRef<AbortController | null>(null);
   // True while the handler checks a passkey from autofill. A ref, so a click in the same
   // frame, before `verifying` renders, sees it too.
-  const checking = useRef(false);
+  const checking = useRef<AbortController | null>(null);
   const [autofillRun, setAutofillRun] = useState(0);
   /** What the autofill request of run `run` reached. An older run renders as `ended`. */
   const [phase, setPhase] = useState<{ run: number; autofill: PasskeyAutofill } | null>(null);
@@ -155,14 +155,14 @@ export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskey
       const onAssertion = () => {
         // The check runs now: the button must not abort it.
         release();
-        checking.current = true;
+        checking.current = controller;
         setModel((m) => ({ ...m, state: { status: "verifying" } }));
       };
       const result = await passkeyCeremony(client, signal, true, onAssertion, () =>
         setAutofill("listening"),
       );
-      const checked = checking.current;
-      checking.current = false;
+      const checked = checking.current === controller;
+      if (checked) checking.current = null;
       release();
       if (signal.aborted) {
         // Hidden, not unmounted (React Activity): do not leave `verifying` behind.
@@ -186,7 +186,7 @@ export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskey
   const signIn = useCallback(async () => {
     // A running autofill check finishes first; aborting it could lose a sign-in. After a
     // sign-in result the hook is done.
-    if (busy || signedIn || checking.current) return;
+    if (busy || signedIn || checking.current !== null) return;
     await run(async (signal) => {
       // The browser refuses a second request while the autofill request is pending.
       if (conditional.current !== null) {
@@ -222,11 +222,14 @@ export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskey
     });
   }, [busy, signedIn, client, run, settle]);
 
+  // A browser without autofill stays `unavailable`; a new run cannot change that answer.
   const autofill: PasskeyAutofill = !autofillWanted
     ? "off"
-    : !signedIn && !busy && phase?.run === autofillRun
-      ? phase.autofill
-      : "ended";
+    : phase?.autofill === "unavailable"
+      ? "unavailable"
+      : !signedIn && !busy && phase?.run === autofillRun
+        ? phase.autofill
+        : "ended";
 
   return { state: model.state, autofill, error: model.error, retryAfter, signIn };
 }

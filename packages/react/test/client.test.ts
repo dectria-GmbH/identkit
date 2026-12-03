@@ -1,5 +1,5 @@
 import { AUTH_ROUTES } from "@identkit/web/contract";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createAuthClient } from "../src/index.js";
 import { basePolicy, fixture, ORIGIN, secretsOf, type Fixture } from "./harness.js";
 
@@ -170,6 +170,16 @@ describe("client contract", () => {
     expect(() =>
       createAuthClient({ baseUrl: `https://user:pw@${new URL(ORIGIN).host}/api` }),
     ).toThrow(TypeError);
+  });
+
+  it("refuses a page with an opaque origin", () => {
+    vi.stubGlobal("location", { origin: "null" });
+    try {
+      expect(() => createAuthClient()).toThrow(/needs a page with an origin/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(() => createAuthClient()).not.toThrow();
   });
 
   it("refuses a base URL that a URL parser would read as another origin", () => {

@@ -114,7 +114,7 @@ function resolveBaseUrl(baseUrl: string): string {
   if (origin === null) {
     // A page with an opaque origin (a sandboxed frame, file:) has no `__Host-` cookies, and a
     // relative URL there would follow a `<base href>`.
-    if (globalThis.document !== undefined) {
+    if (typeof globalThis.location?.origin === "string") {
       throw new TypeError("createAuthClient needs a page with an origin");
     }
     return trimmed;

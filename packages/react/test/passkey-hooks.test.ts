@@ -224,10 +224,17 @@ describe("usePasskeySignIn", () => {
       },
     });
     installFakeWebAuthn(f.authenticator, { conditional: false });
-    const hook = track(f.page(), () => usePasskeySignIn({ autofill: true }));
+    const page = f.page();
+    const hook = track(page, () => usePasskeySignIn({ autofill: true }));
     await waitFor(() => expect(hook.result.current.autofill).toBe("unavailable"));
 
-    await act(() => hook.result.current.signIn());
+    const held = page.browser.hold(AUTH_ROUTES.passkeySignInOptions);
+    const pressed = start(() => hook.result.current.signIn());
+    await held.reached;
+    expect(hook.result.current.state).toEqual({ status: "waiting" });
+    expect(hook.result.current.autofill).toBe("unavailable");
+    held.release();
+    await act(() => pressed);
     expect(hook.result.current.error?.code).toBe("rate_limited");
     expect(hook.result.current.autofill).toBe("unavailable");
   });

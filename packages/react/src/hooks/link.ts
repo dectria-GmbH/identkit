@@ -29,6 +29,7 @@ const RETRYABLE: ReadonlySet<string> = new Set([
   "network_error",
   "internal_error",
   "unexpected_response",
+  "aborted",
 ]);
 
 interface Model {
