@@ -6,7 +6,10 @@ import { setup } from "./helpers.js";
 const NAME = "__Host-session";
 const options = { cookieName: NAME };
 
-const withCookie = (cookie: string) => new Headers({ cookie });
+/** A header source, because `Headers` refuses characters above U+00FF. */
+const withCookie = (cookie: string) => ({
+  get: (name: string) => (name === "cookie" ? cookie : null),
+});
 
 describe("readSessionToken", () => {
   it("reads the token of the named cookie among others", async () => {
@@ -50,13 +53,39 @@ describe("readSessionToken", () => {
     ).toBe(real);
   });
 
-  it("rule: the first occurrence of the name counts, and a malformed first gives null", () => {
+  it("rule: a name that occurs more than once gives null, whatever the values are", () => {
     const first = randomToken();
     const second = randomToken();
-    expect(readSessionToken(withCookie(`${NAME}=${first}; ${NAME}=${second}`), options)).toBe(
-      first,
-    );
+    expect(readSessionToken(withCookie(`${NAME}=${first}; ${NAME}=${second}`), options)).toBeNull();
+    expect(readSessionToken(withCookie(`${NAME}=${first}; ${NAME}=${first}`), options)).toBeNull();
     expect(readSessionToken(withCookie(`${NAME}=bad; ${NAME}=${second}`), options)).toBeNull();
+    expect(readSessionToken(withCookie(`${NAME}=${first}; ${NAME}=bad`), options)).toBeNull();
+  });
+
+  it("rule: a name or value padded with a Unicode space is not the cookie", () => {
+    const planted = randomToken();
+    const real = randomToken();
+    for (const space of ["\u00a0", "\ufeff", "\u2003", "\u3000"]) {
+      // A look-alike name is another cookie: it neither wins nor blocks the real one.
+      expect(readSessionToken(withCookie(`${space}${NAME}=${planted}`), options)).toBeNull();
+      expect(readSessionToken(withCookie(`${NAME}${space}=${planted}`), options)).toBeNull();
+      expect(
+        readSessionToken(withCookie(`${space}${NAME}=${planted}; ${NAME}=${real}`), options),
+      ).toBe(real);
+      expect(
+        readSessionToken(withCookie(`${NAME}=${real}; ${space}${NAME}=${planted}`), options),
+      ).toBe(real);
+      // A padded value is not token-shaped.
+      expect(readSessionToken(withCookie(`${NAME}=${space}${real}`), options)).toBeNull();
+      expect(readSessionToken(withCookie(`${NAME}=${real}${space}`), options)).toBeNull();
+    }
+    // Space and tab around the pair are still stripped.
+    expect(readSessionToken(withCookie(`\t${NAME}\t=\t${real}\t`), options)).toBe(real);
+  });
+
+  it("answers null if the header source returns no string", () => {
+    expect(readSessionToken({ get: () => undefined as unknown as null }, options)).toBeNull();
+    expect(readSessionToken({ get: () => 7 as unknown as string }, options)).toBeNull();
   });
 
   it("takes any object with get, such as a framework's header map", () => {

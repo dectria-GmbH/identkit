@@ -14,14 +14,19 @@ export interface ReadSessionTokenOptions {
 /** The token characters of RFC 9110, section 5.6.2: what a cookie name may contain. */
 const COOKIE_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
+/** Strips only space and horizontal tab, as RFC 6265bis parsing does; `trim()` strips more. */
+const stripWhitespace = (text: string) => text.replace(/^[ \t]+|[ \t]+$/g, "");
+
 /**
- * The session token from the `Cookie` header, or null if the cookie is missing or its value does
- * not have the shape of a token. It splits the header on `;` only, never on `,`: a comma may be
- * part of another cookie's value, so splitting on it would let that value add a cookie with the
- * session cookie's name. If the name occurs more than once, the first one counts: browsers
- * usually send the cookie with the longest path first (RFC 6265bis, section 5.8.3), and a
- * `__Host-` name has only one per host. It only reads; `sessions.validate` decides whether the
- * token belongs to a live session.
+ * The session token from the `Cookie` header, or null if the cookie is missing, occurs more than
+ * once, or its value does not have the shape of a token. It splits the header on `;` only, never
+ * on `,`: a comma may be part of another cookie's value, so splitting on it would let that value
+ * add a cookie with the session cookie's name. It strips only spaces and tabs around names and
+ * values, so a look-alike name with a Unicode space is another cookie. If the name occurs more
+ * than once, it answers null: a sibling subdomain can plant a second cookie of the same name
+ * (a `__Host-` name stops that), and refusing both lets it block a sign-in but never replace
+ * the token. It only reads; `sessions.validate` decides whether the token belongs to a live
+ * session.
  */
 export function readSessionToken(
   headers: CookieHeaderSource,
@@ -31,13 +36,14 @@ export function readSessionToken(
   if (typeof cookieName !== "string" || !COOKIE_NAME_PATTERN.test(cookieName)) {
     throw new InvalidArgumentError("cookieName must be a cookie name of RFC 9110 token characters");
   }
-  const header = headers.get("cookie");
-  if (header === null) return null;
+  const header: unknown = headers.get("cookie");
+  if (typeof header !== "string") return null;
+  const values: string[] = [];
   for (const pair of header.split(";")) {
     const separator = pair.indexOf("=");
-    if (separator === -1 || pair.slice(0, separator).trim() !== cookieName) continue;
-    const value = pair.slice(separator + 1).trim();
-    return isTokenShaped(value) ? value : null;
+    if (separator === -1 || stripWhitespace(pair.slice(0, separator)) !== cookieName) continue;
+    values.push(stripWhitespace(pair.slice(separator + 1)));
   }
-  return null;
+  const [value] = values;
+  return values.length === 1 && value !== undefined && isTokenShaped(value) ? value : null;
 }
