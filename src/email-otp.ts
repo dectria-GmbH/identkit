@@ -1,5 +1,5 @@
 import { addSeconds, secondsUntil } from "./clock.js";
-import type { Context } from "./context.js";
+import { mailContext, type Context } from "./context.js";
 import { digestsEqual, randomId, randomToken } from "./crypto.js";
 import { normalizeEmail } from "./email.js";
 import { MethodNotAllowedError, NotConfiguredError } from "./errors.js";
@@ -50,12 +50,16 @@ export interface IssueSignInCodeInput {
   email: string;
   clientDigest: string;
   deliver?: Delivery;
+  /** Passed to the sender unchanged. */
+  context?: unknown;
 }
 
 /** A step-up code to issue: bound to the live session. */
 export interface IssueStepUpCodeInput {
   email: string;
   sessionId: string;
+  /** Passed to the sender unchanged. */
+  context?: unknown;
 }
 
 /** A sign-in link to issue: single use, no address lock, the cooldown of the sign-in code. */
@@ -66,6 +70,8 @@ export interface IssueLinkInput {
   ttlSeconds: number;
   /** With the recipient policy `known`. */
   deliver?: Delivery;
+  /** Passed to the sender unchanged. */
+  context?: unknown;
 }
 
 /** No flow id: the link reaches only the mailbox, and no caller can wait for its redeem. */
@@ -232,7 +238,7 @@ export function createOtpEngine(ctx: Context, addressLimit: AddressSendLimit): O
     await ctx.emit(outcome);
   }
 
-  function sendSignInLink(message: { to: string; token: string; expiresInMinutes: number }) {
+  function sendSignInLink(message: Parameters<NonNullable<typeof mail.sendSignInLink>>[0]) {
     if (!mail.sendSignInLink) throw new NotConfiguredError("mail.sendSignInLink");
     return mail.sendSignInLink(message);
   }
@@ -331,8 +337,8 @@ export function createOtpEngine(ctx: Context, addressLimit: AddressSendLimit): O
     return null;
   }
 
-  /** The parts of a code flow; the caller adds purpose, session, client and delivery. */
-  function codeSpec(email: string, addressDigest: string, purpose: CodePurpose) {
+  /** The parts of a code flow; the caller adds session, client and delivery. */
+  function codeSpec(email: string, addressDigest: string, purpose: CodePurpose, context: unknown) {
     return {
       purpose,
       gate: purpose,
@@ -344,7 +350,7 @@ export function createOtpEngine(ctx: Context, addressLimit: AddressSendLimit): O
       newSecret: (mailed: boolean) => (mailed ? randomCode(rules.code) : randomToken()),
       digest: codeDigest,
       send: (_flow: OtpFlowRecord, code: string, expiresInMinutes: number) =>
-        mail.sendCode({ to: email, code, purpose, expiresInMinutes }),
+        mail.sendCode({ to: email, code, purpose, expiresInMinutes, ...mailContext(context) }),
     };
   }
 
@@ -357,7 +363,7 @@ export function createOtpEngine(ctx: Context, addressLimit: AddressSendLimit): O
     if (refused) return refused;
     const issued = await issueFlow(
       {
-        ...codeSpec(email, addressDigest, "sign_in"),
+        ...codeSpec(email, addressDigest, "sign_in", input.context),
         sessionId: null,
         clientDigest: input.clientDigest,
         deliver: input.deliver,
@@ -374,7 +380,7 @@ export function createOtpEngine(ctx: Context, addressLimit: AddressSendLimit): O
     if (refused) return refused;
     const issued = await issueFlow(
       {
-        ...codeSpec(email, addressDigest, "step_up"),
+        ...codeSpec(email, addressDigest, "step_up", input.context),
         sessionId: input.sessionId,
         clientDigest: null,
         deliver: undefined,
@@ -402,7 +408,12 @@ export function createOtpEngine(ctx: Context, addressLimit: AddressSendLimit): O
         newSecret: () => randomToken(),
         digest: (base, secret) => signInLinkDigest(ctx, { id: base.id, addressDigest, secret }),
         send: (flow, secret, expiresInMinutes) =>
-          sendSignInLink({ to: email, token: `${flow.id}.${secret}`, expiresInMinutes }),
+          sendSignInLink({
+            to: email,
+            token: `${flow.id}.${secret}`,
+            expiresInMinutes,
+            ...mailContext(input.context),
+          }),
       },
       clock.now(),
     );

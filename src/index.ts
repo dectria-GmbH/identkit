@@ -87,6 +87,11 @@ export {
   SessionsNotRevokedError,
 } from "./errors.js";
 export { NodeCryptoUnavailableError } from "./node-crypto.js";
+export {
+  readSessionToken,
+  type CookieHeaderSource,
+  type ReadSessionTokenOptions,
+} from "./session-cookie.js";
 export { normalizeEmail, InvalidEmailError } from "./email.js";
 export type { RequestCodeResult, MailLimited, CodeFailure } from "./email-otp.js";
 export type { CodeFormat } from "./otp-code.js";
@@ -132,6 +137,7 @@ export type {
   SessionView,
   IssuedSession,
   StepUpCheck,
+  StepUpRequirement,
   AllSessionsRevokedEvent,
   AllSessionsRevokedHook,
 } from "./sessions.js";

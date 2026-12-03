@@ -61,17 +61,27 @@ export interface EmailSignIn {
    * result is the same for every address. `clientKey` (required, 1 to 256 characters, else
    * `InvalidArgumentError`) identifies the caller, for example the client IP: the send limit,
    * the cooldown, the code lockout and the supersede of an earlier code apply per client.
-   * Throws `MethodNotAllowedError` if the policy does not allow e-mail codes.
+   * Throws `MethodNotAllowedError` if the policy does not allow e-mail codes. `context` goes to
+   * `mail.sendCode` unchanged (see `MailSender`).
    */
-  requestCode(input: { email: string; clientKey: string }): Promise<RequestSignInCodeResult>;
+  requestCode(input: {
+    email: string;
+    clientKey: string;
+    context?: unknown;
+  }): Promise<RequestSignInCodeResult>;
   /** Verifies the code of a flow. A code works once, only for the flow that requested it. */
   verifyCode(input: { flowId: string; code: string }): Promise<EmailSignInResult>;
   /**
    * Sends a single-use sign-in link: the same recipient rule, cooldown and client limit as a
    * code (one sign-in mail per address, client and cooldown, code or link). Returns no token
-   * and no flow id. Throws `NotConfiguredError` without the option `signInLinks`.
+   * and no flow id. Throws `NotConfiguredError` without the option `signInLinks`. `context` goes
+   * to `mail.sendSignInLink` unchanged.
    */
-  requestLink(input: { email: string; clientKey: string }): Promise<RequestSignInLinkResult>;
+  requestLink(input: {
+    email: string;
+    clientKey: string;
+    context?: unknown;
+  }): Promise<RequestSignInLinkResult>;
   /**
    * Read only: whether the link can be redeemed, and its address, for a page that asks "Sign
    * in as ...?". Never consumes and never writes. Without `email_otp` in the policy it throws
@@ -188,6 +198,7 @@ export function createEmailSignIn(
         email,
         clientDigest: await hasher.digest("otp-client-key", clientKey),
         ...(policy.signInMailRecipients === "known" ? { deliver: toKnownRecipients } : {}),
+        context: input.context,
       });
     },
 
@@ -212,6 +223,7 @@ export function createEmailSignIn(
         clientDigest: await hasher.digest("otp-client-key", clientKey),
         ttlSeconds,
         ...(policy.signInMailRecipients === "known" ? { deliver: toKnownRecipients } : {}),
+        context: input.context,
       });
     },
 

@@ -140,6 +140,7 @@ export interface SentCode {
   code: string;
   purpose: string;
   expiresInMinutes: number;
+  context?: unknown;
 }
 
 export interface SentInvitation {
@@ -147,12 +148,14 @@ export interface SentInvitation {
   token: string;
   invitation: InvitationView;
   expiresAt: Date;
+  context?: unknown;
 }
 
 export interface SentSignInLink {
   to: string;
   token: string;
   expiresInMinutes: number;
+  context?: unknown;
 }
 
 export interface RecordingMailSender extends MailSender {

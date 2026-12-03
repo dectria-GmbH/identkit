@@ -6,7 +6,7 @@
  * Each run creates its own schema and drops it at the end.
  */
 import { randomBytes } from "node:crypto";
-import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Kysely, PostgresDialect, sql } from "kysely";
@@ -331,6 +331,74 @@ describe.skipIf(!url)("postgresql", () => {
       await admin.query(`DROP SCHEMA ${upgradeSchema} CASCADE`);
       await admin.end();
       await rm(earlier, { recursive: true, force: true });
+    }
+  });
+
+  it("migrations: every object lands in the first search_path schema, none in public", async () => {
+    if (!url) throw new Error("no DATABASE_URL");
+    const target = `identkit_path_${tag()}`;
+    const admin = new pg.Client({ connectionString: url });
+    await admin.connect();
+    await admin.query(`CREATE SCHEMA ${target}`);
+    // public is on the path too: an unqualified CREATE must still land in the first schema.
+    const pathDb = new Kysely<IdentkitDatabase>({
+      dialect: new PostgresDialect({
+        pool: new pg.Pool({
+          connectionString: url,
+          max: 2,
+          options: `-c search_path=${target},public`,
+        }),
+      }),
+    });
+    const objectsIn = async (namespace: string) =>
+      (
+        await admin.query<{ relname: string }>(
+          `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = $1 AND c.relname LIKE 'identkit%' ORDER BY c.relname`,
+          [namespace],
+        )
+      ).rows.map((row) => row.relname);
+    try {
+      const publicBefore = await objectsIn("public");
+      await migrateIdentkit(pathDb);
+      expect(await objectsIn("public")).toEqual(publicBefore);
+
+      const created = new Set(["identkit_migrations"]);
+      for (const name of (await readdir(MIGRATIONS_DIR)).filter((n) => n.endsWith(".sql"))) {
+        const text = await readFile(join(MIGRATIONS_DIR, name), "utf8");
+        for (const match of text.matchAll(/CREATE TABLE (?:IF NOT EXISTS )?(identkit_\w+)/g)) {
+          created.add(match[1] ?? "");
+        }
+      }
+      const { rows } = await admin.query<{ table_name: string }>(
+        `SELECT table_name FROM information_schema.tables WHERE table_schema = $1`,
+        [target],
+      );
+      expect(new Set(rows.map((row) => row.table_name))).toEqual(created);
+      expect(created.size).toBeGreaterThan(20);
+
+      // The store reads and writes the same schema.
+      const pathStore = createPostgresStore(pathDb);
+      const id = `path-${tag()}`;
+      await pathStore.accounts.insert({
+        id,
+        email: `${id}@example.org`,
+        webauthnUserId: `${id}-wu`,
+        status: "active",
+        createdAt: new Date("2030-01-01T00:00:00.000Z"),
+        personKeyDigest: null,
+        assuranceLevel: null,
+        identityVerifiedAt: null,
+      });
+      const { rows: stored } = await admin.query(
+        `SELECT id FROM ${target}.identkit_accounts WHERE id = $1`,
+        [id],
+      );
+      expect(stored).toHaveLength(1);
+    } finally {
+      await pathDb.destroy();
+      await admin.query(`DROP SCHEMA ${target} CASCADE`);
+      await admin.end();
     }
   });
 

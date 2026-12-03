@@ -24,7 +24,7 @@ export type FirstFactorResult =
 /**
  * Completes a sign-in after a first factor (an e-mail code or an external provider): a full
  * session, or a pending one if a second factor is due by the policy or because the account is
- * privileged.
+ * privileged (with `privilegedSecondFactor` `required`, the default).
  */
 export async function completeFirstFactor(
   ctx: Context,
@@ -40,9 +40,12 @@ export async function completeFirstFactor(
   const { store, clock } = ctx;
   const { account, policy, method } = input;
 
-  // The consumer decides who is privileged; a privileged account always needs a second
-  // factor, whatever the policy says.
-  const privileged = await ctx.isPrivilegedAccount(toAccountView(account));
+  // The consumer decides who is privileged; a privileged account needs a second factor,
+  // whatever `secondFactor` says, unless the policy lets it follow `secondFactor`. The hook is
+  // not asked then: its answer would change nothing.
+  const privileged =
+    policy.privilegedSecondFactor !== "as_policy" &&
+    (await ctx.isPrivilegedAccount(toAccountView(account)));
 
   /** Null if no second factor is due; else the methods that can complete the sign-in. */
   const secondFactorDue = async (): Promise<SecondFactorMethod[] | null> => {

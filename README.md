@@ -96,12 +96,12 @@ const session = await identkit.sessions.validate(tokenFromCookie);
 
 `createIdentkit(options)` returns these services:
 
-- `emailSignIn`: `requestCode({ email, clientKey })`, `verifyCode({ flowId, code })`,
-  `requestLink({ email, clientKey })`, `inspectLink(token)`, `redeemLink({ token })`,
+- `emailSignIn`: `requestCode({ email, clientKey, context? })`, `verifyCode({ flowId, code })`,
+  `requestLink({ email, clientKey, context? })`, `inspectLink(token)`, `redeemLink({ token })`,
   `purge({ limit? })`. See "How the rules work" and "Sign-in links".
-- `invitations`: `create({ email, displayName?, ref?, limitKey? })`, `inspect(token)`,
+- `invitations`: `create({ email, displayName?, ref?, limitKey?, context? })`, `inspect(token)`,
   `accept({ token })`, `acceptForSession({ sessionToken, token })`,
-  `resend(invitationId, { limitKey? })`, `revoke(invitationId)`, `get(invitationId)`,
+  `resend(invitationId, { limitKey?, context? })`, `revoke(invitationId)`, `get(invitationId)`,
   `list({ ref?, email?, includeEnded?, limit? })`, `purge({ limit? })`. See "Invitations".
 - `sendLimits`: `purge({ limit? })`. See "Send limits".
 - `passkeys`: `startRegistration(grant)`, `finishRegistration(grant, response)`,
@@ -111,11 +111,12 @@ const session = await identkit.sessions.validate(tokenFromCookie);
 - `totp`: `startEnrolment(sessionToken)`, `confirmEnrolment(sessionToken, { factorId, code })`,
   `verifySecondFactor(pendingToken, { code })`, `get(accountId)`, `remove(sessionToken)`,
   `revoke(accountId)` (also deletes pending enrolments), `reseal(accountId)`.
-- `stepUp`: `requestEmailCode(sessionToken)`, `verifyEmailCode(sessionToken, { flowId, code })`,
-  `startPasskey(sessionToken)`, `finishPasskey(sessionToken, response)`,
-  `verifyTotp(sessionToken, { code })`.
-- `sessions`: `validate(token)`, `requireStepUp(token, { methods })`, `rotate(token)`,
-  `revoke(token)`, `revokeById(id)`, `revokeAll(accountId, { exceptSessionId })`.
+- `stepUp`: `requestEmailCode(sessionToken, { context? })`,
+  `verifyEmailCode(sessionToken, { flowId, code })`, `startPasskey(sessionToken)`,
+  `finishPasskey(sessionToken, response)`, `verifyTotp(sessionToken, { code })`.
+- `sessions`: `validate(token)`, `requireStepUp(token, { methods?, maxAgeSeconds? })`,
+  `rotate(token)`, `revoke(token)`, `revokeById(id)`, `revokeAll(accountId, { exceptSessionId })`.
+  See "Step-up per request".
 - `approvals`: `start({ sessionToken, payloadHash, levels? })`,
   `verify({ sessionToken, payloadHash, levels?, response })` or
   `verify({ sessionToken, payloadHash, levels?, approvalId, code })`.
@@ -166,7 +167,8 @@ Standalone functions: `checkApprovalEvidence({ evidence, verifier | hasher })`, 
 `approvalChallengeAsync(nonce, payloadHash, accountId)`, `normalizeEmail(input)`, `parseConfig(input)`,
 `createAesGcmSealer({ keys, activeKeyId })`, `applyThrottle(state, at, rule)`, `lockDuration(rule, lockCount)` and the type `ThrottleState` (for custom stores),
 `microsoftProvider(options)`, `googleProvider(options)`, `oidcProvider(options)`,
-`createJwksCache()`, `parseBearerToken(header)`, `apiTokenOptionsSchema`, `oauthOptionsSchema`,
+`createJwksCache()`, `parseBearerToken(header)`, `readSessionToken(headers, { cookieName })`
+(see "Cookies"), `apiTokenOptionsSchema`, `oauthOptionsSchema`,
 `createWebCryptoJwtSigner(options)`, `jwtOptionsSchema`, `deviceOptionsSchema`,
 `agentOptionsSchema`, `sendLimitOptionsSchema`, `signInLinkOptionsSchema`,
 `invitationOptionsSchema`,
@@ -218,7 +220,8 @@ Passkey options and responses use the WebAuthn JSON forms, so a browser can pass
 The operator chooses the methods. identkit enforces the policy on every call; it does not store
 the policy or decide who may change it. Pass a function to apply policy changes at once.
 
-Every field is required, except `signInMailRecipients`, whose default is `any`.
+Every field is required, except `signInMailRecipients`, whose default is `any`, and
+`privilegedSecondFactor`, whose default is `required`.
 
 | Field                        | Values                                         | Effect                                                                                                                                                                                     |
 | ---------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -229,6 +232,7 @@ Every field is required, except `signInMailRecipients`, whose default is `any`.
 | `approvalEvidenceLevels`     | `signature`, `code-confirmation` (one or both) | Approval evidence levels accepted, exactly as listed. `["signature"]` refuses code confirmations; a code-only list refuses signatures. A call can narrow it with `levels`, never widen it. |
 | `createAccountOnFirstSignIn` | `true`, `false`                                | If false, an e-mail sign-in for an address without an account fails like a wrong code, unless the address has an open invitation.                                                          |
 | `signInMailRecipients`       | `any`, `known`                                 | `any` (default): a sign-in code or link goes to every valid address. `known`: only to an active account or to an invited address without one. The answer is the same.                      |
+| `privilegedSecondFactor`     | `required`, `as_policy`                        | `required` (default): a privileged account always needs a second factor. `as_policy`: a privileged account follows `secondFactor` and `secondFactorMethods` like any other account.        |
 
 Recipients of sign-in codes and links:
 
@@ -255,12 +259,19 @@ Second factor after an e-mail code:
   none, the e-mail code yields no session: `second_factor_unavailable` with reason
   `enrolment_required`. Onboard such accounts with a passkey enrollment token, or enrol the
   factor before you mark the account privileged. If the hook throws, the sign-in fails.
-- With `if_enrolled` (or a privileged account), every enrolled factor counts, also one that
-  `secondFactorMethods` does not allow. If the account has factors but none is allowed, the
-  answer is `second_factor_unavailable` with reason `method_not_allowed`, not a session from the
-  code alone. So a change of `secondFactorMethods` cannot lower the sign-in of an account below
-  its factors. A change of `secondFactor` to `none` does: non-privileged accounts then sign in
-  with the e-mail code alone, whatever factors they have.
+- `privilegedSecondFactor: "as_policy"` turns the rule above off: a privileged account then
+  follows `secondFactor` and `secondFactorMethods` like any other account. With
+  `secondFactor: "none"`, it signs in with the e-mail code alone. identkit does not call
+  `isPrivilegedAccount` at sign-in while this value is set. The value applies to e-mail codes,
+  sign-in links, invitation accepts and external providers. Use it when operators sign in by
+  e-mail code, and protect sensitive actions with a fresh step-up instead (see below and "Step-up
+  per request" under "How the rules work").
+- With `if_enrolled` (or a privileged account under `required`), every enrolled factor counts,
+  also one that `secondFactorMethods` does not allow. If the account has factors but none is
+  allowed, the answer is `second_factor_unavailable` with reason `method_not_allowed`, not a
+  session from the code alone. So a change of `secondFactorMethods` cannot lower the sign-in of
+  an account below its factors. A change of `secondFactor` to `none` does: non-privileged
+  accounts then sign in with the e-mail code alone, whatever factors they have.
 - A TOTP factor counts at sign-in even if the policy names TOTP only through
   `approvalEvidenceLevels`. With `if_enrolled` and no `totp` in `secondFactorMethods`, such an
   account gets `method_not_allowed`; list `totp` in `secondFactorMethods` if you let accounts
@@ -270,8 +281,10 @@ Second factor after an e-mail code:
 
 OWASP ASVS 5.0.0 requirement 6.3.6 (Level 3) says e-mail is not used as an authentication
 mechanism, and NIST SP 800-63B-4 does not accept e-mail as an out-of-band authenticator. An
-e-mail code is a proof of control of the address. For sensitive actions, require a passkey
-step-up: `sessions.requireStepUp(token, { methods: ["passkey"] })`.
+e-mail code is a proof of control of the address, not an authenticator. With
+`privilegedSecondFactor: "as_policy"`, a privileged account can hold a session from the e-mail
+code alone. For sensitive actions, require a fresh step-up, for example by passkey:
+`sessions.requireStepUp(token, { methods: ["passkey"] })`.
 
 ## Configuration
 
@@ -294,7 +307,7 @@ confirmed by a standard or an owner decision; choose your own from your risk ana
 | `emailOtp.lockout.maxLockSeconds`         | 86400                               | 60 to 30 days, at least `lockSeconds`                                         | Assumption                                                                                                                                                                |
 | `emailOtp.addressAttempts.max`            | 20                                  | 1 to 1000, above the most checks `lockout` lets one client make in the window | Code checks per address and purpose and window, from every client. Assumption, see "Guess odds"                                                                           |
 | `emailOtp.addressAttempts.windowSeconds`  | 86400                               | 3600 to 86400                                                                 | Assumption                                                                                                                                                                |
-| `sessions.idleTimeoutSeconds`             | 900                                 | 60 to 86400                                                                   | Assumption (ASVS 7.3.1 asks for a documented inactivity timeout, no value)                                                                                                |
+| `sessions.idleTimeoutSeconds`             | 900                                 | 60 to 604800 (7 days)                                                         | Assumption (ASVS 7.3.1 asks for a documented inactivity timeout, no value)                                                                                                |
 | `sessions.absoluteTimeoutSeconds`         | 43200                               | 60 to 30 days, at least the idle timeout                                      | Assumption (ASVS 7.3.2 asks for a documented maximum lifetime, no value)                                                                                                  |
 | `sessions.pendingTimeoutSeconds`          | 300                                 | 30 to 3600                                                                    | Assumption                                                                                                                                                                |
 | `stepUp.validitySeconds`                  | 300                                 | 30 to 3600                                                                    | Assumption                                                                                                                                                                |
@@ -477,7 +490,8 @@ E-mail codes:
 - A success resets only the counts of its own client key and leaves the address count, so wrong
   codes from another client cannot show whether the owner signed in.
 - Sign-in mails are also capped per address (see "Send limits").
-- The mail sender receives only the recipient, the code, the purpose and the lifetime.
+- The mail sender receives only the recipient, the code, the purpose, the lifetime and the
+  caller's `context` (see "Mail context").
 
 Guess odds: assume an attacker who knows the addresses and has unlimited networks. With
 `addressAttempts` 20 per day, an address gets at most 7,300 guesses a year, whatever the owner
@@ -502,9 +516,9 @@ Sessions:
   factor, every step-up, and `rotate`.
 - A fresh sign-in counts as a step-up by the method used.
 - A session waiting for its second factor is not a session: `validate` returns null for it.
-- No idle end: set `idleTimeoutSeconds` equal to `absoluteTimeoutSeconds` (both at most 86400).
-  The idle end then never comes before the absolute one, so a session lasts exactly the absolute
-  time, used or not. A test checks this with 43200 seconds.
+- No idle end: set `idleTimeoutSeconds` equal to `absoluteTimeoutSeconds` (both at most 604800,
+  7 days). The idle end then never comes before the absolute one, so a session lasts exactly the
+  absolute time, used or not. A test checks this with 43200 seconds.
 - The option `onAllSessionsRevoked(event)` is called after every `sessions.revokeAll`, also when
   `accounts.disable`, a passkey change, a TOTP change or `oidc.removeLink` calls it, and also
   when no session was live. It does not cover personal API tokens or OAuth grants:
@@ -561,6 +575,48 @@ Sessions:
   the sink refuses `totp.enrolled` or `passkey.registered`, and the sink's error goes up. On a
   rollback the sink's error goes up as the `cause` of `OperationRolledBackError`, unless an
   earlier error came first.
+
+Step-up per request:
+
+- `sessions.requireStepUp(token, { methods?, maxAgeSeconds? })` answers `{ ok: true, session }`
+  or `{ ok: false, reason }` with `no_session` or `step_up_required`. Call it before every
+  sensitive action.
+- `methods` narrows the policy's `stepUpMethods` for this call; it never widens them. You can
+  choose it per request, for example from a setting of the tenant.
+- `maxAgeSeconds` can only shorten `stepUp.validitySeconds`: the smaller of the two applies. It
+  must be an integer from 1 to 3600, else the call throws `InvalidArgumentError` before it reads
+  the session. Use it for an action that needs a very recent proof.
+- If the call requires `passkey` and the account has no passkey, the answer is
+  `step_up_required`, as for any missing step-up. `stepUp.startPasskey` answers `no_passkey` for
+  such an account, so your step-up page can tell the cases apart. The enrolment then has three
+  steps: a fresh step-up by another method (for example `stepUp.requestEmailCode` and
+  `stepUp.verifyEmailCode`), the passkey registration with the new session token
+  (`passkeys.startRegistration`, `passkeys.finishRegistration`), and a passkey step-up
+  (`stepUp.startPasskey`, `stepUp.finishPasskey`). A test runs this sequence.
+
+```ts
+// tenantMethod: "passkey", "totp" or "email_otp", from your tenant settings.
+const checked = await ik.sessions.requireStepUp(sessionToken, {
+  methods: [tenantMethod],
+  maxAgeSeconds: 120,
+});
+if (!checked.ok) return askForStepUp(checked.reason); // your step-up page
+```
+
+Mail context:
+
+- `emailSignIn.requestCode`, `emailSignIn.requestLink`, `stepUp.requestEmailCode`,
+  `invitations.create` and `invitations.resend` take an optional `context`. identkit passes it
+  unchanged, as the same reference, to `mail.sendCode`, `sendSignInLink` or `sendInvitation`, as
+  the field `context` of the message. Use it to pick the template, the language or the sender
+  address, for example by tenant.
+- identkit never reads, stores, logs or audits `context`. A message gets no `context` field if
+  the call passed none.
+- With `mail.defer`, the deferred task sends the same message, `context` included. This holds
+  for sign-in codes and sign-in links under `signInMailRecipients: "known"`. With `any`, and for
+  step-up codes and invitations, identkit sends at once and does not defer.
+- If identkit sends no mail (a cooldown, a send limit, a lock, or an address that the recipient
+  policy `known` leaves out), it calls no sender, and `context` goes nowhere.
 
 Passkeys:
 
@@ -2476,9 +2532,25 @@ compiling.
 
 identkit returns tokens; your HTTP layer stores them. Recommendations:
 
-- Name the session cookie with the `__Host-` prefix: `Secure`, `Path=/`, no `Domain`.
+- Name the session cookie with the `__Host-` prefix, for example `__Host-session`, and set
+  `Secure`, `Path=/` and no `Domain`. Browsers store a `__Host-` cookie only with these
+  attributes and only from the host itself, so a sibling subdomain cannot set or overwrite it
+  (RFC 6265bis, section "Cookie Name Prefixes").
 - Set `HttpOnly` and `SameSite=Lax` (or `Strict` if your flows allow it).
 - Do not set `Max-Age` beyond the absolute timeout. A session cookie without `Max-Age` is fine.
+- Read the cookie with `readSessionToken(request.headers, { cookieName: "__Host-session" })`.
+  It returns the token or null, and `sessions.validate` decides. It splits the `Cookie` header on
+  `;` only: a comma can be part of another cookie's value, so splitting on it would let that
+  value add a cookie with your name. It strips only spaces and tabs around names and values, so
+  a look-alike name with a Unicode space is another cookie. If the name occurs more than once,
+  it returns null: a sibling subdomain can plant a second cookie of the same name, and refusing
+  both lets it block a sign-in but never replace the token. A `__Host-` name stops the planting.
+  A cookie name outside the RFC 9110 token characters throws `InvalidArgumentError`. If your
+  server joins several `Cookie` header lines with `, ` instead of `; `, the helper misreads the
+  header: at each join, the last cookie of the earlier line and the first cookie of the next line
+  merge into one pair, so both are lost (`a=1; s=T` and `c=3; d=4` give `a=1; s=T, c=3; d=4`,
+  read as name `s` with value `T, c=3`, so `s` fails the token check and `c` is not found).
+  HTTP/2 servers join the lines with `; ` (RFC 9113, section 8.2.3).
 - Store the pending token of a second-factor sign-in and the `flowId` of a code request in
   separate short-lived cookies with the same attributes.
 - After a rotation, replace the cookie with the new token in the same response.
@@ -2491,6 +2563,20 @@ identkit returns tokens; your HTTP layer stores them. Recommendations:
 `createPostgresStore(db)` takes a Kysely instance with a PostgreSQL dialect. Apply the plain SQL
 migrations in `migrations/` first, with `migrateIdentkit(db)` or with your own migration tool.
 Use a database role for migrations that differs from the runtime role.
+
+Schema: no migration and no store query names a schema. Every table, index and query uses the
+first schema of the connection's `search_path`, so you can keep identkit in its own schema, for
+example with `options: "-c search_path=identkit"` on the pool. Set the same `search_path` for the
+migration role and the runtime role. The migration role needs `USAGE` and `CREATE` on that
+schema (`CREATE` to add tables, `USAGE` to find them again); the migrations create no schema,
+role or extension and grant nothing. The runtime role needs `USAGE` on the schema and `SELECT`,
+`INSERT`, `UPDATE` and `DELETE` on the tables. PostgreSQL creates objects in the first schema of
+`search_path` that exists. If the schema does not exist and `public` follows, the migrations
+land in `public` without an error: create the schema first and leave `public` out of the role's
+`search_path`, or check `SELECT current_schema()` before you migrate. Tests check this: a scan of the migrations and the
+PostgreSQL store for schema names and such statements, and a PostgreSQL test that migrates a
+schema with `public` second on the path and finds every table in that schema and none in
+`public`.
 
 identkit does not delete expired rows, except through its purge calls (see "Operator duties").
 Remove expired challenges and sessions, pending
@@ -2905,6 +2991,29 @@ identkit leaves these to the consumer:
   Decide whether a sign-out everywhere ends agents, and call `agents.revokeAll` there if it
   should. Apply the migration (PostgreSQL 0008, D1 0006) before you deploy.
 
+## Upgrade to 0.7.0
+
+0.7.0 has no breaking change: configuration, policies, results, the store contract, the audit
+types and the migrations stay as in 0.6.0. It adds options for operator consoles with long
+sessions:
+
+1. Configuration: `sessions.idleTimeoutSeconds` accepts 60 to 604800 (7 days), up from 86400
+   in 0.6.0. The absolute timeout keeps its bounds and must still be at least the idle timeout.
+2. Policy: `privilegedSecondFactor` (`required`, the default, or `as_policy`). With `as_policy`,
+   a privileged account follows `secondFactor` and `secondFactorMethods` like any other account,
+   and identkit does not call `isPrivilegedAccount` at sign-in. Ask for a fresh step-up for
+   sensitive actions (see "Step-up per request").
+3. `sessions.requireStepUp(token, { methods?, maxAgeSeconds? })`: `maxAgeSeconds` (1 to 3600)
+   shortens the step-up window for one call; it never lengthens `stepUp.validitySeconds`.
+4. Mail: `emailSignIn.requestCode`, `emailSignIn.requestLink`, `stepUp.requestEmailCode`,
+   `invitations.create` and `invitations.resend` take an optional `context`, which the mail
+   sender receives unchanged (see "Mail context"). A sender that ignores the field needs no
+   change.
+5. `readSessionToken(headers, { cookieName })` reads the session token from the `Cookie` header
+   (see "Cookies").
+6. Documentation: the PostgreSQL store and migrations follow the connection's `search_path`, and
+   the migration role needs `USAGE` and `CREATE` on that schema (see "Storage").
+
 ## Upgrade to 0.6.0
 
 0.6.0 hardens e-mail code sign-in against an attacker who locks an address or guesses from many
@@ -3008,7 +3117,8 @@ After a change in `migrations-d1/`, run `pnpm generate:d1-migrations`. A test fa
 - A built-in job that reseals every TOTP secret after a key change; call `totp.reseal` per
   account.
 - A rule that requires a second factor at step-up for privileged accounts: the hook applies to
-  sign-in after an e-mail code only.
+  sign-in only (e-mail code, sign-in link, invitation accept and external provider), never at
+  step-up.
 - A deployment-wide limit on sign-in mails. A limit that refuses locks out every user once it is
   full; a limit that drops mails silently tells an attacker who counts the mails to their own
   account which addresses can receive one. Your mail provider's quota is the cost ceiling.

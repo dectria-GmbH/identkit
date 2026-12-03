@@ -20,9 +20,13 @@ export type StepUpResult =
   | CodeFailure;
 
 export interface StepUp {
-  /** Sends a step-up code to the address of the session's account. */
+  /**
+   * Sends a step-up code to the address of the session's account. `context` goes to
+   * `mail.sendCode` unchanged (see `MailSender`).
+   */
   requestEmailCode(
     sessionToken: string,
+    options?: { context?: unknown },
   ): Promise<RequestCodeResult | { status: "denied"; reason: "no_session" }>;
   /** Verifies a step-up code. On success the session gets a new token. */
   verifyEmailCode(
@@ -64,7 +68,7 @@ export function createStepUp(
   };
 
   return {
-    async requestEmailCode(sessionToken) {
+    async requestEmailCode(sessionToken, options) {
       assertMethodAllowed((await ctx.getPolicy()).stepUpMethods, "email_otp");
       const loaded = await internals.load(sessionToken, "complete");
       if (!loaded) return { status: "denied", reason: "no_session" };
@@ -74,6 +78,7 @@ export function createStepUp(
       return otp.issueStepUpCode({
         email: account.email,
         sessionId: loaded.record.id,
+        context: options?.context,
       });
     },
 
