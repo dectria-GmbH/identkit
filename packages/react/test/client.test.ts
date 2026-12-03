@@ -190,9 +190,52 @@ describe("client contract", () => {
       "/\n/other.example/api",
       "/api/auth?next=x",
       "/api/auth#x",
+      `blob:${ORIGIN}/api`,
+      `data:text/plain,${ORIGIN}/api`,
     ]) {
       expect(() => createAuthClient({ baseUrl }), baseUrl).toThrow(TypeError);
     }
+  });
+
+  it("answers unexpected_response when a mail request answers with the other mail", async () => {
+    const answer = (status: string) =>
+      createAuthClient({
+        fetch: () =>
+          Promise.resolve(
+            Response.json({
+              status,
+              expiresAt: "2030-01-01T00:10:00.000Z",
+              resendAfter: "2030-01-01T00:00:30.000Z",
+            }),
+          ),
+      });
+    const unexpected = { ok: false, error: { code: "unexpected_response", status: 200 } };
+    expect(await answer("link_sent").emailRequest({ email: EMAIL })).toEqual(unexpected);
+    expect(await answer("link_sent").stepUpEmailRequest()).toEqual(unexpected);
+    expect(await answer("code_sent").linkRequest({ email: EMAIL })).toEqual(unexpected);
+    expect((await answer("code_sent").emailRequest({ email: EMAIL })).ok).toBe(true);
+    expect((await answer("link_sent").linkRequest({ email: EMAIL })).ok).toBe(true);
+  });
+
+  it("puts a time of the handler on the page clock by the Date header", async () => {
+    const server = Date.parse("2030-01-01T00:00:00.000Z");
+    let date: string | null = new Date(server).toUTCString();
+    const client = createAuthClient({
+      fetch: () =>
+        Promise.resolve(
+          Response.json({ status: "signed_out" }, { headers: date === null ? {} : { date } }),
+        ),
+      now: () => server + 60_000,
+    });
+    // Before any answer the offset is 0.
+    expect(client.clientTime("2030-01-01T00:00:30.000Z")).toBe(server + 30_000);
+    await client.session();
+    expect(client.clientTime("2030-01-01T00:00:30.000Z")).toBe(server + 90_000);
+    expect(client.clientTime("not a time")).toBeNull();
+    // An answer without the header keeps the last offset.
+    date = null;
+    await client.session();
+    expect(client.clientTime("2030-01-01T00:00:30.000Z")).toBe(server + 90_000);
   });
 
   it("drops fields that the contract does not name, such as a token", async () => {

@@ -35,6 +35,9 @@ import {
 } from "./parse.js";
 import type { AuthResult } from "./types.js";
 
+const readCodeSent = readMailSent("code_sent");
+const readLinkSent = readMailSent("link_sent");
+
 export interface CallOptions {
   /** Aborts the request. The call then answers `{ ok: false, error: { code: "aborted" } }`. */
   signal?: AbortSignal;
@@ -50,6 +53,13 @@ type EmptyCall<Response> = (options?: CallOptions) => Promise<AuthResult<Respons
 export interface AuthClient {
   /** The clock of the hooks for cooldowns, in milliseconds since the epoch. */
   readonly now: () => number;
+  /**
+   * A time of the handler (an ISO string) on the clock of `now`, or null if it does not
+   * parse. The `Date` header of the last answer gives the offset between the two clocks, so
+   * a page clock that is off does not shorten or lengthen a cooldown. Without the header the
+   * offset is 0.
+   */
+  readonly clientTime: (iso: string) => number | null;
   session: EmptyCall<SessionResponse>;
   emailRequest: Call<EmailRequestBody, MailSentResponse>;
   emailVerify: Call<CodeBody, SignInResponse>;
@@ -120,6 +130,11 @@ function resolveBaseUrl(baseUrl: string): string {
     return trimmed;
   }
   const url = new URL(trimmed === "" ? "/" : trimmed, origin);
+  // `blob:https://host/x` has the origin of the page but sends to the host `hostx`.
+  const web = url.protocol === "https:" || url.protocol === "http:";
+  if (!web || !url.pathname.startsWith("/")) {
+    throw new TypeError("baseUrl must be a path or an http(s) URL on the origin of the page");
+  }
   if (url.origin !== origin || url.username !== "" || url.password !== "") {
     throw new TypeError("baseUrl must be a path or a URL on the origin of the page");
   }
@@ -143,6 +158,19 @@ export function createAuthClient(options: AuthClientOptions = {}): AuthClient {
   const base = resolveBaseUrl(options.baseUrl ?? "/api/auth");
   const doFetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
   const now = options.now ?? (() => Date.now());
+  // Page clock minus handler clock, in milliseconds, from the `Date` header of the last answer.
+  let offset = 0;
+
+  function readOffset(response: Response): void {
+    const date = response.headers.get("date");
+    const server = date === null ? Number.NaN : Date.parse(date);
+    if (!Number.isNaN(server)) offset = now() - server;
+  }
+
+  function clientTime(iso: string): number | null {
+    const time = Date.parse(iso);
+    return Number.isNaN(time) ? null : time + offset;
+  }
 
   async function send<T>(
     path: string,
@@ -162,6 +190,7 @@ export function createAuthClient(options: AuthClientOptions = {}): AuthClient {
     } catch (error) {
       return { ok: false, error: { code: isAbort(error, signal) ? "aborted" : "network_error" } };
     }
+    readOffset(response);
     let json: unknown = null;
     try {
       json = await response.json();
@@ -203,13 +232,14 @@ export function createAuthClient(options: AuthClientOptions = {}): AuthClient {
 
   return {
     now,
+    clientTime,
     session: (call) => send(AUTH_ROUTES.session, { method: "GET" }, readSession, call?.signal),
     emailRequest: (body, call) =>
-      post(AUTH_ROUTES.emailRequest, { email: body.email }, readMailSent, call),
+      post(AUTH_ROUTES.emailRequest, { email: body.email }, readCodeSent, call),
     emailVerify: (body, call) =>
       post(AUTH_ROUTES.emailVerify, { code: body.code }, readSignIn, call),
     linkRequest: (body, call) =>
-      post(AUTH_ROUTES.linkRequest, { email: body.email }, readMailSent, call),
+      post(AUTH_ROUTES.linkRequest, { email: body.email }, readLinkSent, call),
     linkInspect: (body, call) =>
       post(AUTH_ROUTES.linkInspect, { token: body.token }, readLinkInspect, call),
     linkRedeem: (body, call) =>
@@ -238,7 +268,7 @@ export function createAuthClient(options: AuthClientOptions = {}): AuthClient {
         readRegistered,
         call,
       ),
-    stepUpEmailRequest: (call) => post(AUTH_ROUTES.stepUpEmailRequest, {}, readMailSent, call),
+    stepUpEmailRequest: (call) => post(AUTH_ROUTES.stepUpEmailRequest, {}, readCodeSent, call),
     stepUpEmailVerify: (body, call) =>
       post(AUTH_ROUTES.stepUpEmailVerify, { code: body.code }, readStepUpGranted, call),
     stepUpPasskeyOptions: (call) =>

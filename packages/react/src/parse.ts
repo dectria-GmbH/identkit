@@ -57,29 +57,49 @@ function optional<K extends string, T>(key: K, value: T | null | undefined): { [
   return result;
 }
 
-const AUTH_METHODS: readonly AuthMethodName[] = ["email_otp", "passkey", "oidc", "totp"];
-const STEP_UP_METHODS: readonly StepUpMethodName[] = ["email_otp", "passkey", "totp"];
-const SECOND_FACTORS: readonly SecondFactorMethodName[] = ["passkey", "totp"];
+/**
+ * The keys of a record that names every value of a union once. `satisfies Record<Union, true>`
+ * at each call fails the build when the contract adds a value that the list lacks.
+ */
+function keysOf<T extends string>(record: Record<T, true>): readonly T[] {
+  return Object.keys(record).filter((key): key is T => Object.hasOwn(record, key));
+}
 
-export const ERROR_CODES: readonly AuthErrorCode[] = [
-  "invalid_request",
-  "invalid_origin",
-  "unsupported_media_type",
-  "payload_too_large",
-  "not_found",
-  "method_not_allowed",
-  "rate_limited",
-  "invalid_code",
-  "expired",
-  "invalid_link",
-  "invalid_credential",
-  "invalid_token",
-  "no_session",
-  "step_up_required",
-  "no_passkey",
-  "not_allowed",
-  "internal_error",
-];
+const AUTH_METHODS = keysOf({
+  email_otp: true,
+  passkey: true,
+  oidc: true,
+  totp: true,
+} satisfies Record<AuthMethodName, true>);
+const STEP_UP_METHODS = keysOf({
+  email_otp: true,
+  passkey: true,
+  totp: true,
+} satisfies Record<StepUpMethodName, true>);
+const SECOND_FACTORS = keysOf({
+  passkey: true,
+  totp: true,
+} satisfies Record<SecondFactorMethodName, true>);
+
+export const ERROR_CODES = keysOf({
+  invalid_request: true,
+  invalid_origin: true,
+  unsupported_media_type: true,
+  payload_too_large: true,
+  not_found: true,
+  method_not_allowed: true,
+  rate_limited: true,
+  invalid_code: true,
+  expired: true,
+  invalid_link: true,
+  invalid_credential: true,
+  invalid_token: true,
+  no_session: true,
+  step_up_required: true,
+  no_passkey: true,
+  not_allowed: true,
+  internal_error: true,
+} satisfies Record<AuthErrorCode, true>);
 
 function readStepUp(value: unknown): SessionInfo["stepUp"] | undefined {
   if (value === null) return null;
@@ -103,14 +123,16 @@ export const readSessionInfo: Reader<SessionInfo> = (json) => {
   return { accountId, authMethods, createdAt, expiresAt, stepUp };
 };
 
-export const readMailSent: Reader<MailSentResponse> = (json) => {
-  if (!isRecord(json)) return null;
-  const status = oneOf(json.status, ["code_sent", "link_sent"] as const);
-  const expiresAt = text(json.expiresAt);
-  const resendAfter = text(json.resendAfter);
-  if (status === null || expiresAt === null || resendAfter === null) return null;
-  return { status, expiresAt, resendAfter };
-};
+/** The answer of a mail request. `status` is the one that the route sends. */
+export function readMailSent(status: MailSentResponse["status"]): Reader<MailSentResponse> {
+  return (json) => {
+    if (!isRecord(json) || json.status !== status) return null;
+    const expiresAt = text(json.expiresAt);
+    const resendAfter = text(json.resendAfter);
+    if (expiresAt === null || resendAfter === null) return null;
+    return { status, expiresAt, resendAfter };
+  };
+}
 
 export const readSignIn: Reader<SignInResponse> = (json) => {
   if (!isRecord(json)) return null;
