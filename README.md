@@ -571,8 +571,9 @@ Sessions:
   operation's own events, so a failing sink cannot leave your application's sessions live.
   identkit still offers every other event of the operation to the sink (a refused
   `session.revoked` does not skip `account.disabled`, `totp.removed` or `passkey.registered`).
-  Then the first sink error goes up after the hook ran. If the hook throws as well,
-  `AllSessionsRevokedHookError` goes up, because only the hook needs a re-run, and its
+  Then the first sink error goes up after the hook ran. (With the option `recoveryCodes`, a
+  failing cleanup of the codes joins it in an `AggregateError`; see "TOTP".) If the hook throws as
+  well, `AllSessionsRevokedHookError` goes up, because only the hook needs a re-run, and its
   `auditError` holds that first sink error: the refused event is missing, and later events may
   be missing too if the sink stayed down. In `totp.confirmEnrolment`, `auditError` can also hold
   the throttle store's error from the reset after a successful enrolment. Without such a
@@ -747,14 +748,15 @@ TOTP:
   with `sessions.revokeAll(error.accountId, error.revokeAllOptions)`, which also runs the hook.
   With recovery codes on, the cleanup of the codes still runs. If it fails too, the `cause` of
   `SessionsNotRevokedError` is an `AggregateError` of the revocation error and the cleanup error,
-  in this order; otherwise the cause is the revocation error. Sink errors alone keep the rule
-  of "Audit events": the first sink error goes up, also with a fully failing sink. Only a
-  failure of another step makes an `AggregateError`: with the option `recoveryCodes`, a failing
-  cleanup in `passkeys.remove`, `passkeys.revoke`, `totp.remove` or `totp.revoke`, and in
-  `recoveryCodes.revoke` a failing store call after the codes were deleted. Its `errors` hold the
-  errors in step order, the sink's first, and `auditError` of an `AllSessionsRevokedHookError`
-  then holds the `AggregateError`. A `session.revoked` sink error and a failing cleanup nest:
-  read `errors` recursively.
+  in this order; otherwise the cause is the revocation error. Errors of the audit sink keep the
+  rule of "Audit events": the first sink error goes up, also from a sink that is down. With the
+  option `recoveryCodes`, a failing cleanup step is added to that error and does not replace it:
+  in `passkeys.remove`, `passkeys.revoke`, `totp.remove` and `totp.revoke`, a failing cleanup of
+  the codes and tokens, and in `recoveryCodes.revoke`, a failing store call after the codes were
+  deleted. If a sink error and a cleanup error occur together, the call throws an
+  `AggregateError` whose `errors` hold the errors in step order, the sink's first, and `auditError`
+  of an `AllSessionsRevokedHookError` then holds that `AggregateError`. It can nest in another one:
+  read `errors` recursively. Without the option, no error changes shape.
   If the first attempt committed and lost its reply, the retry finds no live session: the hook
   gets an empty `revokedSessionIds`, and no `session.revoked` event is recorded for the sessions
   that the first attempt revoked.
@@ -3153,7 +3155,11 @@ additions can stop a build:
    if it ended any. Issue a token for a recovery after the revoke, not before it.
 8. Runtime, also without the option: `totp.remove` on an account without a TOTP factor answers
    `step_up_required` to a session without a fresh step-up. 0.7.0 answered `not_found` first.
-9. Store contract: a custom store adds `recoveryCodes.deleteSet` to use the option.
+9. Error shape, only with the option `recoveryCodes`: `passkeys.remove`, `passkeys.revoke`,
+   `totp.remove`, `totp.revoke` and `recoveryCodes.revoke` can throw an `AggregateError` if a
+   cleanup step fails together with another step, and `auditError` can then hold one. Without the
+   option, no error changes shape: the first error goes up as in 0.7.0.
+10. Store contract: a custom store adds `recoveryCodes.deleteSet` to use the option.
 
 ## Upgrade to 0.7.0
 
