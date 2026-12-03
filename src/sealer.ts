@@ -5,6 +5,7 @@ import {
   randomBytes,
   toBase64Url,
   utf8,
+  webCryptoBytes,
   type WebCryptoKey,
 } from "./bytes.js";
 import { IdentkitError } from "./errors.js";
@@ -92,7 +93,10 @@ export function createAesGcmSealer(options: AesGcmSealerOptions): SecretSealer {
     cryptoKeys.set(
       id,
       lazyKey(bytes, (raw) =>
-        crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]),
+        crypto.subtle.importKey("raw", webCryptoBytes(raw), "AES-GCM", false, [
+          "encrypt",
+          "decrypt",
+        ]),
       ),
     );
   }

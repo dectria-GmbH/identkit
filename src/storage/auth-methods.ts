@@ -12,10 +12,7 @@ export const AUTH_METHODS = [
 ] as const satisfies readonly AuthMethod[];
 
 // Fails to compile if `AuthMethod` gains a member that the list above lacks.
-const complete: [Exclude<AuthMethod, (typeof AUTH_METHODS)[number]>] extends [never]
-  ? true
-  : never = true;
-void complete;
+true satisfies [Exclude<AuthMethod, (typeof AUTH_METHODS)[number]>] extends [never] ? true : never;
 
 /**
  * Keeps the session methods this release knows and drops the others. A later release may write

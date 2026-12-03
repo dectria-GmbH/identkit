@@ -145,12 +145,28 @@ export type HashName = "SHA-1" | "SHA-256" | "SHA-512";
 /** A Web Crypto key, named without the DOM library or `node:crypto` types. */
 export type WebCryptoKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>;
 
+/** The tag check also holds for an ArrayBuffer from another realm, where `instanceof` fails. */
+function isArrayBufferBacked(bytes: Uint8Array): bytes is Uint8Array<ArrayBuffer> {
+  return Object.prototype.toString.call(bytes.buffer) === "[object ArrayBuffer]";
+}
+
+/**
+ * The bytes in a form that Web Crypto accepts in its types: a view on an `ArrayBuffer`. The same
+ * object comes back for such bytes, so the caller can still wipe them. A view on a
+ * `SharedArrayBuffer` is copied, because the Web Crypto types do not accept shared memory.
+ */
+export function webCryptoBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  return isArrayBufferBacked(bytes) ? bytes : new Uint8Array(bytes);
+}
+
 /**
  * Imports raw bytes as a non-extractable HMAC signing key. Web Crypto copies the bytes, so
  * this makes no copy of its own; the caller wipes `key` when it no longer needs it.
  */
 export function importHmacKey(key: Uint8Array, hash: HashName): Promise<WebCryptoKey> {
-  return crypto.subtle.importKey("raw", key, { name: "HMAC", hash }, false, ["sign"]);
+  return crypto.subtle.importKey("raw", webCryptoBytes(key), { name: "HMAC", hash }, false, [
+    "sign",
+  ]);
 }
 
 /**
@@ -180,10 +196,10 @@ export function lazyKey(
 
 /** HMAC of `data` with an imported key. */
 export async function hmac(key: WebCryptoKey, data: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
-  return new Uint8Array(await crypto.subtle.sign("HMAC", key, data));
+  return new Uint8Array(await crypto.subtle.sign("HMAC", key, webCryptoBytes(data)));
 }
 
 /** SHA-256 of `data`. */
 export async function sha256(data: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", webCryptoBytes(data)));
 }

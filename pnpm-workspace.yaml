@@ -4,9 +4,9 @@
 allowBuilds:
   workerd: false
 
-# miniflare (dev only, runtime smoke test and local D1 tests) pins undici and sharp versions with
-# known advisories. undici moves to a patched release; sharp serves only the Images binding,
-# which the tests do not use, so it is removed.
+# miniflare (dev only, runtime smoke test and local D1 tests) pins undici, ws and sharp versions
+# with known advisories. undici and ws move to patched releases; sharp serves only the Images
+# binding, which the tests do not use, so it is removed.
 overrides:
   miniflare>undici: 7.30.2
   miniflare>ws: 8.23.1
