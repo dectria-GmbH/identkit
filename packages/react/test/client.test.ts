@@ -154,6 +154,24 @@ describe("client contract", () => {
     expect(() => createAuthClient({ baseUrl: "/" })).not.toThrow();
   });
 
+  it("sends to the page origin even with a <base href> on another origin", async () => {
+    const base = document.createElement("base");
+    base.href = "https://other.example/";
+    document.head.append(base);
+    try {
+      const f = await fixture();
+      const page = f.page();
+      await page.client.session();
+      const sent = page.browser.requests.at(-1)?.url ?? "";
+      expect(sent.startsWith(`${ORIGIN}/api/auth/`)).toBe(true);
+    } finally {
+      base.remove();
+    }
+    expect(() =>
+      createAuthClient({ baseUrl: `https://user:pw@${new URL(ORIGIN).host}/api` }),
+    ).toThrow(TypeError);
+  });
+
   it("refuses a base URL that a URL parser would read as another origin", () => {
     for (const baseUrl of [
       "/\\other.example/api",

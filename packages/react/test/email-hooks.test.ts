@@ -203,6 +203,32 @@ describe("useLinkRequest and useLinkSignIn", () => {
     expect(hook.result.current.state.status).toBe("signed_in");
   });
 
+  it("shows a refused confirm after the token went and confirms the same token again", async () => {
+    let limited = false;
+    const f = await fixture({
+      handler: {
+        rateLimit: ({ route }) =>
+          limited && route === "linkRedeem" ? { retryAfterSeconds: 30 } : null,
+      },
+    });
+    await f.page().client.linkRequest({ email: EMAIL });
+    let token: string | null = f.mail.links.at(-1)?.token ?? null;
+    const hook = track(f.page(), () => useLinkSignIn(token));
+    await waitFor(() => expect(hook.result.current.state.status).toBe("valid"));
+
+    limited = true;
+    const first = start(() => hook.result.current.confirm());
+    token = null;
+    hook.rerender();
+    await act(() => first);
+    expect(hook.result.current.state.status).toBe("valid");
+    expect(hook.result.current.error?.code).toBe("rate_limited");
+
+    limited = false;
+    await act(() => hook.result.current.confirm());
+    expect(hook.result.current.state.status).toBe("signed_in");
+  });
+
   it("stays idle without a token", async () => {
     const f = await fixture();
     const page = f.page();
@@ -238,6 +264,25 @@ describe("useSession and useSignOut", () => {
     const session = track(page, useSession);
     await waitFor(() => expect(session.result.current.state.status).toBe("unknown"));
     expect(session.result.current.error).toEqual({ code: "network_error" });
+  });
+
+  it("reads again when refresh runs during a refresh", async () => {
+    const f = await fixture();
+    const page = await f.signedInPage(EMAIL);
+    const session = track(page, useSession);
+    await waitFor(() => expect(session.result.current.state.status).toBe("signed_in"));
+    const held = page.browser.hold(AUTH_ROUTES.session);
+    const older = start(() => session.result.current.refresh());
+    await held.reached;
+    const olderSignal = page.browser.requests.at(-1)?.init.signal;
+
+    await page.client.signOut();
+    await act(() => session.result.current.refresh());
+    expect(olderSignal?.aborted).toBe(true);
+    expect(session.result.current.state).toEqual({ status: "signed_out" });
+    held.release();
+    await act(() => older);
+    expect(session.result.current.state).toEqual({ status: "signed_out" });
   });
 
   it("lets the newest read win when refresh runs during the first read", async () => {

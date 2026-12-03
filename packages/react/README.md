@@ -52,6 +52,10 @@ Every method takes `{ signal }` as its last argument.
 
 ## The hooks
 
+The hooks keep no global store: each call keeps its own state. They abort their requests on
+unmount. They do not support a subtree that React hides with `<Activity mode="hidden">`: a
+request that the hiding aborts leaves its transient state (`redeeming`, `waiting`) in place.
+
 Put the client into a provider once:
 
 ```tsx
@@ -135,8 +139,9 @@ if (state.status === "valid") {
 
 The hook checks the token on mount (`inspecting`, then `valid` or `invalid`) and signs in only
 on `confirm()`, a POST that the person starts. A mail scanner that opens the link does not sign
-anyone in. The token stays out of the state. From `confirm()` on, the hook keeps its result and
-checks no token again: a used link answers only `invalid`.
+anyone in. The token stays out of the state. From `confirm()` on, the hook is bound to that
+token: it keeps the result of `confirm()` and checks no other token. After a limit or a network
+error, the state is `valid` with the error, and `confirm()` tries the same token again.
 
 ### usePasskeySignIn
 
@@ -157,10 +162,10 @@ With `autofill: true` the hook starts a conditional mediation request on mount: 
 offers passkeys in the field with `autocomplete="username webauthn"`. `autofill` is `off`,
 `unavailable`, `listening` or `ended`. `signIn()` aborts the autofill request first, as the
 browser allows one request at a time. While a passkey is checked (`waiting`, `verifying`),
-`signIn()` does nothing. A dismissed autofill is not an error. After a rejected passkey
-(`invalid_credential`, `expired`, `no_passkey`, `not_allowed`) the hook offers autofill again.
-After a limit, a network error or a broken browser request, autofill stays `ended` until the
-next mount; the button still works.
+`signIn()` does nothing, and after a sign-in result the hook is done. A dismissed autofill is
+not an error. If the handler rejects the picked passkey (`invalid_credential`, `expired`), the
+hook offers autofill again. After any other error (a limit, a network error, a policy without
+passkey sign-in), autofill stays `ended` until the next mount; the button still works.
 
 States: `idle`, `waiting` (the browser dialog is open), `verifying`, then the sign-in answer.
 A closed dialog gives the error `webauthn_cancelled`; a browser without WebAuthn gives
@@ -218,7 +223,9 @@ from the back-forward cache, the state goes back to `idle`.
   changed handler adds does not reach your components.
 - Origin: the handler checks the `Origin` header of every request that is not a GET. The browser
   sets it; the client cannot change it. Serve the page and the handler from the same origin. The
-  client refuses a `baseUrl` on another origin.
+  client refuses a `baseUrl` on another origin and sends every request to an absolute URL on the
+  page origin, so an injected `<base href>` cannot redirect it. Still set `base-uri 'self'` in
+  your Content Security Policy.
 - Requests use `cache: "no-store"` and `redirect: "error"`.
 - Codes and link tokens pass through the client once, in the request body. Do not log them.
 

@@ -45,26 +45,28 @@ interface Model {
   limitedUntil: number | null;
 }
 
-type Ceremony = { ok: true; data: SignInResponse } | { ok: false; error: AuthHookError };
+/** A failure says if it came from the check, which runs only after the person picked a passkey. */
+type Ceremony =
+  { ok: true; data: SignInResponse } | { ok: false; error: AuthHookError; checked: boolean };
 
 /**
- * Errors after which autofill is offered again. Each one needs the person to pick a passkey
- * first, so a new request cannot loop. A limit, a network error or a broken browser request
- * ends autofill until the next mount; the button still works.
+ * Errors of the check after which autofill is offered again. Each one needs the person to
+ * pick a passkey first, so a new request cannot loop. Any other error ends autofill until
+ * the next mount; the button still works.
  */
-const OFFER_AUTOFILL_AGAIN: ReadonlySet<string> = new Set([
-  "invalid_credential",
-  "expired",
-  "no_passkey",
-  "not_allowed",
-]);
+const REJECTED: ReadonlySet<string> = new Set(["invalid_credential", "expired"]);
 
 /** After the button flow, also a closed or failed browser dialog offers autofill again. */
-const OFFER_AFTER_BUTTON: ReadonlySet<string> = new Set([
-  ...OFFER_AUTOFILL_AGAIN,
-  "webauthn_cancelled",
-  "webauthn_failed",
-]);
+const BROWSER_ENDED: ReadonlySet<string> = new Set(["webauthn_cancelled", "webauthn_failed"]);
+
+function rejected(result: Ceremony): boolean {
+  return !result.ok && result.checked && REJECTED.has(result.error.code);
+}
+
+/** A sign-in result. A late answer of the other flow must not replace it. */
+function finished(state: PasskeySignInState): boolean {
+  return state.status !== "idle" && state.status !== "waiting" && state.status !== "verifying";
+}
 
 /** Options, the browser's assertion, then the check. Null if `signal` aborted. */
 async function passkeyCeremony(
@@ -75,13 +77,18 @@ async function passkeyCeremony(
 ): Promise<Ceremony | null> {
   const options = await client.passkeySignInOptions({ signal });
   if (signal.aborted) return null;
-  if (!options.ok) return options;
+  if (!options.ok) return { ok: false, error: options.error, checked: false };
   const assertion = await getAssertion(options.data.options, { signal, conditional });
   if (signal.aborted) return null;
-  if (!assertion.ok) return assertion.error.code === "aborted" ? null : assertion;
+  if (!assertion.ok) {
+    return assertion.error.code === "aborted"
+      ? null
+      : { ok: false, error: assertion.error, checked: false };
+  }
   onAssertion();
   const verified = await client.passkeySignInVerify({ response: assertion.response }, { signal });
-  return signal.aborted ? null : verified;
+  if (signal.aborted) return null;
+  return verified.ok ? verified : { ok: false, error: verified.error, checked: true };
 }
 
 /**
@@ -102,21 +109,20 @@ export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskey
     limitedUntil: null,
   });
   const retryAfter = useSecondsUntil(model.limitedUntil, client.now);
-  const signedIn =
-    model.state.status !== "idle" &&
-    model.state.status !== "waiting" &&
-    model.state.status !== "verifying";
+  const signedIn = finished(model.state);
 
   const settle = useCallback(
     (result: Ceremony) => {
       setModel((m) =>
-        result.ok
-          ? { state: result.data, error: null, limitedUntil: null }
-          : {
-              state: { status: "idle" },
-              error: result.error,
-              limitedUntil: limitedUntil(result.error, client.now) ?? m.limitedUntil,
-            },
+        finished(m.state)
+          ? m
+          : result.ok
+            ? { state: result.data, error: null, limitedUntil: null }
+            : {
+                state: { status: "idle" },
+                error: result.error,
+                limitedUntil: limitedUntil(result.error, client.now) ?? m.limitedUntil,
+              },
       );
     },
     [client],
@@ -147,9 +153,7 @@ export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskey
       // A dismissed autofill is not an error to show; the button stays.
       if (result === null || (!result.ok && result.error.code === "webauthn_cancelled")) return;
       settle(result);
-      if (!result.ok && OFFER_AUTOFILL_AGAIN.has(result.error.code)) {
-        setAutofillRun((count) => count + 1);
-      }
+      if (rejected(result)) setAutofillRun((count) => count + 1);
     })();
     return () => {
       controller.abort();
@@ -160,26 +164,39 @@ export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskey
   const busy = model.state.status === "waiting" || model.state.status === "verifying";
 
   const signIn = useCallback(async () => {
-    // A running autofill check finishes first; aborting it could lose a sign-in.
-    if (busy) return;
+    // A running autofill check finishes first; aborting it could lose a sign-in. After a
+    // sign-in result the hook is done.
+    if (busy || signedIn) return;
     await run(async (signal) => {
       // The browser refuses a second request while the autofill request is pending.
-      conditional.current?.abort();
-      conditional.current = null;
-      setModel((m) => ({ ...m, state: { status: "waiting" }, error: null }));
-      const onAssertion = () => setModel((m) => ({ ...m, state: { status: "verifying" } }));
-      const result = await passkeyCeremony(client, signal, false, onAssertion);
+      if (conditional.current !== null) {
+        conditional.current.abort();
+        conditional.current = null;
+        setPhase((p) => (p === null ? p : { ...p, autofill: "ended" }));
+      }
+      const unlessFinished = (state: PasskeySignInState, error?: null) =>
+        setModel((m) =>
+          finished(m.state) ? m : { ...m, state, ...(error === undefined ? {} : { error }) },
+        );
+      unlessFinished({ status: "waiting" }, null);
+      const result = await passkeyCeremony(client, signal, false, () =>
+        unlessFinished({ status: "verifying" }),
+      );
       if (signal.aborted) return;
       if (result === null) {
-        setModel((m) => ({ ...m, state: { status: "idle" } }));
+        unlessFinished({ status: "idle" });
       } else {
         settle(result);
       }
-      if (result === null || (!result.ok && OFFER_AFTER_BUTTON.has(result.error.code))) {
+      if (
+        result === null ||
+        rejected(result) ||
+        (!result.ok && BROWSER_ENDED.has(result.error.code))
+      ) {
         setAutofillRun((count) => count + 1);
       }
     });
-  }, [busy, client, run, settle]);
+  }, [busy, signedIn, client, run, settle]);
 
   const autofill: PasskeyAutofill = !autofillWanted
     ? "off"

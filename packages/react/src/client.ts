@@ -91,8 +91,9 @@ function pageOrigin(): string | null {
 }
 
 /**
- * The base URL without a trailing slash. A URL on another origin is refused: the browser
- * would not send the `__Host-` cookies there, and a typo must not post codes to another site.
+ * The base URL without a trailing slash, absolute on the page origin. A URL on another
+ * origin is refused: the browser would not send the `__Host-` cookies there, and a typo or an
+ * injected `<base href>` must not post codes or link tokens to another site.
  */
 function resolveBaseUrl(baseUrl: string): string {
   // A URL parser reads `\` as `/` and drops tabs and newlines, so `/\evil.example` would
@@ -110,10 +111,13 @@ function resolveBaseUrl(baseUrl: string): string {
   if (absolute && origin === null) {
     throw new TypeError("baseUrl must be a path outside a browser page");
   }
-  if (origin !== null && new URL(baseUrl, origin).origin !== origin) {
+  if (origin === null) return trimmed;
+  const url = new URL(trimmed === "" ? "/" : trimmed, origin);
+  if (url.origin !== origin || url.username !== "" || url.password !== "") {
     throw new TypeError("baseUrl must be a path or a URL on the origin of the page");
   }
-  return trimmed;
+  // Absolute, so that `fetch` cannot resolve it against a `<base href>` on another origin.
+  return `${origin}${url.pathname.replace(/\/+$/, "")}`;
 }
 
 function isAbort(error: unknown, signal: AbortSignal | undefined): boolean {

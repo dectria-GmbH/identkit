@@ -30,21 +30,25 @@ interface Model {
  */
 export function useSession(): UseSession {
   const client = useAuthClient();
-  const { run } = useTask();
   const [model, setModel] = useState<Model>({ state: { status: "loading" }, error: null });
-
-  // The newest read wins: a refresh aborts the read before it, so an older answer cannot
-  // land last.
+  // Aborts every read on unmount; null while unmounted, so a late refresh reads nothing.
+  const lifetime = useRef<AbortController | null>(null);
+  // The newest read wins: each read aborts the one before it, so an older answer cannot land
+  // last. A refresh during a refresh is not dropped.
   const latest = useRef<AbortController | null>(null);
 
-  const read = useCallback(
-    async (outer: AbortSignal) => {
-      latest.current?.abort();
-      const controller = new AbortController();
-      latest.current = controller;
-      outer.addEventListener("abort", () => controller.abort(), { once: true });
-      const { signal } = controller;
-      await client.session({ signal }).then((result) => {
+  const read = useCallback(async () => {
+    const outer = lifetime.current;
+    if (outer === null) return;
+    latest.current?.abort();
+    const controller = new AbortController();
+    latest.current = controller;
+    const stop = () => controller.abort();
+    outer.signal.addEventListener("abort", stop, { once: true });
+    const { signal } = controller;
+    await client
+      .session({ signal })
+      .then((result) => {
         if (signal.aborted) return;
         setModel((previous) =>
           result.ok
@@ -54,20 +58,24 @@ export function useSession(): UseSession {
                 error: result.error,
               },
         );
+      })
+      .finally(() => {
+        outer.signal.removeEventListener("abort", stop);
+        if (latest.current === controller) latest.current = null;
       });
-    },
-    [client],
-  );
+  }, [client]);
 
   useEffect(() => {
     const controller = new AbortController();
-    void read(controller.signal);
-    return () => controller.abort();
+    lifetime.current = controller;
+    void read();
+    return () => {
+      controller.abort();
+      if (lifetime.current === controller) lifetime.current = null;
+    };
   }, [read]);
 
-  const refresh = useCallback(() => run(read), [run, read]);
-
-  return { state: model.state, error: model.error, refresh };
+  return { state: model.state, error: model.error, refresh: read };
 }
 
 export type SignOutState =

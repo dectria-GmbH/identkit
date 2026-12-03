@@ -8,7 +8,7 @@ import {
   useSecondFactor,
   useStepUp,
 } from "../src/index.js";
-import { fixture, type Fixture, type Page } from "./harness.js";
+import { basePolicy, fixture, type Fixture, type Page } from "./harness.js";
 import { start, track } from "./track.js";
 import { installFakeWebAuthn } from "./webauthn-fake.js";
 
@@ -136,6 +136,49 @@ describe("usePasskeySignIn", () => {
     expect(asked).toHaveLength(1);
     expect(hook.result.current.autofill).toBe("ended");
     expect(hook.result.current.retryAfter).toBe(30);
+  });
+
+  it("ends autofill when the policy has no passkey sign-in and does not ask again", async () => {
+    const f = await fixture({ policy: { ...basePolicy, signInMethods: ["email_otp"] } });
+    installFakeWebAuthn(f.authenticator);
+    const page = f.page();
+    const hook = track(page, () => usePasskeySignIn({ autofill: true }));
+    await waitFor(() => expect(hook.result.current.error?.code).toBe("not_allowed"));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    const asked = page.browser.requests.filter((r) =>
+      r.url.endsWith(AUTH_ROUTES.passkeySignInOptions),
+    );
+    expect(asked).toHaveLength(1);
+    expect(hook.result.current.autofill).toBe("ended");
+
+    await act(() => hook.result.current.signIn());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(
+      page.browser.requests.filter((r) => r.url.endsWith(AUTH_ROUTES.passkeySignInOptions)),
+    ).toHaveLength(2);
+  });
+
+  it("shows autofill as ended when the button ended it and then hit a limit", async () => {
+    let optionsCalls = 0;
+    const f = await fixture({
+      tamper: async (response, request) => {
+        if (!request.url.endsWith(AUTH_ROUTES.passkeySignInOptions)) return response;
+        optionsCalls += 1;
+        if (optionsCalls === 1) return response;
+        await response.body?.cancel();
+        return Response.json({ error: "rate_limited", retryAfter: 30 }, { status: 429 });
+      },
+    });
+    await withPasskey(f);
+    const browser = installFakeWebAuthn(f.authenticator);
+    const hook = track(f.page(), () => usePasskeySignIn({ autofill: true }));
+    await waitFor(() => expect(browser.autofillPending).toBe(true));
+    expect(hook.result.current.autofill).toBe("listening");
+
+    await act(() => hook.result.current.signIn());
+    expect(hook.result.current.error?.code).toBe("rate_limited");
+    expect(browser.autofillPending).toBe(false);
+    expect(hook.result.current.autofill).toBe("ended");
   });
 
   it("lets a running autofill check finish when the button is pressed", async () => {

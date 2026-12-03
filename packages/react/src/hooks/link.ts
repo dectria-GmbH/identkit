@@ -30,6 +30,8 @@ interface Model {
    * state names the token without holding it. Another key renders `inspecting`.
    */
   key: object | null;
+  /** True from `confirm()` on: `state` is its result and stays, whatever the token does. */
+  confirmed: boolean;
   state: LinkSignInState;
   error: AuthHookError | null;
   limitedUntil: number | null;
@@ -39,14 +41,17 @@ interface Model {
  * The page that a sign-in link opens. It checks the token on mount without effect and signs
  * in only on `confirm()`, a POST that the person starts. The token stays out of the state.
  * Read it from the URL once (for example in a `useState` initializer), pass it on every
- * render and remove it from the address bar with `history.replaceState`. Once `confirm()`
- * runs, its result stays even if the token changes.
+ * render and remove it from the address bar with `history.replaceState`. From `confirm()`
+ * on, the hook is bound to that token: it checks no other token, and after a limit or a
+ * network error `confirm()` tries the same token again.
  */
 export function useLinkSignIn(token: string | null): UseLinkSignIn {
   const client = useAuthClient();
   const { run } = useTask();
   // True from `confirm()` on: the token is used, a new check would only answer `invalid`.
-  const redeemed = useRef(false);
+  const bound = useRef(false);
+  // The token of `confirm()` while a retry can still use it. A ref, never rendered.
+  const confirmedToken = useRef<string | null>(null);
   const [inspectRun, setInspectRun] = useState(0);
   // If React drops this cache, the key changes and the hook only checks the token again.
   // The deps are the point: a new object for each token and check run.
@@ -54,19 +59,16 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
   const inspectKey = useMemo(() => ({}), [token, inspectRun]);
   const [model, setModel] = useState<Model>({
     key: null,
+    confirmed: false,
     state: { status: "idle" },
     error: null,
     limitedUntil: null,
   });
   const retryAfter = useSecondsUntil(model.limitedUntil, client.now);
   const current = token !== null && model.key === inspectKey;
-  const settled =
-    model.state.status === "redeeming" ||
-    model.state.status === "signed_in" ||
-    model.state.status === "second_factor_required";
 
   useEffect(() => {
-    if (token === null || redeemed.current) return undefined;
+    if (token === null || bound.current) return undefined;
     const key = inspectKey;
     const controller = new AbortController();
     const { signal } = controller;
@@ -77,6 +79,7 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
           ? { ...m, key, state: result.data, error: null }
           : {
               key,
+              confirmed: false,
               state: { status: "idle" },
               error: result.error,
               limitedUntil: limitedUntil(result.error, client.now) ?? m.limitedUntil,
@@ -86,39 +89,46 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
     return () => controller.abort();
   }, [client, token, inspectKey]);
 
-  const state: LinkSignInState = settled
+  const state: LinkSignInState = model.confirmed
     ? model.state
     : token === null
       ? { status: "idle" }
       : current
         ? model.state
         : { status: "inspecting" };
-  const error = settled || current ? model.error : null;
+  const error = model.confirmed || current ? model.error : null;
 
   const inspect = useCallback(() => {
-    if (!redeemed.current) setInspectRun((count) => count + 1);
+    if (!bound.current) setInspectRun((count) => count + 1);
   }, []);
 
   const confirm = useCallback(async () => {
-    const key = model.key;
-    const linkToken = token;
-    if (!current || key === null || model.state.status !== "valid" || linkToken === null) return;
+    if (model.state.status !== "valid" || !(model.confirmed || current)) return;
+    const linkToken = model.confirmed ? confirmedToken.current : token;
+    if (linkToken === null) return;
     const link = { email: model.state.email, expiresAt: model.state.expiresAt };
     await run(async (signal) => {
-      redeemed.current = true;
-      setModel((m) => ({ ...m, state: { status: "redeeming", ...link }, error: null }));
+      bound.current = true;
+      confirmedToken.current = linkToken;
+      setModel((m) => ({
+        ...m,
+        confirmed: true,
+        state: { status: "redeeming", ...link },
+        error: null,
+      }));
       const result = await client.linkRedeem({ token: linkToken }, { signal });
       if (signal.aborted) return;
       if (result.ok) {
-        setModel({ key, state: result.data, error: null, limitedUntil: null });
+        confirmedToken.current = null;
+        setModel((m) => ({ ...m, state: result.data, error: null, limitedUntil: null }));
         return;
       }
       const failure = result.error;
       const gone = failure.code === "invalid_link" || failure.code === "expired";
-      // A limit or a network error leaves the link unused: it can be confirmed again.
-      if (!gone) redeemed.current = false;
+      // A limit or a network error leaves the link unused: `confirm()` can try it again.
+      if (gone) confirmedToken.current = null;
       setModel((m) => ({
-        key,
+        ...m,
         state: gone ? { status: "invalid" } : { status: "valid", ...link },
         error: failure,
         limitedUntil: limitedUntil(failure, client.now) ?? m.limitedUntil,
