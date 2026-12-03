@@ -13,7 +13,8 @@ identkit is a library, not a server. The core has no HTTP framework dependency: 
 your own routes and set cookies yourself.
 
 For a ready Fetch handler with the cookies and the browser routes of the sign-in flows, see
-[`@identkit/web`](packages/web/README.md) in this repository.
+[`@identkit/web`](packages/web/README.md) in this repository. For headless React hooks and a
+typed browser client for those routes, see [`@identkit/react`](packages/react/README.md).
 
 ## Install
 

@@ -314,7 +314,8 @@ thenable, but a native promise is the case that it is built for.
 
 - TOTP enrolment, recovery codes, passkey lists and every administrative call. Use identkit
   directly in your own routes for them.
-- React hooks and ready screens. They come as separate packages.
+- Ready screens. Headless React hooks and a typed browser client for these routes are in
+  [`@identkit/react`](../react/README.md).
 
 ## Development
 

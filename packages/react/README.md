@@ -1,0 +1,243 @@
+# @identkit/react
+
+Headless React hooks and a typed browser client for the routes of
+[`@identkit/web`](../web/README.md). The hooks hold the state of each sign-in flow; you render
+the screens. There are no styled components.
+
+Status: 0.1.0, early development. Not published yet.
+
+## Install
+
+```sh
+pnpm add @identkit/react @identkit/web identkit react
+```
+
+`react` 19 and `@identkit/web` (`^0.1.0`) are peer dependencies. The package has no runtime
+dependency of its own. At run time it imports only `@identkit/web/contract`, which holds the
+route table and no server code. The types of the contract come from `identkit`, so install it
+for the type check even if the browser bundle never loads it.
+
+## The client
+
+```ts
+import { createAuthClient } from "@identkit/react";
+
+const auth = createAuthClient({ baseUrl: "/api/auth" });
+
+const sent = await auth.emailRequest({ email: "person@example.com" });
+if (sent.ok) {
+  console.log(sent.data.resendAfter);
+} else if (sent.error.code === "rate_limited") {
+  console.log(`try again in ${sent.error.retryAfter ?? "a few"} seconds`);
+}
+```
+
+The client has one method per route that a browser calls. Each body and each answer has the type
+of the handler's contract. A method never throws for an outcome that the flow expects. It
+answers `{ ok: true, data }` or `{ ok: false, error }`, and `error.code` is one of these values:
+
+- An error code of the handler (`invalid_code`, `expired`, `no_session`, `step_up_required` and
+  the others in `@identkit/web/contract`), with the HTTP status.
+- `rate_limited`, with `retryAfter` in seconds from the body or the `Retry-After` header, else
+  `null`.
+- `network_error`: the request did not reach the handler.
+- `unexpected_response`: the answer is not part of the contract, for example an HTML error page.
+- `aborted`: the `signal` of the call aborted.
+
+`createAuthClient` throws a `TypeError` for a `baseUrl` on another origin than the page and for a
+relative path without a leading `/`. That is a mistake in the code, not an outcome.
+
+Every method takes `{ signal }` as its last argument.
+
+## The hooks
+
+Put the client into a provider once:
+
+```tsx
+import { AuthClientProvider, createAuthClient } from "@identkit/react";
+
+const auth = createAuthClient();
+
+export function App({ children }: { children: React.ReactNode }) {
+  return <AuthClientProvider client={auth}>{children}</AuthClientProvider>;
+}
+```
+
+Each hook returns its state as a union on `state.status`, plus these fields:
+
+- `error`: the last error, or `null`. It does not change `state` unless the flow must start
+  again.
+- `retryAfter`: seconds until a `rate_limited` error ends, counting down, 0 without a limit.
+- `cooldown` (hooks that mail a code): seconds until the next mail can go, the larger of
+  `retryAfter` and the time until the handler's `resendAfter`.
+
+A hook keeps no global store. It runs one action at a time: a second call while one runs does
+nothing. Unmount aborts the running request and every browser passkey request of the hook.
+
+### useSession
+
+```tsx
+const { state, refresh } = useSession();
+if (state.status === "loading") return <Spinner />;
+if (state.status === "signed_in") return <p>{state.session.authMethods.join(", ")}</p>;
+```
+
+States: `loading`, `signed_in` (with `session`), `signed_out`, and `unknown` if the read failed.
+
+### useEmailSignIn
+
+```tsx
+const { state, error, cooldown, requestCode, resend, verifyCode } = useEmailSignIn();
+
+if (state.status === "idle" || state.status === "requesting") {
+  return <EmailForm onSubmit={(email) => requestCode(email)} />;
+}
+if (state.status === "code_sent" || state.status === "verifying") {
+  return (
+    <CodeForm
+      email={state.email}
+      onSubmit={(code) => verifyCode(code)}
+      onResend={resend}
+      resendIn={cooldown}
+      wrongCode={error?.code === "invalid_code"}
+    />
+  );
+}
+// state.status is "signed_in" or "second_factor_required".
+```
+
+States: `idle`, `requesting`, `code_sent`, `verifying`, then the sign-in answer: `signed_in` or
+`second_factor_required` (with `methods`). A wrong code keeps `code_sent`. An expired code goes
+back to `idle`. The handler answers the same for a known and an unknown address, and so does the
+hook: render `code_sent` the same way for both.
+
+### useLinkRequest and useLinkSignIn
+
+`useLinkRequest().requestLink(email)` mails a sign-in link. Its states are `idle`, `requesting`
+and `link_sent`, with `cooldown` as above.
+
+The page that the link opens reads the token from the URL and passes it on every render:
+
+```tsx
+const token = new URLSearchParams(location.search).get("token");
+const { state, confirm } = useLinkSignIn(token);
+
+if (state.status === "valid") {
+  return <button onClick={confirm}>Sign in as {state.email}</button>;
+}
+```
+
+The hook checks the token on mount (`inspecting`, then `valid` or `invalid`) and signs in only
+on `confirm()`, a POST that the person starts. A mail scanner that opens the link does not sign
+anyone in. The token stays out of the state. Remove it from the address bar after reading.
+
+### usePasskeySignIn
+
+```tsx
+const { state, autofill, signIn } = usePasskeySignIn({ autofill: true });
+
+return (
+  <form>
+    <input name="email" autoComplete="username webauthn" />
+    <button type="button" onClick={signIn}>Sign in with a passkey</button>
+  </form>
+);
+```
+
+With `autofill: true` the hook starts a conditional mediation request on mount: the browser
+offers passkeys in the field with `autocomplete="username webauthn"`. `autofill` is `off`,
+`unavailable`, `listening` or `ended`. `signIn()` aborts the autofill request first, as the
+browser allows one request at a time. A dismissed autofill is not an error. After a failed
+attempt the hook offers autofill again.
+
+States: `idle`, `waiting` (the browser dialog is open), `verifying`, then the sign-in answer.
+A closed dialog gives the error `webauthn_cancelled`; a browser without WebAuthn gives
+`webauthn_unsupported`.
+
+### useSecondFactor
+
+On the page for `second_factor_required`:
+
+```tsx
+const { state, verifyPasskey, verifyTotp } = useSecondFactor();
+```
+
+States: `idle`, `verifying` (with `method`), `signed_in`, and `expired` when the pending sign-in
+timed out. Start the sign-in again then.
+
+### usePasskeyEnrollment
+
+```tsx
+const { state, error, register } = usePasskeyEnrollment();
+// Or, on the page of an invitation or recovery link:
+const enrollment = usePasskeyEnrollment({ enrollmentToken: tokenFromUrl });
+```
+
+States: `idle`, `waiting`, `verifying`, `registered` (with `credentialId`). Without a token the
+session is the grant. If the account already has a second factor, the handler asks for a fresh
+step-up first: the error is then `step_up_required`.
+
+### useStepUp
+
+```tsx
+const { state, cooldown, requestEmailCode, verifyEmailCode, verifyPasskey, verifyTotp } =
+  useStepUp();
+```
+
+States: `idle`, `requesting`, `code_sent`, `verifying` (with `method`), `granted` (with
+`session`). A wrong e-mail code keeps `code_sent`.
+
+### useSignOut and useOidcSignIn
+
+`useSignOut().signOut()` ends the session: `idle`, `signing_out`, `signed_out`.
+
+`useOidcSignIn().begin("google", loginHint)` asks the handler for the provider's URL and sends
+the browser there: `idle`, `starting`, `redirecting`. Only an `https` URL leaves the page.
+Pass `navigate` to replace `window.location.assign`. The handler keeps the transaction in a
+cookie and redirects back to the paths of its `oidc` option.
+
+## Security notes
+
+- Cookies: the handler sets `__Host-` cookies with `HttpOnly`. The client sends them with
+  `credentials: "same-origin"` and never reads them. Session tokens, flow ids, the OpenID
+  Connect transaction and enrollment tokens are never in a client result or a hook state.
+- The client copies only the fields of the contract from each answer. A field that a proxy or a
+  changed handler adds does not reach your components.
+- Origin: the handler checks the `Origin` header of every request that is not a GET. The browser
+  sets it; the client cannot change it. Serve the page and the handler from the same origin. The
+  client refuses a `baseUrl` on another origin.
+- Requests use `cache: "no-store"` and `redirect: "error"`.
+- Codes and link tokens pass through the client once, in the request body. Do not log them.
+
+## Browser support
+
+The passkey hooks use the browser's WebAuthn JSON helpers where they exist:
+`PublicKeyCredential.parseRequestOptionsFromJSON`, `parseCreationOptionsFromJSON` and
+`PublicKeyCredential.prototype.toJSON`. Without them, the package converts the options and the
+credential itself. That conversion keeps only the `credProps` extension.
+
+| Feature | Chrome | Firefox | Safari |
+| --- | --- | --- | --- |
+| JSON helpers | 129 | 119 | 18.4 |
+| Conditional mediation (autofill) | 108 | 119 | 16 |
+
+Source: [MDN browser-compat-data, `PublicKeyCredential`][bcd].
+`webAuthnAvailable()` and `conditionalMediationAvailable()` tell you what the browser offers.
+
+[bcd]: https://github.com/mdn/browser-compat-data/blob/main/api/PublicKeyCredential.json
+
+## Development
+
+From the repository root:
+
+```sh
+pnpm install
+pnpm check:packages   # build, typecheck, lint and test every package
+```
+
+The tests run each hook in jsdom against the real `@identkit/web` handler, in process, with
+identkit's test helpers and a fake WebAuthn in front of its software authenticator.
+
+## License
+
+MIT, dectria GmbH.
