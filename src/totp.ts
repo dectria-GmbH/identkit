@@ -7,7 +7,8 @@ import type { Context } from "./context.js";
 import { randomId } from "./crypto.js";
 import { assertMethodAllowed } from "./email-otp.js";
 import { MethodNotAllowedError, NotConfiguredError, SessionsNotRevokedError } from "./errors.js";
-import type { SecondFactorRemovedHook } from "./recovery-codes.js";
+import { runAll } from "./first-error.js";
+import type { SecondFactorHooks } from "./recovery-codes.js";
 import type { SecretSealer } from "./sealer.js";
 import { enrolledSecondFactors, factorChangeStepUp, hasFreshStepUp } from "./second-factor.js";
 import {
@@ -105,8 +106,9 @@ export interface Totp {
   >;
   /**
    * Administrative removal after loss or theft. Deletes every TOTP factor of the account,
-   * pending enrolments included, and revokes all its sessions, also when it finds no factor,
-   * so a retry after an error completes the revocation. Returns true if it removed a factor.
+   * pending enrolments included, and revokes all its sessions and all its enrollment tokens,
+   * also when it finds no factor, so a retry after an error completes the revocation. Records
+   * `enrollment.revoked` if it ended a token. Returns true if it removed a factor.
    */
   revoke(accountId: string): Promise<boolean>;
   /**
@@ -254,7 +256,7 @@ export function createTotp(
   engine: TotpEngine,
   sessions: Sessions,
   internals: SessionInternals,
-  onSecondFactorRemoved: SecondFactorRemovedHook,
+  factorHooks: SecondFactorHooks,
 ): Totp {
   const { config, store, clock } = ctx;
 
@@ -534,6 +536,9 @@ export function createTotp(
       // The confirming code's step is recorded, so it cannot sign in or step up afterwards.
       let activated: boolean;
       try {
+        // Codes of an account without a factor are stale: they go before this factor is active.
+        // This also covers the rollback deletes above, which do not clean up codes themselves.
+        await factorHooks.activating(factor.accountId);
         activated = await store.totp.activate(factor.id, factor.accountId, step, now);
       } catch (error) {
         throw await rollBack(error);
@@ -655,12 +660,17 @@ export function createTotp(
       if (!loaded) return { status: "denied", reason: "no_session" };
       const { record } = loaded;
       const factor = await store.totp.findActive(record.accountId);
-      if (!factor) return { status: "denied", reason: "not_found" };
+      // A retry after a failed cleanup finds no factor: it still runs the cleanup.
+      if (!factor) {
+        await factorHooks.removed(record.accountId);
+        return { status: "denied", reason: "not_found" };
+      }
       const enrolled = await enrolledSecondFactors(ctx, record.accountId);
       if (!(await hasFreshStepUp(ctx, record, factorChangeStepUp(enrolled)))) {
         return { status: "denied", reason: "step_up_required" };
       }
       if (!(await store.totp.delete(factor.id, record.accountId))) {
+        await factorHooks.removed(record.accountId);
         return { status: "denied", reason: "not_found" };
       }
       // Revoke first: if the audit sink fails afterwards, no other session survives. One
@@ -687,34 +697,60 @@ export function createTotp(
             factorId: factor.id,
           })
           .catch(() => undefined);
-        await onSecondFactorRemoved(record.accountId).catch(() => undefined);
-        throw new SessionsNotRevokedError(record.accountId, record.id, { cause: error });
+        // A failed cleanup is not swallowed: the cause then holds both errors.
+        const cleanupFailure = await factorHooks.removed(record.accountId).then(
+          () => null,
+          (cleanupError: unknown) => ({ error: cleanupError }),
+        );
+        throw new SessionsNotRevokedError(record.accountId, record.id, {
+          cause: cleanupFailure
+            ? new AggregateError(
+                [error, cleanupFailure.error],
+                "session revocation and recovery code cleanup failed",
+              )
+            : error,
+        });
       }
       // Hook last, also when the audit sink throws: a retried `remove` answers `not_found` and
       // does not reach it. A throwing hook surfaces as `AllSessionsRevokedHookError`, which
       // names how to re-run it. The recovery code cleanup runs also when the sink throws.
-      await finishThenRunHook(revoked, async () => {
-        try {
-          await ctx.emit({
-            type: "totp.removed",
-            accountId: record.accountId,
-            sessionId: record.id,
-            factorId: factor.id,
-          });
-        } finally {
-          await onSecondFactorRemoved(record.accountId);
-        }
-      });
+      await finishThenRunHook(revoked, () =>
+        runAll(
+          () =>
+            ctx.emit({
+              type: "totp.removed",
+              accountId: record.accountId,
+              sessionId: record.id,
+              factorId: factor.id,
+            }),
+          () => factorHooks.removed(record.accountId),
+        ),
+      );
       return { status: "removed" };
     },
 
     async revoke(accountId) {
       const factor = await store.totp.findActive(accountId);
-      // Pending factors too: an enrolment confirmed at this moment must not survive.
-      const deleted = await store.totp.deleteAllForAccount(accountId);
+      // Tokens first: an enrolment that runs with a passkey token fails its check after the
+      // insert, and a token that a recovery code produced must not outlive the factor.
+      const revokedTokens = await store.enrollment.revokeAllForAccount(accountId, clock.now());
+      const tokensEvent =
+        revokedTokens > 0
+          ? ({ type: "enrollment.revoked", accountId, reason: "totp_revoked" } as const)
+          : null;
+      // A retry finds no open token and cannot record the token revocation any more.
+      let tokensRecorded = false;
+      const recordTokensBestEffort = async () => {
+        if (!tokensEvent || tokensRecorded) return;
+        tokensRecorded = true;
+        await ctx.emit(tokensEvent).catch(() => undefined);
+      };
+      let deleted = 0;
       // Always, also without a factor: a retry after a failed revocation must still end them.
       let revoked: Revocation;
       try {
+        // Pending factors too: an enrolment confirmed at this moment must not survive.
+        deleted = await store.totp.deleteAllForAccount(accountId);
         revoked = await internals.revokeAllDeferringHook(accountId);
       } catch (error) {
         // A retry finds no factor and cannot record the removal any more.
@@ -728,23 +764,29 @@ export function createTotp(
             })
             .catch(() => undefined);
         }
+        await recordTokensBestEffort();
         throw error;
       }
       // Hook last: a throwing hook must not skip the audit event, nor a throwing sink the hook.
       // The recovery code cleanup runs also on a retry, and also when the sink throws.
       await finishThenRunHook(revoked, async () => {
-        try {
-          if (deleted > 0) {
-            await ctx.emit({
-              type: "totp.removed",
-              accountId,
-              ...(factor ? { factorId: factor.id } : {}),
-              reason: "administrative",
-            });
-          }
-        } finally {
-          await onSecondFactorRemoved(accountId);
-        }
+        await runAll(
+          async () => {
+            if (deleted > 0) {
+              await ctx.emit({
+                type: "totp.removed",
+                accountId,
+                ...(factor ? { factorId: factor.id } : {}),
+                reason: "administrative",
+              });
+            }
+          },
+          () => factorHooks.removed(accountId),
+        ).catch(async (error: unknown) => {
+          await recordTokensBestEffort();
+          throw error;
+        });
+        if (tokensEvent) await ctx.emit(tokensEvent);
       });
       return deleted > 0;
     },

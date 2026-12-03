@@ -3,7 +3,11 @@
  * at the exact point where it would hurt.
  */
 import { describe, expect, it } from "vitest";
-import { createMemoryStore } from "../src/index.js";
+import {
+  createMemoryStore,
+  RecoveryCodeNotifyError,
+  type RecoveryCodeNotice,
+} from "../src/index.js";
 import type { IdentkitStore } from "../src/storage/types.js";
 import { mfaPolicy, setup, testConfig, testRecoveryCodeConfig } from "./helpers.js";
 
@@ -14,9 +18,11 @@ function hookedRecoveryStore() {
   const hooks: {
     /** Runs once, right before a set is replaced. */
     beforeReplaceSet: (() => Promise<void>) | null;
+    /** Runs once, right after a set was replaced. */
+    afterReplaceSet: (() => Promise<void>) | null;
     /** Runs once, right after an enrollment token was issued. */
     afterEnrollmentIssue: (() => Promise<void>) | null;
-  } = { beforeReplaceSet: null, afterEnrollmentIssue: null };
+  } = { beforeReplaceSet: null, afterReplaceSet: null, afterEnrollmentIssue: null };
   const take = <K extends keyof typeof hooks>(key: K) => {
     const hook = hooks[key];
     hooks[key] = null;
@@ -35,7 +41,9 @@ function hookedRecoveryStore() {
       ...codes,
       replaceSet: async (accountId, rows) => {
         await take("beforeReplaceSet")?.();
-        return codes.replaceSet(accountId, rows);
+        const replaced = await codes.replaceSet(accountId, rows);
+        await take("afterReplaceSet")?.();
+        return replaced;
       },
     },
   };
@@ -44,12 +52,16 @@ function hookedRecoveryStore() {
 
 function raceSetup() {
   const { store, hooks } = hookedRecoveryStore();
+  /** Runs inside `notify`, with the notice. */
+  const notifier: { current: ((notice: RecoveryCodeNotice) => Promise<void>) | null } = {
+    current: null,
+  };
   const enrollmentTokens: string[] = [];
   const t = setup({
     store,
     policy: mfaPolicy,
     config: { ...testConfig, recoveryCodes: testRecoveryCodeConfig },
-    recoveryCodes: { notify: () => undefined },
+    recoveryCodes: { notify: (notice) => notifier.current?.(notice) },
     wrapHasher: (hasher) => ({
       digest: async (purpose, value) => {
         if (purpose === "enrollment-token") enrollmentTokens.push(value);
@@ -85,7 +97,7 @@ function raceSetup() {
     return result;
   }
 
-  return { ...t, hooks, enrollmentTokens, passkeyUser, pendingSignIn, generated };
+  return { ...t, hooks, notifier, enrollmentTokens, passkeyUser, pendingSignIn, generated };
 }
 
 describe("recovery code races", () => {
@@ -178,18 +190,95 @@ describe("recovery code races", () => {
     ).toEqual({ status: "failed", reason: "invalid" });
   });
 
-  it("a redemption during a regeneration spends a code of the earlier set at most", async () => {
+  it("a redemption during a regeneration spends a code of the earlier set, then the set goes", async () => {
     const t = raceSetup();
     const user = await t.passkeyUser("person@example.org");
-    const { codes } = await t.generated(user.token);
+    const earlier = await t.generated(user.token);
     const pending = await t.pendingSignIn("person@example.org");
-    const [redeemed, next] = await Promise.all([
-      t.ik.recoveryCodes.redeem({ pendingToken: pending }, { code: codes[0] ?? "" }),
-      t.generated(user.token),
-    ]);
-    expect(["enrollment_granted", "failed"]).toContain(redeemed.status);
-    const status = await t.ik.recoveryCodes.status(user.accountId);
-    expect(status).toMatchObject({ total: 10, remaining: 10 });
-    expect(next.codes).not.toContain(codes[0]);
+    let redeemed: Awaited<ReturnType<typeof t.ik.recoveryCodes.redeem>> | null = null;
+    t.hooks.beforeReplaceSet = async () => {
+      redeemed = await t.ik.recoveryCodes.redeem(
+        { pendingToken: pending },
+        { code: earlier.codes[0] ?? "" },
+      );
+    };
+    const next = await t.generated(user.token);
+    expect(redeemed).toMatchObject({ status: "enrollment_granted", remaining: 9 });
+    // The success carries the earlier set's id, not the new one's.
+    expect(t.audit.ofType("recovery_code.redeemed").at(-1)).toMatchObject({
+      setId: earlier.setId,
+    });
+    // The earlier set is gone: only the new set is stored, whole and unused.
+    const summary = await t.store.recoveryCodes?.summary(user.accountId);
+    expect(summary).toMatchObject({ setId: next.setId, total: 10, unused: 10 });
+    expect(next.setId).not.toBe(earlier.setId);
+    expect(next.codes).not.toContain(earlier.codes[0]);
+  });
+
+  it("a generate that a concurrent generate replaced is denied as superseded", async () => {
+    const t = raceSetup();
+    const user = await t.passkeyUser("person@example.org");
+    let other: Awaited<ReturnType<typeof t.generated>> | null = null;
+    t.hooks.afterReplaceSet = async () => {
+      other = await t.generated(user.token);
+    };
+    expect(await t.ik.recoveryCodes.generate(user.token)).toEqual({
+      status: "denied",
+      reason: "superseded",
+    });
+    // The other call's set stands, whole and usable; this call's codes were never shown.
+    const stored = other as Awaited<ReturnType<typeof t.generated>> | null;
+    if (!stored) throw new Error("no concurrent generate");
+    expect(await t.store.recoveryCodes?.summary(user.accountId)).toMatchObject({
+      setId: stored.setId,
+      total: 10,
+      unused: 10,
+    });
+    expect(t.audit.ofType("recovery_codes.generated")).toHaveLength(1);
+    const redeemed = await t.ik.recoveryCodes.redeem(
+      { pendingToken: await t.pendingSignIn("person@example.org") },
+      { code: stored.codes[0] ?? "" },
+    );
+    expect(redeemed.status).toBe("enrollment_granted");
+  });
+
+  it("a notify failure on generate deletes only its own set", async () => {
+    const t = raceSetup();
+    const user = await t.passkeyUser("person@example.org");
+    let other: Awaited<ReturnType<typeof t.generated>> | null = null;
+    t.notifier.current = async () => {
+      t.notifier.current = null;
+      // A concurrent generate stores its own set while this call's notify runs, then this fails.
+      other = await t.generated(user.token);
+      throw new Error("mail down");
+    };
+    await expect(t.ik.recoveryCodes.generate(user.token)).rejects.toThrow(RecoveryCodeNotifyError);
+    const stored = other as Awaited<ReturnType<typeof t.generated>> | null;
+    if (!stored) throw new Error("no concurrent generate");
+    expect(await t.store.recoveryCodes?.summary(user.accountId)).toMatchObject({
+      setId: stored.setId,
+      total: 10,
+    });
+  });
+
+  it("a failed re-check on generate deletes only its own set", async () => {
+    const t = raceSetup();
+    const user = await t.passkeyUser("person@example.org");
+    let other: Awaited<ReturnType<typeof t.generated>> | null = null;
+    t.hooks.afterReplaceSet = async () => {
+      // A concurrent generate stores its own set, then this call's step-up runs out.
+      other = await t.generated(user.token);
+      t.clock.advanceSeconds(testConfig.stepUp.validitySeconds);
+    };
+    expect(await t.ik.recoveryCodes.generate(user.token)).toEqual({
+      status: "denied",
+      reason: "step_up_required",
+    });
+    const stored = other as Awaited<ReturnType<typeof t.generated>> | null;
+    if (!stored) throw new Error("no concurrent generate");
+    expect(await t.store.recoveryCodes?.summary(user.accountId)).toMatchObject({
+      setId: stored.setId,
+      total: 10,
+    });
   });
 });

@@ -583,6 +583,7 @@ describe("recovery codes: setup", () => {
         consume: () => Promise.reject(new Error("no such table")),
         summary: () => Promise.reject(new Error("no such table")),
         deleteAllForAccount: () => Promise.reject(new Error("no such table")),
+        deleteSet: () => Promise.reject(new Error("no such table")),
       },
     };
     const t = setup({ store });
@@ -639,5 +640,231 @@ describe("recovery codes: setup", () => {
     expect(parsesRecoveryConfig({ enrollmentTtlSeconds: 59 })).toBe(false);
     expect(parsesRecoveryConfig({ enrollmentTtlSeconds: 3601 })).toBe(false);
     expect(parsesRecoveryConfig({ extra: 1 })).toBe(false);
+  });
+});
+
+/** The store with a `deleteAllForAccount` that throws while `failures.deleteAll` is above 0. */
+function failingCodeCleanup(base: IdentkitStore = createMemoryStore()) {
+  const codes = base.recoveryCodes;
+  if (!codes) throw new Error("store has no recoveryCodes");
+  const failures = { deleteAll: 0 };
+  const store: IdentkitStore = {
+    ...base,
+    recoveryCodes: {
+      ...codes,
+      deleteAllForAccount: async (accountId) => {
+        if (failures.deleteAll > 0) {
+          failures.deleteAll -= 1;
+          throw new Error("code store down");
+        }
+        return codes.deleteAllForAccount(accountId);
+      },
+    },
+  };
+  return { store, failures };
+}
+
+type RecoveryT = ReturnType<typeof recoverySetup>;
+
+/** Redeems one code through a pending sign-in; returns the enrollment token. */
+async function redeemToken(t: RecoveryT, email: string, codes: string[]) {
+  const redeemed = await t.ik.recoveryCodes.redeem(
+    { pendingToken: await t.pendingSignIn(email) },
+    { code: firstOf(codes) },
+  );
+  if (redeemed.status !== "enrollment_granted") throw new Error(redeemed.status);
+  return redeemed.enrollmentToken;
+}
+
+/** The registration start that an enrollment token allows: ok while it lives. */
+const registrationStart = async (t: RecoveryT, enrollmentToken: string) =>
+  (await t.ik.passkeys.startRegistration({ enrollmentToken })).status;
+
+describe("recovery codes: lockdown ends enrollment tokens", () => {
+  it("an administrative revoke ends the token that a code produced", async () => {
+    const t = recoverySetup();
+    const user = await t.userWithCodes("person@example.org");
+    const token = await redeemToken(t, "person@example.org", user.codes);
+    expect(await registrationStart(t, token)).toBe("ok");
+    expect(await t.ik.recoveryCodes.revoke(user.accountId)).toBe(10);
+    expect(await registrationStart(t, token)).toBe("denied");
+    expect(t.audit.ofType("enrollment.revoked")).toEqual([
+      expect.objectContaining({ accountId: user.accountId, reason: "recovery_codes_revoked" }),
+    ]);
+  });
+
+  it("removing the last passkey ends the token that a code produced", async () => {
+    const t = recoverySetup();
+    const user = await t.userWithCodes("person@example.org");
+    const token = await redeemToken(t, "person@example.org", user.codes);
+    expect(await registrationStart(t, token)).toBe("ok");
+    expect(await t.ik.passkeys.remove(user.token, user.credentialId)).toEqual({
+      status: "removed",
+    });
+    expect(await registrationStart(t, token)).toBe("denied");
+    expect(t.audit.ofType("enrollment.revoked")).toEqual([
+      expect.objectContaining({ accountId: user.accountId, reason: "last_factor_removed" }),
+    ]);
+  });
+
+  it("removing the last TOTP factor ends the token that a code produced", async () => {
+    const t = recoverySetup();
+    const user = await totpUserWithCodes(t);
+    const redeemed = await t.ik.recoveryCodes.redeem(
+      { pendingToken: await t.pendingSignIn("person@example.org") },
+      { code: firstOf(await generatedCodes(t, user.token)) },
+    );
+    if (redeemed.status !== "enrollment_granted") throw new Error(redeemed.status);
+    const token = redeemed.enrollmentToken;
+    expect(await registrationStart(t, token)).toBe("ok");
+    expect(await t.ik.totp.remove(user.token)).toEqual({ status: "removed" });
+    expect(await registrationStart(t, token)).toBe("denied");
+  });
+
+  it("an administrative TOTP revoke ends the token, also while a passkey is left", async () => {
+    const t = recoverySetup();
+    const user = await t.userWithCodes("person@example.org");
+    await t.enrolTotp(user.token);
+    const token = await redeemToken(t, "person@example.org", user.codes);
+    expect(await registrationStart(t, token)).toBe("ok");
+    expect(await t.ik.totp.revoke(user.accountId)).toBe(true);
+    expect(await registrationStart(t, token)).toBe("denied");
+    expect(t.audit.ofType("enrollment.revoked")).toEqual([
+      expect.objectContaining({ accountId: user.accountId, reason: "totp_revoked" }),
+    ]);
+    // The passkey is left, so the codes stay.
+    expect((await t.ik.recoveryCodes.status(user.accountId))?.remaining).toBe(9);
+  });
+});
+
+/** A fresh set for a session; the codes of the set. */
+async function generatedCodes(t: RecoveryT, token: string) {
+  const generated = await t.ik.recoveryCodes.generate(token);
+  if (generated.status !== "ok") throw new Error(generated.reason);
+  return generated.codes;
+}
+
+describe("recovery codes: codes never come back with a later factor", () => {
+  it("codes that a failed cleanup left die when the next first passkey activates", async () => {
+    const { store, failures } = failingCodeCleanup();
+    const t = recoverySetup({ store });
+    const user = await t.userWithCodes("person@example.org");
+    failures.deleteAll = 1;
+    await expect(t.ik.passkeys.remove(user.token, user.credentialId)).rejects.toThrow(
+      "code store down",
+    );
+    // The cleanup failed: the codes of an account without a factor are still there.
+    expect((await t.ik.recoveryCodes.status(user.accountId))?.remaining).toBe(10);
+    const issued = await t.ik.passkeys.issueEnrollmentToken(user.accountId);
+    const grant = { enrollmentToken: issued.token };
+    const start = await t.ik.passkeys.startRegistration(grant);
+    if (start.status !== "ok") throw new Error(start.reason);
+    const finish = await t.ik.passkeys.finishRegistration(
+      grant,
+      t.authenticator.register(start.options),
+    );
+    expect(finish.status).toBe("registered");
+    expect(await t.ik.recoveryCodes.status(user.accountId)).toBeNull();
+    expect(t.audit.ofType("recovery_codes.revoked").at(-1)).toMatchObject({
+      accountId: user.accountId,
+      reason: "stale_before_first_factor",
+      count: 10,
+    });
+  });
+
+  it("codes that a failed cleanup left die when the next first TOTP factor activates", async () => {
+    const { store, failures } = failingCodeCleanup();
+    const t = recoverySetup({ store });
+    const user = await totpUserWithCodes(t);
+    failures.deleteAll = 1;
+    await expect(t.ik.totp.remove(user.token)).rejects.toThrow("code store down");
+    expect((await t.ik.recoveryCodes.status(user.accountId))?.remaining).toBe(10);
+    await t.enrolTotp(user.token);
+    expect(await t.ik.recoveryCodes.status(user.accountId)).toBeNull();
+  });
+
+  it("a codes set stays when the account has another active factor at the activation", async () => {
+    const t = recoverySetup();
+    const user = await t.userWithCodes("person@example.org");
+    await t.enrolTotp(user.token);
+    expect((await t.ik.recoveryCodes.status(user.accountId))?.remaining).toBe(10);
+    expect(t.audit.ofType("recovery_codes.revoked")).toEqual([]);
+  });
+
+  it("a retried TOTP removal runs the cleanup that the first call lost", async () => {
+    const { store, failures } = failingCodeCleanup();
+    const t = recoverySetup({ store });
+    const user = await totpUserWithCodes(t);
+    failures.deleteAll = 1;
+    await expect(t.ik.totp.remove(user.token)).rejects.toThrow("code store down");
+    expect((await t.ik.recoveryCodes.status(user.accountId))?.remaining).toBe(10);
+    expect(await t.ik.totp.remove(user.token)).toEqual({ status: "denied", reason: "not_found" });
+    expect(await t.ik.recoveryCodes.status(user.accountId)).toBeNull();
+  });
+
+  it("a TOTP removal that lost the delete race to another removal still runs the cleanup", async () => {
+    const base = createMemoryStore();
+    const racing: IdentkitStore = {
+      ...base,
+      totp: {
+        ...base.totp,
+        // Another call removed the factor between the lookup and this delete.
+        delete: async (id, accountId) => {
+          await base.totp.delete(id, accountId);
+          return false;
+        },
+      },
+    };
+    const t = recoverySetup({ store: racing });
+    const user = await totpUserWithCodes(t);
+    expect(await t.ik.totp.remove(user.token)).toEqual({ status: "denied", reason: "not_found" });
+    expect(await t.ik.recoveryCodes.status(user.accountId)).toBeNull();
+  });
+
+  it("a TOTP removal whose revocation and cleanup both fail reports both errors", async () => {
+    const { store: totpStore, hooks } = hookedTotpStore();
+    const { store, failures } = failingCodeCleanup(totpStore);
+    const t = recoverySetup({ store });
+    const user = await totpUserWithCodes(t);
+    hooks.failRevokeAll = 2;
+    failures.deleteAll = 1;
+    const error: unknown = await t.ik.totp.remove(user.token).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SessionsNotRevokedError);
+    const cause = (error as SessionsNotRevokedError).cause;
+    expect(cause).toBeInstanceOf(AggregateError);
+    expect((cause as AggregateError).errors.map((e: Error) => e.message)).toEqual([
+      "store unavailable",
+      "code store down",
+    ]);
+  });
+});
+
+const failSinkFor = (t: RecoveryT, type: string) => {
+  const emit = t.audit.emit.bind(t.audit);
+  t.audit.emit = (event) => {
+    if (event.type === type) throw new Error("sink down");
+    return emit(event);
+  };
+};
+
+describe("recovery codes: a failing cleanup does not hide the audit error", () => {
+  it("passkeys.remove throws the sink's error first", async () => {
+    const { store, failures } = failingCodeCleanup();
+    const t = recoverySetup({ store });
+    const user = await t.userWithCodes("person@example.org");
+    failSinkFor(t, "passkey.removed");
+    failures.deleteAll = 1;
+    await expect(t.ik.passkeys.remove(user.token, user.credentialId)).rejects.toThrow("sink down");
+    expect(failures.deleteAll).toBe(0);
+  });
+
+  it("totp.remove throws the sink's error first", async () => {
+    const { store, failures } = failingCodeCleanup();
+    const t = recoverySetup({ store });
+    const user = await totpUserWithCodes(t);
+    failSinkFor(t, "totp.removed");
+    failures.deleteAll = 1;
+    await expect(t.ik.totp.remove(user.token)).rejects.toThrow("sink down");
+    expect(failures.deleteAll).toBe(0);
   });
 });

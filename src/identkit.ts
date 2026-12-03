@@ -319,7 +319,7 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
   const recovery = options.recoveryCodes
     ? createRecoveryCodes(ctx, sessions, internals, parseRecoveryCodeOptions(options.recoveryCodes))
     : null;
-  const onSecondFactorRemoved = recovery?.onSecondFactorRemoved ?? noRecoveryCodeCleanup;
+  const factorHooks = recovery?.factorHooks ?? noRecoveryCodeCleanup;
   const jwt = options.jwt
     ? createJwt(ctx, internals, options.jwt, devices?.internals ?? null, agents?.internals ?? null)
     : null;
@@ -330,11 +330,11 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
       invitations: invitations ? (ctx.store.invitations ?? null) : null,
       signInLinks,
     }),
-    passkeys: createPasskeys(ctx, core, sessions, internals, onSecondFactorRemoved),
+    passkeys: createPasskeys(ctx, core, sessions, internals, factorHooks),
     stepUp: createStepUp(ctx, otp, core, totpEngine, internals),
     sessions,
     approvals: createApprovals(ctx, core, totpEngine, internals),
-    totp: createTotp(ctx, totpEngine, sessions, internals, onSecondFactorRemoved),
+    totp: createTotp(ctx, totpEngine, sessions, internals, factorHooks),
     accounts: createAccounts(ctx, (accountId) => internals.revokeAllDeferringHook(accountId)),
     identityVerification: createIdentityVerification(ctx),
     oidc: options.oidc ? createOidc(ctx, internals, options.oidc) : unconfiguredOidc(),

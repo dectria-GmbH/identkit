@@ -4,6 +4,7 @@ import { addSeconds } from "./clock.js";
 import type { IdentkitConfig, SignInPolicy } from "./config.js";
 import type { Context } from "./context.js";
 import { randomId, randomToken } from "./crypto.js";
+import { runAll } from "./first-error.js";
 import {
   InvalidArgumentError,
   MethodNotAllowedError,
@@ -61,7 +62,7 @@ export type GenerateRecoveryCodesResult =
   | { status: "ok"; codes: string[]; setId: string; createdAt: Date }
   | {
       status: "denied";
-      reason: "no_session" | "step_up_required" | "no_second_factor" | "not_allowed";
+      reason: "no_session" | "step_up_required" | "no_second_factor" | "not_allowed" | "superseded";
     };
 
 export type RedeemRecoveryCodeResult =
@@ -79,6 +80,8 @@ export interface RecoveryCodes {
    * Generates a new set of codes for the session's account and returns them, the only time they
    * are visible. Deletes the earlier set. Needs a full session, a second factor and a fresh
    * step-up with the strongest factor of the account (passkey, else TOTP). Calls `notify`.
+   * Denies with `superseded` if a concurrent `generate` of the account replaced this set: the
+   * codes of this call are then gone and none is shown.
    */
   generate(sessionToken: string): Promise<GenerateRecoveryCodesResult>;
   /** The state of the session's code set, or null without a session or without codes. */
@@ -92,15 +95,25 @@ export interface RecoveryCodes {
   redeem(grant: RecoveryGrant, input: { code: string }): Promise<RedeemRecoveryCodeResult>;
   /** Administrative: takes a bare id. The state of the account's code set, or null. */
   status(accountId: string): Promise<RecoveryCodeStatus | null>;
-  /** Administrative: deletes the account's codes and returns how many it deleted. */
+  /**
+   * Administrative: deletes the account's codes and ends its enrollment tokens, so a token that a
+   * redemption produced dies with the codes. Returns how many codes it deleted.
+   */
   revoke(accountId: string): Promise<number>;
 }
 
 /**
- * Called by the passkey and TOTP calls after a second factor was removed. Deletes the account's
- * codes when no second factor is left, so printed codes never come back with a later factor.
+ * What the passkey and TOTP calls tell the recovery codes about the account's second factors.
+ * `removed` runs after a removal. When no second factor is left, it deletes the account's codes
+ * and ends its enrollment tokens, so a token or printed codes never outlive the last factor.
+ * `activating` runs right before a factor becomes active. If the account has no other active
+ * second factor, it deletes codes that an earlier failed cleanup left behind, so they never
+ * come back with a later factor.
  */
-export type SecondFactorRemovedHook = (accountId: string) => Promise<void>;
+export interface SecondFactorHooks {
+  removed(accountId: string): Promise<void>;
+  activating(accountId: string): Promise<void>;
+}
 
 type RecoverySettings = NonNullable<IdentkitConfig["recoveryCodes"]>;
 type RecoveryCodeStore = NonNullable<IdentkitStore["recoveryCodes"]>;
@@ -135,7 +148,7 @@ export function createRecoveryCodes(
   sessions: Sessions,
   internals: SessionInternals,
   options: RecoveryCodeOptions,
-): { recoveryCodes: RecoveryCodes; onSecondFactorRemoved: SecondFactorRemovedHook } {
+): { recoveryCodes: RecoveryCodes; factorHooks: SecondFactorHooks } {
   const { store, hasher, clock } = ctx;
   if (!ctx.config.recoveryCodes) throw new NotConfiguredError("config.recoveryCodes");
   if (!store.recoveryCodes) throw new NotConfiguredError("store.recoveryCodes");
@@ -173,6 +186,42 @@ export function createRecoveryCodes(
     if (enrolled.length === 0) return "no_second_factor";
     const fresh = await hasFreshStepUp(ctx, live, factorChangeStepUp(enrolled));
     return fresh ? "ok" : "step_up_required";
+  }
+
+  /**
+   * Ends the account's enrollment tokens, then deletes its codes, and records both. The tokens
+   * go first: a registration that runs with one of them fails its check after the insert. An
+   * error from the sink does not skip the other event. Returns how many codes it deleted.
+   */
+  async function lockDown(
+    accountId: string,
+    reasons: { codes: string; tokens: string },
+  ): Promise<number> {
+    const tokensEvent = { type: "enrollment.revoked", accountId, reason: reasons.tokens } as const;
+    const tokens = await store.enrollment.revokeAllForAccount(accountId, clock.now());
+    let deleted: number;
+    try {
+      deleted = await codes.deleteAllForAccount(accountId);
+    } catch (error) {
+      if (tokens > 0) await ctx.emit(tokensEvent).catch(() => undefined);
+      throw error;
+    }
+    await runAll(
+      async () => {
+        if (deleted > 0) {
+          await ctx.emit({
+            type: "recovery_codes.revoked",
+            accountId,
+            reason: reasons.codes,
+            count: deleted,
+          });
+        }
+      },
+      async () => {
+        if (tokens > 0) await ctx.emit(tokensEvent);
+      },
+    );
+    return deleted;
   }
 
   async function failRedeem(
@@ -251,8 +300,13 @@ export function createRecoveryCodes(
       // missed this set. Without the grant, the set goes and no code is shown.
       const after = await generateGrant(record.id);
       if (after !== "ok") {
-        await codes.deleteAllForAccount(accountId);
+        await codes.deleteSet(accountId, setId);
         return { status: "denied", reason: after };
+      }
+      // A concurrent `generate` may have replaced this set already. Its codes are dead, and
+      // the other call owns the stored set, so this call deletes nothing and shows nothing.
+      if ((await codes.summary(accountId))?.setId !== setId) {
+        return { status: "denied", reason: "superseded" };
       }
       if (replaced > 0) {
         await ctx.emit({
@@ -273,8 +327,9 @@ export function createRecoveryCodes(
       try {
         await notify({ accountId, kind: "generated", remaining: settings.count });
       } catch (cause) {
-        // Codes the owner was not told about are never shown, and none stay usable.
-        const deleted = await codes.deleteAllForAccount(accountId).catch(() => 0);
+        // Codes the owner was not told about are never shown, and none stay usable. Only this
+        // call's set goes: a concurrent `generate` owns its own.
+        const deleted = await codes.deleteSet(accountId, setId).catch(() => 0);
         if (deleted > 0) {
           await ctx
             .emit({
@@ -365,33 +420,31 @@ export function createRecoveryCodes(
     },
 
     async revoke(accountId) {
+      return lockDown(accountId, { codes: "administrative", tokens: "recovery_codes_revoked" });
+    },
+  };
+
+  const factorHooks: SecondFactorHooks = {
+    async removed(accountId) {
+      if ((await enrolledSecondFactors(ctx, accountId)).length > 0) return;
+      await lockDown(accountId, { codes: "last_factor_removed", tokens: "last_factor_removed" });
+    },
+    async activating(accountId) {
+      if ((await enrolledSecondFactors(ctx, accountId)).length > 0) return;
+      // Codes can only be left over here if an earlier cleanup failed.
       const deleted = await codes.deleteAllForAccount(accountId);
       if (deleted > 0) {
         await ctx.emit({
           type: "recovery_codes.revoked",
           accountId,
-          reason: "administrative",
+          reason: "stale_before_first_factor",
           count: deleted,
         });
       }
-      return deleted;
     },
   };
 
-  async function onSecondFactorRemoved(accountId: string): Promise<void> {
-    if ((await enrolledSecondFactors(ctx, accountId)).length > 0) return;
-    const deleted = await codes.deleteAllForAccount(accountId);
-    if (deleted > 0) {
-      await ctx.emit({
-        type: "recovery_codes.revoked",
-        accountId,
-        reason: "last_factor_removed",
-        count: deleted,
-      });
-    }
-  }
-
-  return { recoveryCodes, onSecondFactorRemoved };
+  return { recoveryCodes, factorHooks };
 }
 
 const notConfigured = () => Promise.reject(new NotConfiguredError("recoveryCodes"));
@@ -406,5 +459,8 @@ export function unconfiguredRecoveryCodes(): RecoveryCodes {
   };
 }
 
-/** Without the option, a factor removal leaves the table alone: it may not exist. */
-export const noRecoveryCodeCleanup: SecondFactorRemovedHook = () => Promise.resolve();
+/** Without the option, a factor change leaves the table alone: it may not exist. */
+export const noRecoveryCodeCleanup: SecondFactorHooks = {
+  removed: () => Promise.resolve(),
+  activating: () => Promise.resolve(),
+};
