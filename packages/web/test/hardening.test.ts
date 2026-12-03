@@ -198,12 +198,14 @@ describe("onError", () => {
   });
 
   it("still answers 500 when onError throws", async () => {
+    let calls = 0;
     const { f, recorder } = await recordedFixture({
       handler: {
         clientKey: () => {
           throw new Error("no client address");
         },
         onError: () => {
+          calls += 1;
           throw new Error("the logger is down");
         },
       },
@@ -211,6 +213,7 @@ describe("onError", () => {
     const seen = await f.browser().post("/email/request", { email: EMAIL });
     expect(seen.status).toBe(500);
     expect(seen.body).toEqual({ error: "internal_error" });
+    expect(calls).toBe(1);
     expect(recorder.calls).toEqual([]);
   });
 
@@ -233,10 +236,14 @@ describe("onError", () => {
   };
 
   it("drops the rejection of an async onError", async () => {
+    let calls = 0;
     const { f, recorder } = await recordedFixture({
       handler: {
         clientKey: failingClientKey,
-        onError: () => Promise.reject(new Error("the logger is down")),
+        onError: () => {
+          calls += 1;
+          return Promise.reject(new Error("the logger is down"));
+        },
       },
     });
     const unhandled = await unhandledDuring(async () => {
@@ -244,6 +251,7 @@ describe("onError", () => {
       expect(seen.status).toBe(500);
     });
     expect(unhandled).toEqual([]);
+    expect(calls).toBe(1);
     expect(recorder.calls).toEqual([]);
   });
 
@@ -253,10 +261,14 @@ describe("onError", () => {
         throw new Error("catch is broken");
       }
     }
+    let calls = 0;
     const { f } = await recordedFixture({
       handler: {
         clientKey: failingClientKey,
-        onError: () => StubbornPromise.reject(new Error("the logger is down")),
+        onError: () => {
+          calls += 1;
+          return StubbornPromise.reject(new Error("the logger is down"));
+        },
       },
     });
     const unhandled = await unhandledDuring(async () => {
@@ -264,6 +276,7 @@ describe("onError", () => {
       expect(seen.status).toBe(500);
     });
     expect(unhandled).toEqual([]);
+    expect(calls).toBe(1);
   });
 
   it("warns once per handler when rateLimit is not set", async () => {

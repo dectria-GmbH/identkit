@@ -298,16 +298,17 @@ Two GET routes have an effect:
   valid gives `signed_out` and no `Set-Cookie`, so the route cannot race a parallel sign-in. Only
   sign-out clears the session cookie.
 
-A sign-in revokes the session that the browser still holds, and a sign-out revokes the session
-and a pending second-factor token on the server. Both are best effort: an error of identkit goes
-to `onError` as a `SessionRevokeFailed`, the sign-in still answers `signed_in` with the new
-cookie, and the sign-out still clears every cookie. If a sign-out revoke fails, the session may
-stay valid on the server until its idle or absolute timeout. If the revoke of the previous
-session fails at sign-in, that old session may stay valid outside the browser until it times
-out. Alert on `SessionRevokeFailed` to catch both.
+A sign-in revokes the session that the browser still holds, and a sign-out revokes the session and
+a pending second-factor token on the server. Both are best effort: an error of identkit goes to
+`onError` as a `SessionRevokeFailed` (exported by the package; the identkit error is its `cause`,
+and its `reason` is `sign_in`, `sign_out` or `sign_out_pending`), the sign-in still answers
+`signed_in` with the new cookie, and the sign-out still clears every cookie. If a sign-out revoke
+fails, the session may stay valid on the server until its idle or absolute timeout. If the revoke
+of the previous session fails at sign-in, that old session may stay valid outside the browser
+until it times out. Alert on `SessionRevokeFailed` to catch both.
 
-Hosts receive `SessionRevokeFailed` (exported by the package) in `onError`, with the identkit
-error as `cause`. Its `reason` is `sign_in`, `sign_out` or `sign_out_pending`.
+An async `onError` should return a native promise. The handler drops a rejection of any
+thenable, but a native promise is the case that it is built for.
 
 ## Not built
 
