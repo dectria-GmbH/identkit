@@ -759,8 +759,8 @@ Recovery codes:
 - `generate(sessionToken)` needs a full session, a second factor (passkey or TOTP) and a fresh
   step-up with the strongest factor of the account, as for a factor change (see "TOTP"). It
   returns `count` new codes and deletes the earlier set of the account. This is the only time the
-  codes are visible. Each code has `length` Crockford base32 characters from `node:crypto`, shown in
-  groups of four joined by `-`. `redeem` accepts lower case, spaces and hyphens, and reads O as 0
+  codes are visible. Each code has `length` Crockford base32 characters, drawn by rejection
+  sampling over Web Crypto `getRandomValues`, shown in groups of four joined by `-`. `redeem` accepts lower case, spaces and hyphens, and reads O as 0
   and I and L as 1. identkit stores only the keyed HMAC digest of each code, bound to the account.
 - `redeem(grant, { code })` takes a pending sign-in (`{ pendingToken }`, after the first factor) or
   a full session (`{ sessionToken }`). The account must still have a second factor. A success
@@ -780,18 +780,24 @@ Recovery codes:
 - `notify` is required. identkit calls it after each `generate` and each redemption, after the
   audit events, with `{ accountId, kind, remaining }`, never a code. Tell the owner, for example by
   mail. If it throws, the call throws `RecoveryCodeNotifyError`: after `generate`, the new set is
-  deleted and no code is returned; after a redemption, the code stays spent, and the enrollment
+  deleted (only that set, never one that a concurrent `generate` stored) and no code is returned; after a redemption, the code stays spent, and the enrollment
   token is revoked and not returned.
 - The policy field `recoveryCodes` decides who may use them. `non_privileged`: identkit calls
   `isPrivilegedAccount`; a privileged account gets `not_allowed` from `generate` and `invalid` from
   `redeem`, and no code is spent. `off`: `generate` and `redeem` throw `MethodNotAllowedError`;
   `status`, `remaining` and `revoke` still work.
 - When a passkey or TOTP removal or revocation leaves the account without a second factor, identkit
-  deletes its codes (`recovery_codes.revoked`, reason `last_factor_removed`). So printed codes never
-  come back with a later factor. This runs only while the option `recoveryCodes` is set (see
-  "Operator duties").
-- After its writes, `generate` checks its grant again (session, factor and step-up) and deletes the
-  set if the grant is gone. `redeem` checks the session, the account and a second factor again after
+  deletes its codes (`recovery_codes.revoked`, reason `last_factor_removed`) and revokes its
+  enrollment tokens (`enrollment.revoked`, reason `last_factor_removed`), so a token that a code
+  produced does not outlive the last factor. `recoveryCodes.revoke` and `totp.revoke` also revoke
+  the account's enrollment tokens, as `passkeys.revoke` does. Before a passkey or TOTP factor
+  becomes active on an account with no other active second factor, identkit deletes codes that an
+  earlier failed cleanup left (`recovery_codes.revoked`, reason `stale_before_first_factor`). So
+  printed codes never come back with a later factor. All of this runs only while the option
+  `recoveryCodes` is set (see "Operator duties").
+- After its writes, `generate` checks its grant again (session, factor and step-up) and deletes its
+  own set if the grant is gone. If a concurrent `generate` replaced the set, the call answers
+  `denied` with reason `superseded` and shows no code: the other call's set stands. `redeem` checks the session, the account and a second factor again after
   it issued the token, and revokes the token if one is gone.
 
 Recovery codes and the standards:
@@ -808,9 +814,12 @@ Recovery codes and the standards:
   an e-mail code, a sign-in link or an external provider. NIST does not accept e-mail as an
   authenticator (see "Sign-in policy"), so a redemption after an e-mail first factor is not that
   option.
-- NIST section "Saved Recovery Codes" asks for at least 64 bits, a hashed store, throttling and
-  invalidation after use; identkit does all four. It also asks for a new code after each use.
-  identkit does not issue one: `redeem` returns `remaining`, and your UI asks the owner to generate
+- NIST section "Saved Recovery Codes" asks for at least 64 bits, throttling and invalidation after
+  use, and refers to Sec. 3.1.1.2 (salted password hashing) for storage. identkit stores a keyed
+  HMAC bound to the account, not a salted password hash. That meets the look-up secret rule in
+  Sec. 3.1.2, which allows an unsalted hash for secrets of at least 112 bits; the minimum code
+  length gives 115 bits. It does not meet Sec. 3.1.1.2 as written. NIST also asks for a new code
+  after each use. identkit does not issue one: `redeem` returns `remaining`, and your UI asks the owner to generate
   a new set after the new passkey works.
 - NIST section "Account Recovery Notification" asks for a notification after every account
   recovery. That is why `notify` is required and fails closed.
@@ -2607,13 +2616,16 @@ compiling.
 
 Recovery code events carry `setId`, `count`, `recoveryCodeId` or `remaining`, never a code or its
 digest: `recovery_codes.generated` (with `setId` and `count`), `recovery_codes.revoked` (reason
-`regenerated`, `last_factor_removed`, `administrative` or `notify_failed`, with `count`),
+`regenerated`, `last_factor_removed`, `stale_before_first_factor`, `administrative` or
+`notify_failed`, with `count`),
 `recovery_code.redeemed` (with `setId`, `recoveryCodeId` and `remaining`),
 `recovery_code.redeem_failed` (reason `no_session`, `not_allowed`, `no_second_factor`, `locked`,
 `malformed`, `wrong_code`, `no_codes` or `factor_removed`) and `recovery_code.locked`. A redemption
 also records `enrollment.issued` with reason `recovery_code`, and revokes a pending sign-in with
 `session.revoked` reason `recovery_code`. A failed `notify` after a redemption records
-`enrollment.revoked` with reason `notify_failed`. The types `AuditEventType`, `AuditEvent` (new
+`enrollment.revoked` with reason `notify_failed`. A lockdown that ends enrollment tokens records
+`enrollment.revoked` with reason `recovery_codes_revoked` (`recoveryCodes.revoke`), `totp_revoked`
+(`totp.revoke`) or `last_factor_removed`. The types `AuditEventType`, `AuditEvent` (new
 fields `setId`, `recoveryCodeId`, `count` and `remaining`) and the reasons grow: an exhaustive
 `switch` stops compiling.
 
@@ -3004,8 +3016,12 @@ identkit leaves these to the consumer:
 
 - Restrict `accounts.unlock` and `accounts.unlockAddress` to an operator role, like every other
   administrative call.
-- Recovery codes: alert on `recovery_code.redeemed` and `recovery_code.locked`. After a
-  redemption, ask the owner to generate a new set once the new passkey works. Before you remove the
+- Recovery codes: alert on `recovery_code.redeemed` and `recovery_code.locked`. After an
+  unexpected `recovery_code.redeemed`, call `passkeys.revokeEnrollmentTokens(accountId)` (the token
+  that the redemption issued stays live until it expires or is used), and revoke the lost factor.
+  `recoveryCodes.revoke`, `passkeys.revoke`, `totp.revoke` and the removal of the last factor
+  already end the account's enrollment tokens. After a redemption, ask the owner to generate a new
+  set once the new passkey works. Before you remove the
   option `recoveryCodes`, delete the codes (`recoveryCodes.revoke(accountId)` per account, or
   `DELETE FROM identkit_recovery_codes`): without the option, identkit does not delete them when
   the last factor goes, so old codes can work again after you turn the option on later.
