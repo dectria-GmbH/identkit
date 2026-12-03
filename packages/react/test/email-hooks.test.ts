@@ -1,0 +1,201 @@
+import { act, waitFor } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import {
+  useEmailSignIn,
+  useLinkRequest,
+  useLinkSignIn,
+  useSession,
+  useSignOut,
+  type EmailSignInState,
+} from "../src/index.js";
+import { basePolicy, fixture } from "./harness.js";
+import { start, track } from "./track.js";
+
+const EMAIL = "person@example.com";
+
+describe("useEmailSignIn", () => {
+  it("goes from idle to signed_in through code_sent", async () => {
+    const f = await fixture();
+    const page = f.page();
+    const hook = track(page, useEmailSignIn);
+
+    const requesting = start(() => hook.result.current.requestCode(EMAIL));
+    expect(hook.result.current.state).toEqual({ status: "requesting", email: EMAIL });
+    await act(() => requesting);
+    expect(hook.result.current.state).toEqual({
+      status: "code_sent",
+      email: EMAIL,
+      expiresAt: "2030-01-01T00:10:00.000Z",
+      resendAfter: "2030-01-01T00:00:30.000Z",
+    });
+    expect(hook.result.current.cooldown).toBe(30);
+
+    const verifying = start(() => hook.result.current.verifyCode(f.codeFor(EMAIL)));
+    expect(hook.result.current.state.status).toBe("verifying");
+    await act(() => verifying);
+    expect(hook.result.current.state.status).toBe("signed_in");
+    expect(hook.statuses).toEqual(["idle", "requesting", "code_sent", "verifying", "signed_in"]);
+    expect(hook.result.current.error).toBeNull();
+  });
+
+  it("keeps the flow on a wrong code and starts again on an expired one", async () => {
+    const f = await fixture();
+    const hook = track(f.page(), useEmailSignIn);
+    await act(() => hook.result.current.requestCode(EMAIL));
+    const wrong = f.codeFor(EMAIL) === "00000000" ? "11111111" : "00000000";
+
+    await act(() => hook.result.current.verifyCode(wrong));
+    expect(hook.result.current.state.status).toBe("code_sent");
+    expect(hook.result.current.error).toEqual({ code: "invalid_code", status: 400 });
+
+    f.clock.advanceSeconds(601);
+    await act(() => hook.result.current.verifyCode(f.codeFor(EMAIL)));
+    expect(hook.result.current.state).toEqual({ status: "idle" });
+    expect(hook.result.current.error).toEqual({ code: "expired", status: 400 });
+  });
+
+  it("holds the resend until the cooldown ends", async () => {
+    const f = await fixture();
+    const page = f.page();
+    const hook = track(page, useEmailSignIn);
+    await act(() => hook.result.current.requestCode(EMAIL));
+    const sentBefore = page.browser.requests.length;
+
+    await act(() => hook.result.current.resend());
+    expect(page.browser.requests.length).toBe(sentBefore);
+
+    f.clock.advanceSeconds(31);
+    await waitFor(() => expect(hook.result.current.cooldown).toBe(0), { timeout: 3000 });
+    await act(() => hook.result.current.resend());
+    expect(page.browser.requests.length).toBe(sentBefore + 1);
+    expect(hook.result.current.state).toMatchObject({
+      status: "code_sent",
+      resendAfter: "2030-01-01T00:01:01.000Z",
+    });
+  });
+
+  it("shows a 429 as rate_limited with a counting retryAfter", async () => {
+    const f = await fixture();
+    const hook = track(f.page(), useEmailSignIn);
+    await act(() => hook.result.current.requestCode(EMAIL));
+    // A second request for the same address within the cooldown.
+    await act(() => hook.result.current.requestCode(EMAIL));
+    expect(hook.result.current.state.status).toBe("code_sent");
+    expect(hook.result.current.error).toEqual({
+      code: "rate_limited",
+      status: 429,
+      retryAfter: 300,
+    });
+    expect(hook.result.current.retryAfter).toBe(300);
+    expect(hook.result.current.cooldown).toBe(300);
+
+    f.clock.advanceSeconds(100);
+    await waitFor(() => expect(hook.result.current.retryAfter).toBe(200), { timeout: 3000 });
+    f.clock.advanceSeconds(200);
+    await waitFor(() => expect(hook.result.current.cooldown).toBe(0), { timeout: 3000 });
+  });
+
+  it("renders the same states for a known and an unknown address", async () => {
+    const f = await fixture({ policy: { ...basePolicy, signInMailRecipients: "known" } });
+    await f.identkit.accounts.create({ email: "known@example.com" });
+    const knownHook = track(f.page(), useEmailSignIn);
+    const unknownHook = track(f.page(), useEmailSignIn);
+
+    await act(() => knownHook.result.current.requestCode("known@example.com"));
+    await act(() => unknownHook.result.current.requestCode("nobody@example.com"));
+
+    const withoutEmail = (state: EmailSignInState) =>
+      JSON.stringify(state).replaceAll(/"email":"[^"]*"/g, '"email":"x"');
+    expect(withoutEmail(unknownHook.result.current.state)).toBe(
+      withoutEmail(knownHook.result.current.state),
+    );
+    expect(unknownHook.statuses).toEqual(knownHook.statuses);
+    expect(unknownHook.result.current.cooldown).toBe(knownHook.result.current.cooldown);
+    expect(f.mail.sent.map((sent) => sent.to)).toEqual(["known@example.com"]);
+  });
+
+  it("aborts its request on unmount and drops the answer", async () => {
+    const f = await fixture();
+    const page = f.page();
+    const hook = track(page, useEmailSignIn);
+    let pending: Promise<void> = Promise.resolve();
+    act(() => {
+      pending = hook.result.current.requestCode(EMAIL);
+    });
+    hook.unmount();
+    await pending;
+    const signal = page.browser.requests.at(-1)?.init.signal;
+    expect(signal?.aborted).toBe(true);
+    expect(hook.statuses).toEqual(["idle", "requesting"]);
+  });
+});
+
+describe("useLinkRequest and useLinkSignIn", () => {
+  it("sends a link, inspects it, and signs in only on confirm", async () => {
+    const f = await fixture();
+    const request = track(f.page(), useLinkRequest);
+    await act(() => request.result.current.requestLink(EMAIL));
+    expect(request.result.current.state).toMatchObject({ status: "link_sent", email: EMAIL });
+    const token = f.mail.links.at(-1)?.token ?? null;
+
+    const landing = f.page();
+    const hook = track(landing, () => useLinkSignIn(token));
+    await waitFor(() => expect(hook.result.current.state.status).toBe("valid"));
+    expect(hook.result.current.state).toEqual({
+      status: "valid",
+      email: EMAIL,
+      expiresAt: "2030-01-01T00:10:00.000Z",
+    });
+    expect(landing.browser.jar.size).toBe(0);
+
+    const redeeming = start(() => hook.result.current.confirm());
+    expect(hook.result.current.state).toEqual({
+      status: "redeeming",
+      email: EMAIL,
+      expiresAt: "2030-01-01T00:10:00.000Z",
+    });
+    await act(() => redeeming);
+    expect(hook.result.current.state.status).toBe("signed_in");
+    expect(hook.statuses).toEqual(["inspecting", "valid", "redeeming", "signed_in"]);
+
+    const reused = track(f.page(), () => useLinkSignIn(token));
+    await waitFor(() => expect(reused.result.current.state.status).toBe("invalid"));
+  });
+
+  it("stays idle without a token", async () => {
+    const f = await fixture();
+    const page = f.page();
+    const hook = track(page, () => useLinkSignIn(null));
+    expect(hook.result.current.state).toEqual({ status: "idle" });
+    await act(() => hook.result.current.confirm());
+    expect(page.browser.requests).toEqual([]);
+  });
+});
+
+describe("useSession and useSignOut", () => {
+  it("reads the session and signs out", async () => {
+    const f = await fixture();
+    const page = await f.signedInPage(EMAIL);
+    const session = track(page, useSession);
+    expect(session.result.current.state).toEqual({ status: "loading" });
+    await waitFor(() => expect(session.result.current.state.status).toBe("signed_in"));
+
+    const signOut = track(page, useSignOut);
+    const signingOut = start(() => signOut.result.current.signOut());
+    expect(signOut.result.current.state).toEqual({ status: "signing_out" });
+    await act(() => signingOut);
+    expect(signOut.result.current.state).toEqual({ status: "signed_out" });
+    expect(signOut.statuses).toEqual(["idle", "signing_out", "signed_out"]);
+
+    await act(() => session.result.current.refresh());
+    expect(session.result.current.state).toEqual({ status: "signed_out" });
+  });
+
+  it("shows unknown with the error when the first read fails", async () => {
+    const f = await fixture({ tamper: () => Promise.reject(new TypeError("offline")) });
+    const page = f.page();
+    const session = track(page, useSession);
+    await waitFor(() => expect(session.result.current.state.status).toBe("unknown"));
+    expect(session.result.current.error).toEqual({ code: "network_error" });
+  });
+});
