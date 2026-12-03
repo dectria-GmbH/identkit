@@ -612,7 +612,9 @@ Mail context:
   address, for example by tenant.
 - identkit never reads, stores, logs or audits `context`. A message gets no `context` field if
   the call passed none.
-- With `mail.defer`, the deferred task sends the same message, `context` included.
+- With `mail.defer`, the deferred task sends the same message, `context` included. This holds
+  for sign-in codes and sign-in links under `signInMailRecipients: "known"`. With `any`, and for
+  step-up codes and invitations, identkit sends at once and does not defer.
 - If identkit sends no mail (a cooldown, a send limit, a lock, or an address that the recipient
   policy `known` leaves out), it calls no sender, and `context` goes nowhere.
 
@@ -2539,10 +2541,15 @@ identkit returns tokens; your HTTP layer stores them. Recommendations:
 - Read the cookie with `readSessionToken(request.headers, { cookieName: "__Host-session" })`.
   It returns the token or null, and `sessions.validate` decides. It splits the `Cookie` header on
   `;` only: a comma can be part of another cookie's value, so splitting on it would let that
-  value add a cookie with your name. If the name occurs twice, the first one counts. A cookie
-  name outside the RFC 9110 token characters throws `InvalidArgumentError`. If your server
-  joins several `Cookie` header lines with `, ` instead of `; `, the helper finds no cookie after
-  the first line; HTTP/2 servers join them with `; ` (RFC 9113, section 8.2.3).
+  value add a cookie with your name. It strips only spaces and tabs around names and values, so
+  a look-alike name with a Unicode space is another cookie. If the name occurs more than once,
+  it returns null: a sibling subdomain can plant a second cookie of the same name, and refusing
+  both lets it block a sign-in but never replace the token. A `__Host-` name stops the planting.
+  A cookie name outside the RFC 9110 token characters throws `InvalidArgumentError`. If your
+  server joins several `Cookie` header lines with `, ` instead of `; `, the helper misreads the
+  header: the last cookie of each line is lost, because its value absorbs the `, ` and the next
+  cookie, and so is every cookie after the first line. HTTP/2 servers join the lines with `; `
+  (RFC 9113, section 8.2.3).
 - Store the pending token of a second-factor sign-in and the `flowId` of a code request in
   separate short-lived cookies with the same attributes.
 - After a rotation, replace the cookie with the new token in the same response.
@@ -2562,7 +2569,10 @@ example with `options: "-c search_path=identkit"` on the pool. Set the same `sea
 migration role and the runtime role. The migration role needs `USAGE` and `CREATE` on that
 schema (`CREATE` to add tables, `USAGE` to find them again); the migrations create no schema,
 role or extension and grant nothing. The runtime role needs `USAGE` on the schema and `SELECT`,
-`INSERT`, `UPDATE` and `DELETE` on the tables. Tests check this: a scan of the migrations and the
+`INSERT`, `UPDATE` and `DELETE` on the tables. PostgreSQL creates objects in the first schema of
+`search_path` that exists. If the schema does not exist and `public` follows, the migrations
+land in `public` without an error: create the schema first and leave `public` out of the role's
+`search_path`, or check `SELECT current_schema()` before you migrate. Tests check this: a scan of the migrations and the
 PostgreSQL store for schema names and such statements, and a PostgreSQL test that migrates a
 schema with `public` second on the path and finds every table in that schema and none in
 `public`.
@@ -3106,7 +3116,8 @@ After a change in `migrations-d1/`, run `pnpm generate:d1-migrations`. A test fa
 - A built-in job that reseals every TOTP secret after a key change; call `totp.reseal` per
   account.
 - A rule that requires a second factor at step-up for privileged accounts: the hook applies to
-  sign-in after an e-mail code only.
+  sign-in only (e-mail code, sign-in link, invitation accept and external provider), never at
+  step-up.
 - A deployment-wide limit on sign-in mails. A limit that refuses locks out every user once it is
   full; a limit that drops mails silently tells an attacker who counts the mails to their own
   account which addresses can receive one. Your mail provider's quota is the cost ceiling.
