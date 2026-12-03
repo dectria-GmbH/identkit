@@ -468,6 +468,28 @@ export const LATER_DIGESTS: [string, string, string][] = [
     "lone \ud800 surrogate",
     "17d98a8dc543fd92f2ef7e08a52b1c10bcc43a705c7f3638e65170d7001aa9cd",
   ],
+  ["recovery-code", "", "8bbc2eae76f38480b20e328ce722f2c760bda477a768e877b8c91b43e0d20a16"],
+  ["recovery-code", "123456", "862c04531a5295bd27e49fc94f324c763dbe9b4af4884474a2225f45e3c4c4d4"],
+  [
+    "recovery-code",
+    "person@example.org",
+    "44d95a0be079d9e458063c76b28ba366bdae7d34bb17d17e3682145f0a1a9a79",
+  ],
+  [
+    "recovery-code",
+    "Grüße 🔑 \u0000 end",
+    "dcda751a297143472e9b447802ecd2dc5b46a3563cf70020f26759e48fc9c9e1",
+  ],
+  [
+    "recovery-code",
+    "lone \ud800 surrogate",
+    "125ee640a8fd6cb64996489528efb34a8a66bfac889306440598a26b83e9f62e",
+  ],
+  [
+    "recovery-code",
+    "account-1\u00000123456789ABCDEFGHJKMNPQ",
+    "0af40cdf697e79d98c5848cc12b5891c85b777365683239b3a6d81ded3a27190",
+  ],
 ];
 
 /** [plaintext hex, context, sealed] for createAesGcmSealer({ k1, old }). */

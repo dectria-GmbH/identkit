@@ -43,6 +43,14 @@ import {
   type SendLimits,
 } from "./send-limits.js";
 import { createPasskeys, type Passkeys } from "./passkeys.js";
+import {
+  createRecoveryCodes,
+  noRecoveryCodeCleanup,
+  parseRecoveryCodeOptions,
+  unconfiguredRecoveryCodes,
+  type RecoveryCodeOptions,
+  type RecoveryCodes,
+} from "./recovery-codes.js";
 import { InvalidArgumentError, NotConfiguredError } from "./errors.js";
 import { createJwt, unconfiguredJwt, type Jwt, type JwtOptions } from "./jwt.js";
 import { createOAuth, unconfiguredOAuth, type OAuth, type OAuthOptions } from "./oauth/index.js";
@@ -172,6 +180,17 @@ export interface IdentkitOptions {
    * throw `NotConfiguredError`. Deploy this release to every instance before you set it.
    */
   signInLinks?: SignInLinkOptions;
+  /**
+   * Recovery codes: single-use codes that, with a proven first factor, yield a passkey
+   * enrollment token. Needs the config section `recoveryCodes` and a store with
+   * `recoveryCodes`; `createIdentkit` throws `NotConfiguredError` if one is missing, and
+   * `InvalidArgumentError` without a `notify` function. Without this option, every
+   * `identkit.recoveryCodes` call throws `NotConfiguredError`, and a factor removal does not
+   * touch the recovery code table.
+   *
+   * Apply the migrations (PostgreSQL 0013, D1 0010) before you deploy with this option.
+   */
+  recoveryCodes?: RecoveryCodeOptions;
 }
 
 export interface Identkit {
@@ -191,6 +210,7 @@ export interface Identkit {
   agents: Agents;
   sendLimits: SendLimits;
   invitations: Invitations;
+  recoveryCodes: RecoveryCodes;
 }
 
 export function createIdentkit(options: IdentkitOptions): Identkit {
@@ -296,6 +316,10 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
   const invitations = invitationSettings
     ? createInvitations(ctx, internals, invitationLimit, invitationSettings)
     : null;
+  const recovery = options.recoveryCodes
+    ? createRecoveryCodes(ctx, sessions, internals, parseRecoveryCodeOptions(options.recoveryCodes))
+    : null;
+  const onSecondFactorRemoved = recovery?.onSecondFactorRemoved ?? noRecoveryCodeCleanup;
   const jwt = options.jwt
     ? createJwt(ctx, internals, options.jwt, devices?.internals ?? null, agents?.internals ?? null)
     : null;
@@ -306,11 +330,11 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
       invitations: invitations ? (ctx.store.invitations ?? null) : null,
       signInLinks,
     }),
-    passkeys: createPasskeys(ctx, core, sessions, internals),
+    passkeys: createPasskeys(ctx, core, sessions, internals, onSecondFactorRemoved),
     stepUp: createStepUp(ctx, otp, core, totpEngine, internals),
     sessions,
     approvals: createApprovals(ctx, core, totpEngine, internals),
-    totp: createTotp(ctx, totpEngine, sessions, internals),
+    totp: createTotp(ctx, totpEngine, sessions, internals, onSecondFactorRemoved),
     accounts: createAccounts(ctx, (accountId) => internals.revokeAllDeferringHook(accountId)),
     identityVerification: createIdentityVerification(ctx),
     oidc: options.oidc ? createOidc(ctx, internals, options.oidc) : unconfiguredOidc(),
@@ -321,5 +345,6 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
     agents: agents?.agents ?? unconfiguredAgents(),
     sendLimits,
     invitations: invitations ?? unconfiguredInvitations(),
+    recoveryCodes: recovery?.recoveryCodes ?? unconfiguredRecoveryCodes(),
   };
 }

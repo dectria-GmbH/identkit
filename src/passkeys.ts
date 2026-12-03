@@ -5,6 +5,7 @@ import { isTokenShaped, randomToken } from "./crypto.js";
 import { assertMethodAllowed } from "./email-otp.js";
 import { PasskeyCleanupError } from "./errors.js";
 import type { PasskeyCore } from "./passkey-core.js";
+import type { SecondFactorRemovedHook } from "./recovery-codes.js";
 import { toAccountView, type AccountView } from "./accounts.js";
 import { emitAgentsRevoked, revokeAllAgents } from "./agents.js";
 import { emitApiTokensRevoked, revokeAllApiTokens } from "./api-tokens.js";
@@ -135,6 +136,7 @@ export function createPasskeys(
   core: PasskeyCore,
   sessions: Sessions,
   internals: SessionInternals,
+  onSecondFactorRemoved: SecondFactorRemovedHook,
 ): Passkeys {
   const { config, store, hasher, clock } = ctx;
 
@@ -643,8 +645,13 @@ export function createPasskeys(
         removed ? removedEvent : null,
       );
       // Hook last: a throwing hook must not skip the audit event, nor a throwing sink the hook.
+      // The recovery code cleanup runs also on a retry, and also when the sink throws.
       await finishThenRunHook(revoked, async () => {
-        if (removed) await ctx.emit(removedEvent);
+        try {
+          if (removed) await ctx.emit(removedEvent);
+        } finally {
+          await onSecondFactorRemoved(loaded.record.accountId);
+        }
       });
       return removed ? { status: "removed" } : { status: "denied", reason: "not_found" };
     },
@@ -688,6 +695,9 @@ export function createPasskeys(
         } catch (error) {
           await recordTokensBestEffort();
           throw error;
+        } finally {
+          // Also on a retry, and also when the sink throws.
+          await onSecondFactorRemoved(accountId);
         }
         if (tokensEvent) await ctx.emit(tokensEvent);
       });

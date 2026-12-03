@@ -7,6 +7,7 @@ import type { Context } from "./context.js";
 import { randomId } from "./crypto.js";
 import { assertMethodAllowed } from "./email-otp.js";
 import { MethodNotAllowedError, NotConfiguredError, SessionsNotRevokedError } from "./errors.js";
+import type { SecondFactorRemovedHook } from "./recovery-codes.js";
 import type { SecretSealer } from "./sealer.js";
 import { enrolledSecondFactors, factorChangeStepUp, hasFreshStepUp } from "./second-factor.js";
 import {
@@ -253,6 +254,7 @@ export function createTotp(
   engine: TotpEngine,
   sessions: Sessions,
   internals: SessionInternals,
+  onSecondFactorRemoved: SecondFactorRemovedHook,
 ): Totp {
   const { config, store, clock } = ctx;
 
@@ -675,7 +677,8 @@ export function createTotp(
         revoked = await revokeOthers().catch(revokeOthers);
       } catch (error) {
         // A retried `remove` finds no factor: it cannot record the removal any more, nor reach
-        // the revocation. The error names the call that finishes the revocation.
+        // the revocation or the recovery code cleanup. The error names the call that finishes
+        // the revocation.
         await ctx
           .emit({
             type: "totp.removed",
@@ -684,19 +687,24 @@ export function createTotp(
             factorId: factor.id,
           })
           .catch(() => undefined);
+        await onSecondFactorRemoved(record.accountId).catch(() => undefined);
         throw new SessionsNotRevokedError(record.accountId, record.id, { cause: error });
       }
       // Hook last, also when the audit sink throws: a retried `remove` answers `not_found` and
       // does not reach it. A throwing hook surfaces as `AllSessionsRevokedHookError`, which
-      // names how to re-run it.
-      await finishThenRunHook(revoked, () =>
-        ctx.emit({
-          type: "totp.removed",
-          accountId: record.accountId,
-          sessionId: record.id,
-          factorId: factor.id,
-        }),
-      );
+      // names how to re-run it. The recovery code cleanup runs also when the sink throws.
+      await finishThenRunHook(revoked, async () => {
+        try {
+          await ctx.emit({
+            type: "totp.removed",
+            accountId: record.accountId,
+            sessionId: record.id,
+            factorId: factor.id,
+          });
+        } finally {
+          await onSecondFactorRemoved(record.accountId);
+        }
+      });
       return { status: "removed" };
     },
 
@@ -723,14 +731,19 @@ export function createTotp(
         throw error;
       }
       // Hook last: a throwing hook must not skip the audit event, nor a throwing sink the hook.
+      // The recovery code cleanup runs also on a retry, and also when the sink throws.
       await finishThenRunHook(revoked, async () => {
-        if (deleted > 0) {
-          await ctx.emit({
-            type: "totp.removed",
-            accountId,
-            ...(factor ? { factorId: factor.id } : {}),
-            reason: "administrative",
-          });
+        try {
+          if (deleted > 0) {
+            await ctx.emit({
+              type: "totp.removed",
+              accountId,
+              ...(factor ? { factorId: factor.id } : {}),
+              reason: "administrative",
+            });
+          }
+        } finally {
+          await onSecondFactorRemoved(accountId);
         }
       });
       return deleted > 0;

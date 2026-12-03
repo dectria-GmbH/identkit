@@ -36,7 +36,8 @@ export type HashPurpose =
   | "send-client-key"
   | "invitation-token"
   | "sign-in-link-token"
-  | "otp-client-key";
+  | "otp-client-key"
+  | "recovery-code";
 
 /**
  * Computes keyed one-way hashes of secrets and identifiers. identkit stores only these
