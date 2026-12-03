@@ -637,11 +637,13 @@ Passkeys:
   registration. `recoveryCodes.redeem` issues one too (see "Recovery codes"). Adding or
   removing a passkey revokes the other sessions of the account.
 - Enrollment tokens can be revoked. A new token revokes every earlier token of the account, and
-  so do `passkeys.revoke` and `passkeys.revokeEnrollmentTokens`. A registration that is using a
+  so do `passkeys.revoke`, `passkeys.revokeEnrollmentTokens`, `totp.revoke`,
+  `recoveryCodes.revoke` and the removal of the account's last second factor. A registration that
+  is using a
   token at that moment fails its next check after the insert and its passkey goes. A
   registration that passed its last check before the revocation keeps its passkey, so list the
-  account's passkeys after a revocation. For a recovery, revoke the lost passkey first and issue
-  the token after it.
+  account's passkeys after a revocation. For a recovery, revoke the lost factor first, then issue
+  the token.
 - Every challenge is single use, bound to its purpose, and expires. The challenges of
   registration, second factor, step-up and approval are also bound to a session. The challenge
   of the discoverable sign-in (`startSignIn`) has no session: any client can complete it with a
@@ -743,6 +745,11 @@ TOTP:
   error completes it. Removal retries once. If the retry fails too, the factor stays removed and
   `remove` throws `SessionsNotRevokedError`: a retried `remove` answers `not_found`, so finish
   with `sessions.revokeAll(error.accountId, error.revokeAllOptions)`, which also runs the hook.
+  With recovery codes on, the cleanup of the codes still runs. If it fails too, the `cause` of
+  `SessionsNotRevokedError` is an `AggregateError` of the revocation error and the cleanup error,
+  in this order; otherwise the cause is the revocation error. If the audit sink and the cleanup
+  both fail in `passkeys.remove` or `totp.remove`, the call throws an `AggregateError` whose
+  `errors` hold the sink's error first; one failure is thrown as it is.
   If the first attempt committed and lost its reply, the retry finds no live session: the hook
   gets an empty `revokedSessionIds`, and no `session.revoked` event is recorded for the sessions
   that the first attempt revoked.
@@ -760,8 +767,9 @@ Recovery codes:
   step-up with the strongest factor of the account, as for a factor change (see "TOTP"). It
   returns `count` new codes and deletes the earlier set of the account. This is the only time the
   codes are visible. Each code has `length` Crockford base32 characters, drawn by rejection
-  sampling over Web Crypto `getRandomValues`, shown in groups of four joined by `-`. `redeem` accepts lower case, spaces and hyphens, and reads O as 0
-  and I and L as 1. identkit stores only the keyed HMAC digest of each code, bound to the account.
+  sampling over Web Crypto `getRandomValues`, shown in groups of four joined by `-`. `redeem`
+  accepts lower case, spaces and hyphens, and reads O as 0 and I and L as 1. identkit stores only
+  the keyed HMAC digest of each code, bound to the account.
 - `redeem(grant, { code })` takes a pending sign-in (`{ pendingToken }`, after the first factor) or
   a full session (`{ sessionToken }`). The account must still have a second factor. A success
   spends the code and returns a single-use enrollment token that expires after
@@ -780,8 +788,8 @@ Recovery codes:
 - `notify` is required. identkit calls it after each `generate` and each redemption, after the
   audit events, with `{ accountId, kind, remaining }`, never a code. Tell the owner, for example by
   mail. If it throws, the call throws `RecoveryCodeNotifyError`: after `generate`, the new set is
-  deleted (only that set, never one that a concurrent `generate` stored) and no code is returned; after a redemption, the code stays spent, and the enrollment
-  token is revoked and not returned.
+  deleted (only that set, never one that a concurrent `generate` stored) and no code is returned.
+  After a redemption, the code stays spent, and the enrollment token is revoked and not returned.
 - The policy field `recoveryCodes` decides who may use them. `non_privileged`: identkit calls
   `isPrivilegedAccount`; a privileged account gets `not_allowed` from `generate` and `invalid` from
   `redeem`, and no code is spent. `off`: `generate` and `redeem` throw `MethodNotAllowedError`;
@@ -796,9 +804,11 @@ Recovery codes:
   printed codes never come back with a later factor. All of this runs only while the option
   `recoveryCodes` is set (see "Operator duties").
 - After its writes, `generate` checks its grant again (session, factor and step-up) and deletes its
-  own set if the grant is gone. If a concurrent `generate` replaced the set, the call answers
-  `denied` with reason `superseded` and shows no code: the other call's set stands. `redeem` checks the session, the account and a second factor again after
-  it issued the token, and revokes the token if one is gone.
+  own set if the grant is gone. After `notify` it checks that its set is still the stored one. If
+  a concurrent `generate` replaced the set, or a concurrent `revoke` or last-factor removal
+  deleted it, the call answers `denied` with reason `superseded` and shows no code: its codes are
+  dead, and a replacing set stands. `redeem` checks the session, the account, a second factor and
+  the spent code's set again after it issued the token, and revokes the token if one is gone.
 
 Recovery codes and the standards:
 
@@ -817,10 +827,10 @@ Recovery codes and the standards:
 - NIST section "Saved Recovery Codes" asks for at least 64 bits, throttling and invalidation after
   use, and refers to Sec. 3.1.1.2 (salted password hashing) for storage. identkit stores a keyed
   HMAC bound to the account, not a salted password hash. That meets the look-up secret rule in
-  Sec. 3.1.2, which allows an unsalted hash for secrets of at least 112 bits; the minimum code
+  Sec. 3.1.2.2, which allows an unsalted hash for secrets of at least 112 bits; the minimum code
   length gives 115 bits. It does not meet Sec. 3.1.1.2 as written. NIST also asks for a new code
-  after each use. identkit does not issue one: `redeem` returns `remaining`, and your UI asks the owner to generate
-  a new set after the new passkey works.
+  after each use. identkit does not issue one: `redeem` returns `remaining`, and your UI asks the
+  owner to generate a new set after the new passkey works.
 - NIST section "Account Recovery Notification" asks for a notification after every account
   recovery. That is why `notify` is required and fails closed.
 
@@ -2840,11 +2850,12 @@ changes nothing else, so the previous release runs on the new schema. Apply it b
 the option `recoveryCodes`.
 
 A custom store needs the member `recoveryCodes` (`replaceSet`, `consume`, `summary`,
-`deleteAllForAccount`) to use recovery codes. It is optional in the type, so a custom store from
+`deleteSet`, `deleteAllForAccount`) to use recovery codes. It is optional in the type, so a custom store from
 an earlier release still compiles. `replaceSet` deletes the account's codes and inserts the new set
 atomically, serialized per account. `consume` marks one unused code as used in one conditional
 write, so of concurrent calls with the same code exactly one gets it. The store contract tests
-check both with concurrent calls.
+check both with concurrent calls. `deleteSet(accountId, setId)` deletes one set and returns the
+count; it leaves a newer set of the account alone.
 
 The e-mail code rules of 0.6.0 change the store contract:
 
@@ -3116,7 +3127,7 @@ identkit leaves these to the consumer:
 ## Upgrade to 0.8.0
 
 0.8.0 adds recovery codes (see "Recovery codes" under "How the rules work"). Without the option
-`recoveryCodes`, nothing changes at runtime. Type additions can stop a build:
+`recoveryCodes`, only `totp.revoke` changes at runtime (item 7). Type additions can stop a build:
 
 1. `AuditEventType` gains `recovery_codes.generated`, `recovery_codes.revoked`,
    `recovery_code.redeemed`, `recovery_code.redeem_failed` and `recovery_code.locked`. An
@@ -3130,6 +3141,10 @@ identkit leaves these to the consumer:
    `RecoveryCodeNotifyError` and the schema `recoveryCodeOptionsSchema`.
 6. Migrations: PostgreSQL `0013_recovery_codes.sql`, D1 `0010_recovery_codes.sql`. Apply them before
    you turn on the option. A release without the option does not read the table.
+7. Runtime, also without the option: `totp.revoke` now revokes the account's open enrollment
+   tokens, as `passkeys.revoke` does, and records `enrollment.revoked` with reason `totp_revoked`
+   if it ended any. Issue a token for a recovery after the revoke, not before it.
+8. Store contract: a custom store adds `recoveryCodes.deleteSet` to use the option.
 
 ## Upgrade to 0.7.0
 
