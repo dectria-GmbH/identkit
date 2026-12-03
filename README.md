@@ -167,7 +167,8 @@ Standalone functions: `checkApprovalEvidence({ evidence, verifier | hasher })`, 
 `approvalChallengeAsync(nonce, payloadHash, accountId)`, `normalizeEmail(input)`, `parseConfig(input)`,
 `createAesGcmSealer({ keys, activeKeyId })`, `applyThrottle(state, at, rule)`, `lockDuration(rule, lockCount)` and the type `ThrottleState` (for custom stores),
 `microsoftProvider(options)`, `googleProvider(options)`, `oidcProvider(options)`,
-`createJwksCache()`, `parseBearerToken(header)`, `apiTokenOptionsSchema`, `oauthOptionsSchema`,
+`createJwksCache()`, `parseBearerToken(header)`, `readSessionToken(headers, { cookieName })`
+(see "Cookies"), `apiTokenOptionsSchema`, `oauthOptionsSchema`,
 `createWebCryptoJwtSigner(options)`, `jwtOptionsSchema`, `deviceOptionsSchema`,
 `agentOptionsSchema`, `sendLimitOptionsSchema`, `signInLinkOptionsSchema`,
 `invitationOptionsSchema`,
@@ -2529,9 +2530,19 @@ compiling.
 
 identkit returns tokens; your HTTP layer stores them. Recommendations:
 
-- Name the session cookie with the `__Host-` prefix: `Secure`, `Path=/`, no `Domain`.
+- Name the session cookie with the `__Host-` prefix, for example `__Host-session`, and set
+  `Secure`, `Path=/` and no `Domain`. Browsers store a `__Host-` cookie only with these
+  attributes and only from the host itself, so a sibling subdomain cannot set or overwrite it
+  (RFC 6265bis, section "Cookie Name Prefixes").
 - Set `HttpOnly` and `SameSite=Lax` (or `Strict` if your flows allow it).
 - Do not set `Max-Age` beyond the absolute timeout. A session cookie without `Max-Age` is fine.
+- Read the cookie with `readSessionToken(request.headers, { cookieName: "__Host-session" })`.
+  It returns the token or null, and `sessions.validate` decides. It splits the `Cookie` header on
+  `;` only: a comma can be part of another cookie's value, so splitting on it would let that
+  value add a cookie with your name. If the name occurs twice, the first one counts. A cookie
+  name outside the RFC 9110 token characters throws `InvalidArgumentError`. If your server
+  joins several `Cookie` header lines with `, ` instead of `; `, the helper finds no cookie after
+  the first line; HTTP/2 servers join them with `; ` (RFC 9113, section 8.2.3).
 - Store the pending token of a second-factor sign-in and the `flowId` of a code request in
   separate short-lived cookies with the same attributes.
 - After a rotation, replace the cookie with the new token in the same response.

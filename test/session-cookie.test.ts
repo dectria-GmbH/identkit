@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vitest";
+import { InvalidArgumentError, readSessionToken } from "../src/index.js";
+import { randomToken } from "../src/crypto.js";
+import { setup } from "./helpers.js";
+
+const NAME = "__Host-session";
+const options = { cookieName: NAME };
+
+const withCookie = (cookie: string) => new Headers({ cookie });
+
+describe("readSessionToken", () => {
+  it("reads the token of the named cookie among others", async () => {
+    const t = setup();
+    const { token } = await t.signIn("person@example.org");
+    const headers = withCookie(`theme=light; ${NAME}=${token}; lang=de`);
+    const read = readSessionToken(headers, options);
+    expect(read).toBe(token);
+    expect(await t.ik.sessions.validate(read ?? "")).not.toBeNull();
+  });
+
+  it("trims the spaces around a pair and matches the name exactly", () => {
+    const token = randomToken();
+    expect(readSessionToken(withCookie(`a=1;${NAME}=${token}`), options)).toBe(token);
+    expect(readSessionToken(withCookie(`a=1;   ${NAME} = ${token}  ;b=2`), options)).toBe(token);
+    expect(readSessionToken(withCookie(`__host-session=${token}`), options)).toBeNull();
+    expect(readSessionToken(withCookie(`x${NAME}=${token}`), options)).toBeNull();
+    expect(readSessionToken(withCookie(`${NAME}x=${token}`), options)).toBeNull();
+  });
+
+  it("answers null without a Cookie header or the cookie, or for a value of another shape", () => {
+    const token = randomToken();
+    expect(readSessionToken(new Headers(), options)).toBeNull();
+    expect(readSessionToken(withCookie("theme=light"), options)).toBeNull();
+    expect(readSessionToken(withCookie(`${NAME}=`), options)).toBeNull();
+    expect(readSessionToken(withCookie(NAME), options)).toBeNull();
+    expect(readSessionToken(withCookie(`${NAME}="${token}"`), options)).toBeNull();
+    expect(readSessionToken(withCookie(`${NAME}=${token}x`), options)).toBeNull();
+    expect(readSessionToken(withCookie(`${NAME}=${token.slice(1)}`), options)).toBeNull();
+    expect(readSessionToken(withCookie(`${NAME}=${token.slice(1)}=`), options)).toBeNull();
+  });
+
+  it("rule: a comma in another cookie's value cannot add the session cookie", () => {
+    const planted = randomToken();
+    // A cookie that a sibling host may set, without the prefix, whose value holds a comma.
+    const headers = withCookie(`tracker=x, ${NAME}=${planted}`);
+    expect(readSessionToken(headers, options)).toBeNull();
+    const real = randomToken();
+    expect(
+      readSessionToken(withCookie(`tracker=x, ${NAME}=${planted}; ${NAME}=${real}`), options),
+    ).toBe(real);
+  });
+
+  it("rule: the first occurrence of the name counts, and a malformed first gives null", () => {
+    const first = randomToken();
+    const second = randomToken();
+    expect(readSessionToken(withCookie(`${NAME}=${first}; ${NAME}=${second}`), options)).toBe(
+      first,
+    );
+    expect(readSessionToken(withCookie(`${NAME}=bad; ${NAME}=${second}`), options)).toBeNull();
+  });
+
+  it("takes any object with get, such as a framework's header map", () => {
+    const token = randomToken();
+    const source = { get: (name: string) => (name === "cookie" ? `${NAME}=${token}` : null) };
+    expect(readSessionToken(source, options)).toBe(token);
+  });
+
+  it("error: a cookie name outside the RFC 9110 token characters throws", () => {
+    const headers = withCookie(`${NAME}=${randomToken()}`);
+    for (const cookieName of ["", "a b", "a;b", "a=b", "a,b", 'a"b', "é", 7, undefined]) {
+      expect(
+        () => readSessionToken(headers, { cookieName } as { cookieName: string }),
+        String(cookieName),
+      ).toThrow(InvalidArgumentError);
+    }
+    expect(() => readSessionToken(headers, undefined as unknown as typeof options)).toThrow(
+      InvalidArgumentError,
+    );
+    // Checked before the header is read, so a missing header does not hide a wrong name.
+    expect(() => readSessionToken(new Headers(), { cookieName: "a b" })).toThrow(
+      InvalidArgumentError,
+    );
+  });
+});
