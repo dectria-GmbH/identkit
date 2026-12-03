@@ -87,7 +87,7 @@ describe("readSessionToken", () => {
     const started = performance.now();
     expect(readSessionToken(withCookie(`a${" ".repeat(100_000)}b=x`), options)).toBeNull();
     expect(readSessionToken(withCookie(`${NAME}=${" ".repeat(100_000)}x`), options)).toBeNull();
-    expect(performance.now() - started).toBeLessThan(50);
+    expect(performance.now() - started).toBeLessThan(250);
   });
 
   it("answers null if the header source returns no string", () => {

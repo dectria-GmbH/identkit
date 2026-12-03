@@ -2549,8 +2549,8 @@ identkit returns tokens; your HTTP layer stores them. Recommendations:
   server joins several `Cookie` header lines with `, ` instead of `; `, the helper misreads the
   header: at each join, the last cookie of the earlier line and the first cookie of the next line
   merge into one pair, so both are lost (`a=1; s=T` and `c=3; d=4` give `a=1; s=T, c=3; d=4`,
-  and the pair `s=T, c=3` has no usable name). HTTP/2 servers join the lines with `; `
-  (RFC 9113, section 8.2.3).
+  read as name `s` with value `T, c=3`, so `s` fails the token check and `c` is not found).
+  HTTP/2 servers join the lines with `; ` (RFC 9113, section 8.2.3).
 - Store the pending token of a second-factor sign-in and the `flowId` of a code request in
   separate short-lived cookies with the same attributes.
 - After a rotation, replace the cookie with the new token in the same response.
