@@ -1,0 +1,52 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "import", "react"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error"
+  },
+  "rules": {
+    "typescript/no-floating-promises": "error",
+    "typescript/await-thenable": "error",
+    "typescript/no-misused-promises": "error",
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "error"
+  },
+  "ignorePatterns": ["dist", "node_modules"],
+  "overrides": [
+    {
+      "files": ["src/**/*.ts"],
+      "rules": {
+        "import/no-nodejs-modules": "error",
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "@identkit/web",
+                "message": "Import @identkit/web/contract: the root entry holds server code."
+              },
+              {
+                "name": "identkit",
+                "message": "The browser bundle must not reach the server library."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["identkit/*", "@identkit/web/*", "!@identkit/web/contract"],
+                "message": "Only @identkit/web/contract is safe for a browser bundle."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["test/**/*.ts"],
+      "rules": {
+        "typescript/no-unsafe-type-assertion": "off",
+        "typescript/no-unnecessary-type-parameters": "off"
+      }
+    }
+  ]
+}

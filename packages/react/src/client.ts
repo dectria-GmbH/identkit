@@ -1,0 +1,243 @@
+import {
+  AUTH_ROUTES,
+  type CodeBody,
+  type EmailRequestBody,
+  type LinkInspectResponse,
+  type LinkTokenBody,
+  type MailSentResponse,
+  type OidcBeginBody,
+  type OidcBeginResponse,
+  type PasskeyAssertionBody,
+  type PasskeyCreationOptionsResponse,
+  type PasskeyRegisteredResponse,
+  type PasskeyRegistrationBody,
+  type PasskeyRegistrationOptionsBody,
+  type PasskeyRequestOptionsResponse,
+  type SessionResponse,
+  type SignedOutResponse,
+  type SignInResponse,
+  type StepUpGrantedResponse,
+} from "@identkit/web/contract";
+import {
+  readCreationOptionsResponse,
+  readErrorCode,
+  readLinkInspect,
+  readMailSent,
+  readOidcBegin,
+  readRegistered,
+  readRequestOptionsResponse,
+  readRetryAfter,
+  readSession,
+  readSignedOut,
+  readSignIn,
+  readStepUpGranted,
+  type Reader,
+} from "./parse.js";
+import type { AuthResult } from "./types.js";
+
+export interface CallOptions {
+  /** Aborts the request. The call then answers `{ ok: false, error: { code: "aborted" } }`. */
+  signal?: AbortSignal;
+}
+
+type Call<Body, Response> = (body: Body, options?: CallOptions) => Promise<AuthResult<Response>>;
+type EmptyCall<Response> = (options?: CallOptions) => Promise<AuthResult<Response>>;
+
+/**
+ * One method per route of `@identkit/web` that a browser calls. The OpenID Connect callback is
+ * not one: the provider sends the browser there.
+ */
+export interface AuthClient {
+  /** The clock of the hooks for cooldowns, in milliseconds since the epoch. */
+  readonly now: () => number;
+  session: EmptyCall<SessionResponse>;
+  emailRequest: Call<EmailRequestBody, MailSentResponse>;
+  emailVerify: Call<CodeBody, SignInResponse>;
+  linkRequest: Call<EmailRequestBody, MailSentResponse>;
+  linkInspect: Call<LinkTokenBody, LinkInspectResponse>;
+  linkRedeem: Call<LinkTokenBody, SignInResponse>;
+  passkeySignInOptions: EmptyCall<PasskeyRequestOptionsResponse>;
+  passkeySignInVerify: Call<PasskeyAssertionBody, SignInResponse>;
+  secondFactorPasskeyOptions: EmptyCall<PasskeyRequestOptionsResponse>;
+  secondFactorPasskeyVerify: Call<PasskeyAssertionBody, SignInResponse>;
+  secondFactorTotp: Call<CodeBody, SignInResponse>;
+  passkeyRegisterOptions: Call<PasskeyRegistrationOptionsBody, PasskeyCreationOptionsResponse>;
+  passkeyRegisterVerify: Call<PasskeyRegistrationBody, PasskeyRegisteredResponse>;
+  stepUpEmailRequest: EmptyCall<MailSentResponse>;
+  stepUpEmailVerify: Call<CodeBody, StepUpGrantedResponse>;
+  stepUpPasskeyOptions: EmptyCall<PasskeyRequestOptionsResponse>;
+  stepUpPasskeyVerify: Call<PasskeyAssertionBody, StepUpGrantedResponse>;
+  stepUpTotp: Call<CodeBody, StepUpGrantedResponse>;
+  oidcBegin: Call<OidcBeginBody, OidcBeginResponse>;
+  signOut: EmptyCall<SignedOutResponse>;
+}
+
+export interface AuthClientOptions {
+  /**
+   * The path where the handler is mounted (default `/api/auth`). An absolute URL must have
+   * the origin of the page: the handler's cookies are `__Host-` cookies of that origin.
+   */
+  baseUrl?: string;
+  /** Default `globalThis.fetch`. */
+  fetch?: typeof globalThis.fetch;
+  /** Default `Date.now`. Tests pass the clock of the server. */
+  now?: () => number;
+}
+
+/** The origin of the page, or null outside a browser. */
+function pageOrigin(): string | null {
+  const origin: unknown = globalThis.location?.origin;
+  return typeof origin === "string" && origin !== "null" ? origin : null;
+}
+
+/**
+ * The base URL without a trailing slash. A URL on another origin is refused: the browser
+ * would not send the `__Host-` cookies there, and a typo must not post codes to another site.
+ */
+function resolveBaseUrl(baseUrl: string): string {
+  const trimmed = baseUrl.replace(/\/+$/, "");
+  if (/^[a-z][a-z\d+.-]*:/i.test(trimmed) || trimmed.startsWith("//")) {
+    const origin = pageOrigin();
+    const target = new URL(trimmed, origin ?? undefined).origin;
+    if (origin === null || target !== origin) {
+      throw new TypeError("baseUrl must be a path or a URL on the origin of the page");
+    }
+  } else if (!trimmed.startsWith("/")) {
+    throw new TypeError("baseUrl must start with a slash");
+  }
+  return trimmed;
+}
+
+function isAbort(error: unknown, signal: AbortSignal | undefined): boolean {
+  if (signal?.aborted === true) return true;
+  return typeof error === "object" && error !== null && "name" in error
+    ? error.name === "AbortError"
+    : false;
+}
+
+/**
+ * A client for the routes of `@identkit/web`. It sends cookies only to its own origin
+ * (`credentials: "same-origin"`) and never reads or sends a token: the handler keeps the
+ * session, the flow ids and the pending sign-in in `HttpOnly` cookies.
+ */
+export function createAuthClient(options: AuthClientOptions = {}): AuthClient {
+  const base = resolveBaseUrl(options.baseUrl ?? "/api/auth");
+  const doFetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  const now = options.now ?? (() => Date.now());
+
+  async function send<T>(
+    path: string,
+    init: RequestInit,
+    read: Reader<T>,
+    signal: AbortSignal | undefined,
+  ): Promise<AuthResult<T>> {
+    let response: Response;
+    try {
+      response = await doFetch(`${base}${path}`, {
+        ...init,
+        credentials: "same-origin",
+        cache: "no-store",
+        redirect: "error",
+        ...(signal === undefined ? {} : { signal }),
+      });
+    } catch (error) {
+      return { ok: false, error: { code: isAbort(error, signal) ? "aborted" : "network_error" } };
+    }
+    let json: unknown = null;
+    try {
+      json = await response.json();
+    } catch (error) {
+      if (isAbort(error, signal)) return { ok: false, error: { code: "aborted" } };
+    }
+    const { status } = response;
+    if (response.ok) {
+      const data = read(json);
+      return data === null
+        ? { ok: false, error: { code: "unexpected_response", status } }
+        : { ok: true, data };
+    }
+    const code = readErrorCode(json);
+    if (code === "rate_limited" || (code === null && status === 429)) {
+      const retryAfter = readRetryAfter(json, response.headers.get("retry-after"));
+      return { ok: false, error: { code: "rate_limited", status: 429, retryAfter } };
+    }
+    return code === null
+      ? { ok: false, error: { code: "unexpected_response", status } }
+      : { ok: false, error: { code, status } };
+  }
+
+  const post = <T>(path: string, body: object, read: Reader<T>, call?: CallOptions) =>
+    send(
+      path,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      },
+      read,
+      call?.signal,
+    );
+
+  // Each body names its fields, so an object with more fields sends only the contract's.
+  const enrollment = (token: string | undefined) =>
+    token === undefined ? {} : { enrollmentToken: token };
+
+  return {
+    now,
+    session: (call) => send(AUTH_ROUTES.session, { method: "GET" }, readSession, call?.signal),
+    emailRequest: (body, call) =>
+      post(AUTH_ROUTES.emailRequest, { email: body.email }, readMailSent, call),
+    emailVerify: (body, call) =>
+      post(AUTH_ROUTES.emailVerify, { code: body.code }, readSignIn, call),
+    linkRequest: (body, call) =>
+      post(AUTH_ROUTES.linkRequest, { email: body.email }, readMailSent, call),
+    linkInspect: (body, call) =>
+      post(AUTH_ROUTES.linkInspect, { token: body.token }, readLinkInspect, call),
+    linkRedeem: (body, call) =>
+      post(AUTH_ROUTES.linkRedeem, { token: body.token }, readSignIn, call),
+    passkeySignInOptions: (call) =>
+      post(AUTH_ROUTES.passkeySignInOptions, {}, readRequestOptionsResponse, call),
+    passkeySignInVerify: (body, call) =>
+      post(AUTH_ROUTES.passkeySignInVerify, { response: body.response }, readSignIn, call),
+    secondFactorPasskeyOptions: (call) =>
+      post(AUTH_ROUTES.secondFactorPasskeyOptions, {}, readRequestOptionsResponse, call),
+    secondFactorPasskeyVerify: (body, call) =>
+      post(AUTH_ROUTES.secondFactorPasskeyVerify, { response: body.response }, readSignIn, call),
+    secondFactorTotp: (body, call) =>
+      post(AUTH_ROUTES.secondFactorTotp, { code: body.code }, readSignIn, call),
+    passkeyRegisterOptions: (body, call) =>
+      post(
+        AUTH_ROUTES.passkeyRegisterOptions,
+        enrollment(body.enrollmentToken),
+        readCreationOptionsResponse,
+        call,
+      ),
+    passkeyRegisterVerify: (body, call) =>
+      post(
+        AUTH_ROUTES.passkeyRegisterVerify,
+        { response: body.response, ...enrollment(body.enrollmentToken) },
+        readRegistered,
+        call,
+      ),
+    stepUpEmailRequest: (call) => post(AUTH_ROUTES.stepUpEmailRequest, {}, readMailSent, call),
+    stepUpEmailVerify: (body, call) =>
+      post(AUTH_ROUTES.stepUpEmailVerify, { code: body.code }, readStepUpGranted, call),
+    stepUpPasskeyOptions: (call) =>
+      post(AUTH_ROUTES.stepUpPasskeyOptions, {}, readRequestOptionsResponse, call),
+    stepUpPasskeyVerify: (body, call) =>
+      post(AUTH_ROUTES.stepUpPasskeyVerify, { response: body.response }, readStepUpGranted, call),
+    stepUpTotp: (body, call) =>
+      post(AUTH_ROUTES.stepUpTotp, { code: body.code }, readStepUpGranted, call),
+    oidcBegin: (body, call) =>
+      post(
+        AUTH_ROUTES.oidcBegin,
+        {
+          provider: body.provider,
+          ...(body.loginHint === undefined ? {} : { loginHint: body.loginHint }),
+        },
+        readOidcBegin,
+        call,
+      ),
+    signOut: (call) => post(AUTH_ROUTES.signOut, {}, readSignedOut, call),
+  };
+}

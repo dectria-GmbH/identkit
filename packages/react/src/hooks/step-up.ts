@@ -1,0 +1,156 @@
+import type { SessionInfo, StepUpGrantedResponse } from "@identkit/web/contract";
+import { useCallback, useState } from "react";
+import { useAuthClient } from "../context.js";
+import { limitedUntil, timeOf, useSecondsUntil, useTask } from "../task.js";
+import type { AuthHookError, AuthResult } from "../types.js";
+import { getAssertion } from "../webauthn.js";
+
+export type StepUpState =
+  | { status: "idle" }
+  | { status: "requesting" }
+  | { status: "code_sent"; expiresAt: string; resendAfter: string }
+  | { status: "verifying"; method: "email_otp" | "passkey" | "totp" }
+  /** The session holds a fresh step-up. Its token changed in the cookie. */
+  | { status: "granted"; session: SessionInfo };
+
+export interface UseStepUp {
+  state: StepUpState;
+  error: AuthHookError | null;
+  retryAfter: number;
+  /** Seconds until `requestEmailCode()` can send again, 0 if it can now. */
+  cooldown: number;
+  /** Mails a code to the address of the account. From `idle` or `code_sent`. */
+  requestEmailCode(): Promise<void>;
+  /** Checks the mailed code. From `code_sent`. */
+  verifyEmailCode(code: string): Promise<void>;
+  verifyPasskey(): Promise<void>;
+  verifyTotp(code: string): Promise<void>;
+  /** Back to `idle`. Cancels a running action. */
+  reset(): void;
+}
+
+interface Model {
+  state: StepUpState;
+  error: AuthHookError | null;
+  limitedUntil: number | null;
+}
+
+const IDLE: StepUpState = { status: "idle" };
+
+/**
+ * Confirms the person again before a sensitive operation. A `step_up_required` error of
+ * another call is the cue to show it.
+ */
+export function useStepUp(): UseStepUp {
+  const client = useAuthClient();
+  const { run, cancel } = useTask();
+  const [model, setModel] = useState<Model>({ state: IDLE, error: null, limitedUntil: null });
+  const retryAfter = useSecondsUntil(model.limitedUntil, client.now);
+  const sent = model.state.status === "code_sent" ? model.state : null;
+  const untilResend = useSecondsUntil(sent === null ? null : timeOf(sent.resendAfter), client.now);
+  const cooldown = Math.max(retryAfter, untilResend);
+
+  /** `back` is the state to return to on an error that leaves the flow open. */
+  const fail = useCallback(
+    (error: AuthHookError, back: StepUpState) =>
+      setModel((m) => ({
+        state: back,
+        error,
+        limitedUntil: limitedUntil(error, client.now) ?? m.limitedUntil,
+      })),
+    [client],
+  );
+
+  const finish = useCallback(
+    (result: AuthResult<StepUpGrantedResponse>, back: StepUpState) => {
+      if (result.ok) setModel({ state: result.data, error: null, limitedUntil: null });
+      else fail(result.error, back);
+    },
+    [fail],
+  );
+
+  const requestEmailCode = useCallback(async () => {
+    const { state } = model;
+    if (state.status !== "idle" && state.status !== "code_sent") return;
+    if (state.status === "code_sent" && cooldown > 0) return;
+    await run(async (signal) => {
+      setModel((m) => ({ ...m, state: { status: "requesting" }, error: null }));
+      const result = await client.stepUpEmailRequest({ signal });
+      if (signal.aborted) return;
+      if (result.ok) {
+        const { expiresAt, resendAfter } = result.data;
+        setModel({
+          state: { status: "code_sent", expiresAt, resendAfter },
+          error: null,
+          limitedUntil: null,
+        });
+      } else {
+        fail(result.error, state);
+      }
+    });
+  }, [model, cooldown, client, run, fail]);
+
+  const verifyEmailCode = useCallback(
+    async (code: string) => {
+      const { state } = model;
+      if (state.status !== "code_sent") return;
+      await run(async (signal) => {
+        setModel((m) => ({
+          ...m,
+          state: { status: "verifying", method: "email_otp" },
+          error: null,
+        }));
+        const result = await client.stepUpEmailVerify({ code }, { signal });
+        if (signal.aborted) return;
+        // A wrong code keeps the flow; an expired or locked one has no cookie any more.
+        const open = !result.ok && result.error.code === "invalid_code";
+        finish(result, open ? state : IDLE);
+      });
+    },
+    [model, client, run, finish],
+  );
+
+  const verifyPasskey = useCallback(async () => {
+    const back = model.state.status === "code_sent" ? model.state : IDLE;
+    await run(async (signal) => {
+      setModel((m) => ({ ...m, state: { status: "verifying", method: "passkey" }, error: null }));
+      const options = await client.stepUpPasskeyOptions({ signal });
+      if (signal.aborted) return;
+      if (!options.ok) return fail(options.error, back);
+      const assertion = await getAssertion(options.data.options, { signal });
+      if (signal.aborted) return;
+      if (!assertion.ok) return fail(assertion.error, back);
+      const result = await client.stepUpPasskeyVerify({ response: assertion.response }, { signal });
+      if (!signal.aborted) finish(result, back);
+    });
+  }, [model.state, client, run, fail, finish]);
+
+  const verifyTotp = useCallback(
+    async (code: string) => {
+      const back = model.state.status === "code_sent" ? model.state : IDLE;
+      await run(async (signal) => {
+        setModel((m) => ({ ...m, state: { status: "verifying", method: "totp" }, error: null }));
+        const result = await client.stepUpTotp({ code }, { signal });
+        if (!signal.aborted) finish(result, back);
+      });
+    },
+    [model.state, client, run, finish],
+  );
+
+  const reset = useCallback(() => {
+    cancel();
+    setModel({ state: IDLE, error: null, limitedUntil: null });
+  }, [cancel]);
+
+  return {
+    state: model.state,
+    error: model.error,
+    retryAfter,
+    cooldown,
+    requestEmailCode,
+    verifyEmailCode,
+    verifyPasskey,
+    verifyTotp,
+    reset,
+  };
+}

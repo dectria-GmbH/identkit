@@ -1,0 +1,76 @@
+import { useCallback, useState } from "react";
+import { useAuthClient } from "../context.js";
+import { limitedUntil, useSecondsUntil, useTask } from "../task.js";
+import type { AuthHookError } from "../types.js";
+
+export type OidcSignInState =
+  | { status: "idle" }
+  | { status: "starting" }
+  /** The browser leaves for the provider. */
+  | { status: "redirecting" };
+
+export interface UseOidcSignIn {
+  state: OidcSignInState;
+  error: AuthHookError | null;
+  retryAfter: number;
+  /** Starts the sign-in with `provider` and sends the browser to it. */
+  begin(provider: string, loginHint?: string): Promise<void>;
+}
+
+export interface OidcSignInOptions {
+  /** Default `(url) => window.location.assign(url)`. */
+  navigate?: (url: string) => void;
+}
+
+/** Only an `https` URL leaves the page; anything else is not an authorization URL. */
+function isHttps(url: string): boolean {
+  try {
+    return new URL(url).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Sign-in with an OpenID Connect provider. The handler keeps the sealed transaction in an
+ * `HttpOnly` cookie and, after the provider, redirects to the paths of its `oidc` option.
+ */
+export function useOidcSignIn(options: OidcSignInOptions = {}): UseOidcSignIn {
+  const client = useAuthClient();
+  const { run } = useTask();
+  const { navigate } = options;
+  const [model, setModel] = useState<{
+    state: OidcSignInState;
+    error: AuthHookError | null;
+    limitedUntil: number | null;
+  }>({ state: { status: "idle" }, error: null, limitedUntil: null });
+  const retryAfter = useSecondsUntil(model.limitedUntil, client.now);
+
+  const begin = useCallback(
+    (provider: string, loginHint?: string) =>
+      run(async (signal) => {
+        setModel((m) => ({ ...m, state: { status: "starting" }, error: null }));
+        const body = loginHint === undefined ? { provider } : { provider, loginHint };
+        const result = await client.oidcBegin(body, { signal });
+        if (signal.aborted) return;
+        if (!result.ok || !isHttps(result.data.authorizationUrl)) {
+          const error: AuthHookError = result.ok
+            ? { code: "unexpected_response", status: 200 }
+            : result.error;
+          setModel((m) => ({
+            state: { status: "idle" },
+            error,
+            limitedUntil: limitedUntil(error, client.now) ?? m.limitedUntil,
+          }));
+          return;
+        }
+        setModel((m) => ({ ...m, state: { status: "redirecting" } }));
+        (navigate ?? ((url: string) => globalThis.location.assign(url)))(
+          result.data.authorizationUrl,
+        );
+      }),
+    [client, run, navigate],
+  );
+
+  return { state: model.state, error: model.error, retryAfter, begin };
+}

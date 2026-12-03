@@ -1,0 +1,230 @@
+import type { MailSentResponse, SignInResponse } from "@identkit/web/contract";
+import { useCallback, useState } from "react";
+import type { AuthClient } from "../client.js";
+import { useAuthClient } from "../context.js";
+import { limitedUntil, timeOf, useSecondsUntil, useTask } from "../task.js";
+import type { AuthHookError, AuthResult } from "../types.js";
+
+/** What the hook knows about the last mail: the same for every address. */
+export interface MailSent {
+  email: string;
+  expiresAt: string;
+  resendAfter: string;
+}
+
+interface Model<State> {
+  state: State;
+  error: AuthHookError | null;
+  limitedUntil: number | null;
+}
+
+/** Seconds until a resend can succeed: the later of `resendAfter` and a rate limit. */
+function useCooldown(sent: MailSent | null, limited: number | null, now: () => number) {
+  const retryAfter = useSecondsUntil(limited, now);
+  const untilResend = useSecondsUntil(sent === null ? null : timeOf(sent.resendAfter), now);
+  return { retryAfter, cooldown: Math.max(retryAfter, untilResend) };
+}
+
+function mailSent(email: string, data: MailSentResponse): MailSent {
+  return { email, expiresAt: data.expiresAt, resendAfter: data.resendAfter };
+}
+
+export type EmailSignInState =
+  | { status: "idle" }
+  | { status: "requesting"; email: string }
+  | ({ status: "code_sent" } & MailSent)
+  | ({ status: "verifying" } & MailSent)
+  | SignInResponse;
+
+export interface UseEmailSignIn {
+  state: EmailSignInState;
+  /** The error of the last action. A new action clears it. */
+  error: AuthHookError | null;
+  /** Seconds until a rate limit ends, 0 if none. */
+  retryAfter: number;
+  /** Seconds until `resend()` can succeed, 0 if it can now. */
+  cooldown: number;
+  /** Sends a code. The answer is the same for every address. From `idle` or `code_sent`. */
+  requestCode(email: string): Promise<void>;
+  /** Sends a new code to the same address. From `code_sent`, once `cooldown` is 0. */
+  resend(): Promise<void>;
+  /** Checks the code. From `code_sent`. The code is not kept in state. */
+  verifyCode(code: string): Promise<void>;
+  /** Back to `idle`. Cancels a running action. */
+  reset(): void;
+}
+
+type Send = (
+  client: AuthClient,
+  email: string,
+  signal: AbortSignal,
+) => Promise<AuthResult<MailSentResponse>>;
+
+/** The request part that sign-in codes and sign-in links share. */
+function useMailRequest<State extends { status: string }>(
+  send: Send,
+  initial: State,
+  sentState: (sent: MailSent) => State,
+  requestingState: (email: string) => State,
+) {
+  const client = useAuthClient();
+  const { run, cancel } = useTask();
+  const [model, setModel] = useState<Model<State>>({
+    state: initial,
+    error: null,
+    limitedUntil: null,
+  });
+
+  const request = useCallback(
+    (email: string, back: State) =>
+      run(async (signal) => {
+        setModel((m) => ({ ...m, state: requestingState(email), error: null }));
+        const result = await send(client, email, signal);
+        if (signal.aborted) return;
+        setModel((m) =>
+          result.ok
+            ? { state: sentState(mailSent(email, result.data)), error: null, limitedUntil: null }
+            : {
+                state: back,
+                error: result.error,
+                limitedUntil: limitedUntil(result.error, client.now) ?? m.limitedUntil,
+              },
+        );
+      }),
+    [client, run, send, sentState, requestingState],
+  );
+
+  const reset = useCallback(() => {
+    cancel();
+    setModel({ state: initial, error: null, limitedUntil: null });
+  }, [cancel, initial]);
+
+  return { client, run, model, setModel, request, reset };
+}
+
+const IDLE = { status: "idle" } as const;
+const sendCode: Send = (client, email, signal) => client.emailRequest({ email }, { signal });
+const codeSent = (sent: MailSent): EmailSignInState => ({ status: "code_sent", ...sent });
+const requestingCode = (email: string): EmailSignInState => ({ status: "requesting", email });
+
+/**
+ * Sign-in by e-mail code: request a code, check it, send a new one after the cooldown. The
+ * flow id lives in an `HttpOnly` cookie, so the hook holds no secret.
+ */
+export function useEmailSignIn(): UseEmailSignIn {
+  const mail = useMailRequest<EmailSignInState>(sendCode, IDLE, codeSent, requestingCode);
+  const { client, run, model, setModel, request, reset } = mail;
+  const sent =
+    model.state.status === "code_sent" || model.state.status === "verifying" ? model.state : null;
+  const { retryAfter, cooldown } = useCooldown(sent, model.limitedUntil, client.now);
+
+  const requestCode = useCallback(
+    async (email: string) => {
+      const { state } = model;
+      if (state.status !== "idle" && state.status !== "code_sent") return;
+      await request(email, state);
+    },
+    [model, request],
+  );
+
+  const resend = useCallback(async () => {
+    const { state } = model;
+    if (state.status !== "code_sent" || cooldown > 0) return;
+    await request(state.email, state);
+  }, [model, cooldown, request]);
+
+  const verifyCode = useCallback(
+    async (code: string) => {
+      const { state } = model;
+      if (state.status !== "code_sent") return;
+      const sentInfo: MailSent = {
+        email: state.email,
+        expiresAt: state.expiresAt,
+        resendAfter: state.resendAfter,
+      };
+      await run(async (signal) => {
+        setModel((m) => ({ ...m, state: { status: "verifying", ...sentInfo }, error: null }));
+        const result = await client.emailVerify({ code }, { signal });
+        if (signal.aborted) return;
+        if (result.ok) {
+          setModel({ state: result.data, error: null, limitedUntil: null });
+          return;
+        }
+        // An expired or locked flow has no cookie any more: start again.
+        const { error } = result;
+        const flowGone = error.code === "expired" || error.code === "rate_limited";
+        setModel((m) => ({
+          state: flowGone ? IDLE : { status: "code_sent", ...sentInfo },
+          error,
+          limitedUntil: limitedUntil(error, client.now) ?? m.limitedUntil,
+        }));
+      });
+    },
+    [model, client, run, setModel],
+  );
+
+  return {
+    state: model.state,
+    error: model.error,
+    retryAfter,
+    cooldown,
+    requestCode,
+    resend,
+    verifyCode,
+    reset,
+  };
+}
+
+export type LinkRequestState =
+  | { status: "idle" }
+  | { status: "requesting"; email: string }
+  | ({ status: "link_sent" } & MailSent);
+
+export interface UseLinkRequest {
+  state: LinkRequestState;
+  error: AuthHookError | null;
+  retryAfter: number;
+  cooldown: number;
+  /** Sends a sign-in link. The answer is the same for every address. */
+  requestLink(email: string): Promise<void>;
+  /** Sends a new link to the same address. From `link_sent`, once `cooldown` is 0. */
+  resend(): Promise<void>;
+  reset(): void;
+}
+
+const sendLink: Send = (client, email, signal) => client.linkRequest({ email }, { signal });
+const linkSent = (sent: MailSent): LinkRequestState => ({ status: "link_sent", ...sent });
+const requestingLink = (email: string): LinkRequestState => ({ status: "requesting", email });
+
+/** Sends a sign-in link. The page that the link opens uses `useLinkSignIn`. */
+export function useLinkRequest(): UseLinkRequest {
+  const mail = useMailRequest<LinkRequestState>(sendLink, IDLE, linkSent, requestingLink);
+  const { client, model, request, reset } = mail;
+  const sent = model.state.status === "link_sent" ? model.state : null;
+  const { retryAfter, cooldown } = useCooldown(sent, model.limitedUntil, client.now);
+
+  const requestLink = useCallback(
+    async (email: string) => {
+      const { state } = model;
+      if (state.status === "requesting") return;
+      await request(email, state);
+    },
+    [model, request],
+  );
+
+  const resend = useCallback(async () => {
+    const { state } = model;
+    if (state.status !== "link_sent" || cooldown > 0) return;
+    await request(state.email, state);
+  }, [model, cooldown, request]);
+
+  return {
+    state: model.state,
+    error: model.error,
+    retryAfter,
+    cooldown,
+    requestLink,
+    resend,
+    reset,
+  };
+}

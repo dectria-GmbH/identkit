@@ -1,0 +1,98 @@
+import type { SessionInfo, SignInResponse } from "@identkit/web/contract";
+import { useCallback, useState } from "react";
+import { useAuthClient } from "../context.js";
+import { limitedUntil, useSecondsUntil, useTask } from "../task.js";
+import type { AuthHookError, AuthResult } from "../types.js";
+import { getAssertion } from "../webauthn.js";
+
+export type SecondFactorState =
+  | { status: "idle" }
+  | { status: "verifying"; method: "passkey" | "totp" }
+  | { status: "signed_in"; session: SessionInfo }
+  /** The pending sign-in is gone (timed out or never started). Start the sign-in again. */
+  | { status: "expired" };
+
+export interface UseSecondFactor {
+  state: SecondFactorState;
+  error: AuthHookError | null;
+  retryAfter: number;
+  /** Checks a code of the authenticator app. The code is not kept in state. */
+  verifyTotp(code: string): Promise<void>;
+  /** Asks the browser for a passkey of the account. */
+  verifyPasskey(): Promise<void>;
+}
+
+interface Model {
+  state: SecondFactorState;
+  error: AuthHookError | null;
+  limitedUntil: number | null;
+}
+
+/**
+ * The second step of a sign-in. The pending sign-in lives in an `HttpOnly` cookie, so the
+ * hook works on any page, also after the OpenID Connect redirect. The methods come from the
+ * `second_factor_required` answer of the first step.
+ */
+export function useSecondFactor(): UseSecondFactor {
+  const client = useAuthClient();
+  const { run } = useTask();
+  const [model, setModel] = useState<Model>({
+    state: { status: "idle" },
+    error: null,
+    limitedUntil: null,
+  });
+  const retryAfter = useSecondsUntil(model.limitedUntil, client.now);
+
+  const fail = useCallback(
+    (error: AuthHookError) =>
+      setModel((m) => ({
+        state: error.code === "expired" ? { status: "expired" } : { status: "idle" },
+        error,
+        limitedUntil: limitedUntil(error, client.now) ?? m.limitedUntil,
+      })),
+    [client],
+  );
+
+  /** The second step answers `signed_in` or an error; any other answer breaks the contract. */
+  const finish = useCallback(
+    (result: AuthResult<SignInResponse>) => {
+      if (!result.ok) return fail(result.error);
+      if (result.data.status !== "signed_in") {
+        return fail({ code: "unexpected_response", status: 200 });
+      }
+      setModel({ state: result.data, error: null, limitedUntil: null });
+    },
+    [fail],
+  );
+
+  const verifyTotp = useCallback(
+    (code: string) =>
+      run(async (signal) => {
+        setModel((m) => ({ ...m, state: { status: "verifying", method: "totp" }, error: null }));
+        const result = await client.secondFactorTotp({ code }, { signal });
+        if (!signal.aborted) finish(result);
+      }),
+    [client, run, finish],
+  );
+
+  const verifyPasskey = useCallback(
+    () =>
+      run(async (signal) => {
+        setModel((m) => ({ ...m, state: { status: "verifying", method: "passkey" }, error: null }));
+        const options = await client.secondFactorPasskeyOptions({ signal });
+        if (signal.aborted) return;
+        if (!options.ok) return fail(options.error);
+        const assertion = await getAssertion(options.data.options, { signal });
+        if (signal.aborted) return;
+        if (!assertion.ok) return fail(assertion.error);
+        const result = await client.secondFactorPasskeyVerify(
+          { response: assertion.response },
+          { signal },
+        );
+        if (!signal.aborted) finish(result);
+      }),
+    [client, run, fail, finish],
+  );
+
+  return { state: model.state, error: model.error, retryAfter, verifyTotp, verifyPasskey };
+}
