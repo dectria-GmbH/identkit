@@ -1450,6 +1450,15 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
           .execute();
         return rows.length;
       },
+      async deleteSet(accountId, setId) {
+        const rows = await db
+          .deleteFrom("identkit_recovery_codes")
+          .where("account_id", "=", accountId)
+          .where("set_id", "=", setId)
+          .returning("id")
+          .execute();
+        return rows.length;
+      },
     },
 
     verifications: {

@@ -110,6 +110,26 @@ export function runRecoveryCodeStoreContract(
       expect((await codes.summary(b))?.total).toBe(2);
     });
 
+    it("deleteSet deletes the codes of that set only", async () => {
+      const store = await factory();
+      const codes = recoveryCodesOf(store);
+      const a = await withAccount(store);
+      const b = await withAccount(store);
+      const setA = codeSet(a, 3);
+      const setB = codeSet(b, 2);
+      await codes.replaceSet(a, setA);
+      await codes.replaceSet(b, setB);
+      const setIdA = setA[0]?.setId ?? "";
+      // A set id of another set, and a set id of another account, delete nothing.
+      expect(await codes.deleteSet(a, "no-such-set")).toBe(0);
+      expect(await codes.deleteSet(a, setB[0]?.setId ?? "")).toBe(0);
+      expect((await codes.summary(a))?.total).toBe(3);
+      expect(await codes.deleteSet(a, setIdA)).toBe(3);
+      expect(await codes.deleteSet(a, setIdA)).toBe(0);
+      expect(await codes.summary(a)).toBeNull();
+      expect((await codes.summary(b))?.total).toBe(2);
+    });
+
     it("of 20 concurrent consumes of one code, exactly one gets it", async () => {
       const store = await factory();
       const codes = recoveryCodesOf(store);

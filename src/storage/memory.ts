@@ -157,10 +157,10 @@ export function createMemoryStore(): IdentkitStore {
     return null;
   }
 
-  function deleteRecoveryCodes(accountId: string): number {
+  function deleteRecoveryCodes(accountId: string, setId?: string): number {
     let deleted = 0;
     for (const [digest, code] of recoveryCodes) {
-      if (code.accountId === accountId) {
+      if (code.accountId === accountId && (setId === undefined || code.setId === setId)) {
         recoveryCodes.delete(digest);
         deleted += 1;
       }
@@ -688,6 +688,9 @@ export function createMemoryStore(): IdentkitStore {
       },
       deleteAllForAccount(accountId) {
         return Promise.resolve(deleteRecoveryCodes(accountId));
+      },
+      deleteSet(accountId, setId) {
+        return Promise.resolve(deleteRecoveryCodes(accountId, setId));
       },
     },
     verifications: {

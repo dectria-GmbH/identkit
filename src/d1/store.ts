@@ -1497,6 +1497,14 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
         );
         return rows.length;
       },
+      async deleteSet(accountId, setId) {
+        const rows = await all(
+          "DELETE FROM identkit_recovery_codes WHERE account_id = ?1 AND set_id = ?2 RETURNING id",
+          accountId,
+          setId,
+        );
+        return rows.length;
+      },
     },
 
     verifications: {

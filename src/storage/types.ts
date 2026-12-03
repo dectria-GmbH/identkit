@@ -1026,6 +1026,8 @@ export interface IdentkitStore {
     summary(accountId: string): Promise<RecoveryCodeSetSummary | null>;
     /** Deletes every code of the account. Returns how many it deleted. */
     deleteAllForAccount(accountId: string): Promise<number>;
+    /** Deletes the codes of one set of the account and no other. Returns how many it deleted. */
+    deleteSet(accountId: string, setId: string): Promise<number>;
   };
   /**
    * Invitations. Optional, so a store written for an earlier release still fits the type;
