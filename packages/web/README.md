@@ -1,9 +1,10 @@
 # @identkit/web
 
-A Fetch handler for the sign-in flows of [identkit](../../README.md): `(request) => Promise<Response>`.
-It sets the cookies, checks the `Origin` of every request that is not a GET, validates every body
-and answers with a typed JSON contract. Mount it in a Next.js route handler, a Cloudflare Worker,
-Hono or any runtime with `Request` and `Response`.
+A Fetch handler for the sign-in flows of
+[identkit](https://github.com/dectria-GmbH/identkit#readme): `(request) => Promise<Response>`.
+It sets the cookies, checks the `Origin` of every request that is not a GET, validates every
+body and answers with a typed JSON contract. Mount it in a Next.js route handler, a Cloudflare
+Worker, Hono or any runtime with `Request` and `Response`.
 
 Status: 0.1.0, early development. Not published yet.
 
@@ -21,22 +22,40 @@ pnpm add @identkit/web identkit
 
 ## Mount the handler
 
-Create identkit once per process (or per Worker isolate), then the handler.
+Create identkit and the handler once per process in Node. In a Cloudflare Worker, create both
+per request (see "Cloudflare Worker" below).
 
 ```ts
 // lib/auth.ts
 import { createIdentkit } from "identkit";
-import { createAuthHandler } from "@identkit/web";
+import { clientKeyFromIp, createAuthHandler } from "@identkit/web";
 
 export const identkit = createIdentkit({/* config, store, hasher, mail, audit, policy, ... */});
 
 export const authHandler = createAuthHandler(identkit, {
   allowedOrigins: ["https://app.example"],
-  // The client IP from a header that your own proxy sets. Use the IPv6 /64, not the full address.
-  clientKey: (request) => request.headers.get("x-client-ip") ?? "unknown",
+  clientKey: (request) => {
+    // The header that your own trusted proxy overwrites, for example `x-real-ip` behind nginx.
+    const ip = request.headers.get("x-real-ip");
+    if (ip === null) throw new Error("no client address");
+    return clientKeyFromIp(ip);
+  },
+  rateLimit: ({ request, route }) => myLimiter.check(request, route),
   oidc: { signedInUrl: "/", secondFactorUrl: "/sign-in/second-factor", errorUrl: "/sign-in" },
 });
 ```
+
+`clientKey` is the key of identkit's send limits and code lockout. Take the address from a value
+that only your own infrastructure sets. A header that the client can send (`X-Forwarded-For`, a
+custom `x-client-ip`) lets an attacker pick a new key for every request and so skip every limit.
+Behind a proxy of yours, read the value that the proxy overwrites. On Cloudflare, that is
+`CF-Connecting-IP`. Throw if the value is missing: a shared fallback such as `"unknown"` puts
+every client into one bucket. `clientKeyFromIp` keeps an IPv4 address and shortens an IPv6
+address to its /64 prefix, so one client cannot spread over 2^64 keys. It throws `TypeError` for
+text that is not an address.
+
+The default `basePath` is `/api/auth`. If you mount the handler at another path, set `basePath`
+to it.
 
 Next.js 16 (App Router), file `app/api/auth/[...identkit]/route.ts`:
 
@@ -47,76 +66,128 @@ export const GET = authHandler;
 export const POST = authHandler;
 ```
 
-Cloudflare Worker:
-
-```ts
-export default {
-  fetch: (request: Request) => authHandler(request),
-};
-```
-
 Hono:
 
 ```ts
 app.all("/api/auth/*", (c) => authHandler(c.req.raw));
 ```
 
-The default `basePath` is `/api/auth`. If you mount the handler at another path, set `basePath` to
-it.
+### Cloudflare Worker
+
+With `signInMailRecipients: "known"`, identkit needs a `mail.defer` that hands each send to
+`ctx.waitUntil`. Else the response time shows whether a mail went out, and with it whether the
+account exists. identkit holds no state of its own, so create it and the handler per request,
+collect the deferred tasks, and pass them to `waitUntil` in `finally`, also when the handler
+throws:
+
+```ts
+export default {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const tasks: (() => Promise<void>)[] = [];
+    const identkit = createIdentkit({
+      ...identkitOptions(env),
+      mail: { ...mailSender(env), defer: (task) => void tasks.push(task) },
+    });
+    const handler = createAuthHandler(identkit, {
+      allowedOrigins: [env.APP_ORIGIN],
+      clientKey: (req) => {
+        const ip = req.headers.get("cf-connecting-ip");
+        if (ip === null) throw new Error("no client address");
+        return clientKeyFromIp(ip);
+      },
+      rateLimit: ({ route }) => limit(env, route),
+    });
+    try {
+      return await handler(request);
+    } finally {
+      // One macrotask later, so no synchronous sender work runs before the handler settles.
+      ctx.waitUntil(scheduler.wait(0).then(() => Promise.all(tasks.map((task) => task()))));
+    }
+  },
+} satisfies ExportedHandler<Env>;
+```
+
+In Node, call `setImmediate(() => task())` in `defer` instead. A task that never runs, because
+the process ends first, loses the mail without a trace. Use a durable queue if that matters.
 
 ## Options
 
-| Option                     | Default                | Meaning                                                                                                  |
-| -------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------- |
-| `allowedOrigins`           | required               | Full origins that may send requests that are not a GET. `https`, or `http` for `localhost` only.         |
-| `clientKey`                | required               | The client key for identkit's send limits and code lockout. 1 to 256 characters.                         |
-| `basePath`                 | `/api/auth`            | The path prefix of the routes.                                                                           |
-| `mailContext`              | none                   | `(request) => context`. identkit passes the value to your mail sender, for example tenant and language.  |
-| `rateLimit`                | none                   | `({ request, route }) => { retryAfterSeconds } \| null`. Your own limit, called before every POST route. |
-| `cookieNames`              | see "Cookies"          | Other cookie names. Each must start with `__Host-`.                                                      |
-| `maxBodyBytes`             | 16384                  | The largest request body. At most 1048576.                                                               |
-| `limitedRetryAfterSeconds` | 300                    | `retryAfter` for a limit that has no end time (a locked address, a mail cap). An assumption.             |
-| `oidc`                     | none (OIDC routes off) | Paths on your own origin for the OpenID Connect callback: `signedInUrl`, `secondFactorUrl`, `errorUrl`.  |
-| `clock`                    | system clock           | Pass identkit's clock in tests, so that cookie lifetimes match.                                          |
-| `onError`                  | none                   | Receives every unexpected error. The response never contains it.                                         |
+- `allowedOrigins` (required): full origins that may send requests that are not a GET. `https`,
+  or `http` for `localhost` only.
+- `clientKey` (required): the client key for identkit's send limits and code lockout, 1 to 256
+  characters. See "Mount the handler".
+- `rateLimit` (default none): `({ request, route }) => { retryAfterSeconds } | null`. Your own
+  limit, called before every POST route. Without it, `onError` gets one warning per handler.
+  Pass `() => null` if an edge rule limits the routes.
+- `basePath` (default `/api/auth`): the path prefix of the routes.
+- `mailContext` (default none): `(request) => context`. identkit passes the value to your mail
+  sender, for example tenant and language.
+- `cookieNames` (default see "Cookies"): other cookie names. Each must start with `__Host-`.
+- `maxBodyBytes` (default 16384): the largest request body. At most 1048576.
+- `limitedRetryAfterSeconds` (default 300): `retryAfter` for a limit that has no end time (a
+  locked address, a mail cap). Rounded up to a fixed step (see "Responses"). An assumption.
+- `oidc` (default none, OIDC routes off): paths on your own origin for the OpenID Connect
+  callback: `signedInUrl`, `secondFactorUrl`, `errorUrl`. A path must be plain: no control
+  character, no backslash, no dot segment.
+- `clock` (default system clock): pass identkit's clock in tests, so that cookie lifetimes match.
+- `onError` (default none): `(error, { method, path }) => void`. Receives every unexpected
+  error, an identkit that is not configured, and the warning about a missing `rateLimit`. The
+  response never contains the error. The second argument holds no header, so a log line cannot
+  leak a cookie. An error that `onError` throws is dropped, and the handler still answers.
 
 `createAuthHandler` throws `TypeError` for an invalid option.
 
-identkit asks for your own rate limit on the routes that verify a code. Use `rateLimit` for it:
+identkit asks for your own rate limit, per client and in total, on every route that takes a
+guess or starts a ceremony. Limit all of them:
 
 ```ts
-rateLimit: async ({ request, route }) =>
-  route === "emailVerify" ? myLimiter.check(request) : null,
+const LIMITED = new Set<AuthRouteName>([
+  "emailVerify",
+  "linkRedeem",
+  "passkeySignInOptions",
+  "passkeySignInVerify",
+  "secondFactorPasskeyOptions",
+  "secondFactorPasskeyVerify",
+  "secondFactorTotp",
+  "stepUpEmailVerify",
+  "stepUpPasskeyVerify",
+  "stepUpTotp",
+]);
+
+rateLimit: async ({ request, route }) => (LIMITED.has(route) ? myLimiter.check(request) : null),
 ```
+
+The send routes (`emailRequest`, `linkRequest`, `stepUpEmailRequest`) have identkit's own send
+limits through `clientKey`. `AuthRouteName` comes from `@identkit/web/contract`.
 
 ## Routes
 
 All paths are below `basePath`. The client import `@identkit/web/contract` has the paths
 (`AUTH_ROUTES`) and every request and response type. It has no runtime dependency.
 
-| Route                  | Method | Path                             | Body                             |
-| ---------------------- | ------ | -------------------------------- | -------------------------------- |
-| E-mail code: request   | POST   | `/email/request`                 | `{ email }`                      |
-| E-mail code: verify    | POST   | `/email/verify`                  | `{ code }`                       |
-| Sign-in link: request  | POST   | `/link/request`                  | `{ email }`                      |
-| Sign-in link: inspect  | POST   | `/link/inspect`                  | `{ token }`                      |
-| Sign-in link: redeem   | POST   | `/link/redeem`                   | `{ token }`                      |
-| Passkey sign-in        | POST   | `/passkey/sign-in/options`       | `{}`                             |
-|                        | POST   | `/passkey/sign-in/verify`        | `{ response }`                   |
-| Second factor: passkey | POST   | `/second-factor/passkey/options` | `{}`                             |
-|                        | POST   | `/second-factor/passkey/verify`  | `{ response }`                   |
-| Second factor: TOTP    | POST   | `/second-factor/totp`            | `{ code }`                       |
-| Passkey enrolment      | POST   | `/passkey/register/options`      | `{ enrollmentToken? }`           |
-|                        | POST   | `/passkey/register/verify`       | `{ response, enrollmentToken? }` |
-| Step-up: e-mail code   | POST   | `/step-up/email/request`         | `{}`                             |
-|                        | POST   | `/step-up/email/verify`          | `{ code }`                       |
-| Step-up: passkey       | POST   | `/step-up/passkey/options`       | `{}`                             |
-|                        | POST   | `/step-up/passkey/verify`        | `{ response }`                   |
-| Step-up: TOTP          | POST   | `/step-up/totp`                  | `{ code }`                       |
-| OIDC: begin            | POST   | `/oidc/begin`                    | `{ provider, loginHint? }`       |
-| OIDC: callback         | GET    | `/oidc/callback`                 | query from the provider          |
-| Session                | GET    | `/session`                       | none                             |
-| Sign out               | POST   | `/sign-out`                      | `{}`                             |
+Every route is a POST with a JSON body, except the two GET routes.
+
+- E-mail code: `POST /email/request` `{ email }`, then `POST /email/verify` `{ code }`
+- Sign-in link: `POST /link/request` `{ email }`, `POST /link/inspect` `{ token }` and
+  `POST /link/redeem` `{ token }`
+- Passkey sign-in: `POST /passkey/sign-in/options` `{}`, then `POST /passkey/sign-in/verify`
+  `{ response }`
+- Second factor: `POST /second-factor/passkey/options` `{}`,
+  `POST /second-factor/passkey/verify` `{ response }` and `POST /second-factor/totp` `{ code }`
+- Passkey enrollment: `POST /passkey/register/options` `{ enrollmentToken? }`, then
+  `POST /passkey/register/verify` `{ response, enrollmentToken? }`
+- Step-up by e-mail code: `POST /step-up/email/request` `{}`, then
+  `POST /step-up/email/verify` `{ code }`
+- Step-up by passkey: `POST /step-up/passkey/options` `{}`, then
+  `POST /step-up/passkey/verify` `{ response }`
+- Step-up by TOTP: `POST /step-up/totp` `{ code }`
+- OpenID Connect: `POST /oidc/begin` `{ provider, loginHint? }` and
+  `GET /oidc/callback` with the query from the provider
+- Session: `GET /session`
+- Sign out: `POST /sign-out` `{}`
+
+A body refuses a key that the route does not list. The `response` of a passkey ceremony is the
+`toJSON()` of the browser's credential. Fields of it that identkit does not read are dropped.
 
 Notes:
 
@@ -141,39 +212,44 @@ for example `{ status: "second_factor_required", methods, expiresAt }`.
 
 An error answers with a status code and `{ error }`:
 
-| `error`                  | Status | When                                                                         |
-| ------------------------ | ------ | ---------------------------------------------------------------------------- |
-| `invalid_request`        | 400    | The body fails the schema, or identkit refuses an argument.                  |
-| `invalid_code`           | 400    | A wrong code. The flow stays open.                                           |
-| `expired`                | 400    | The flow, the pending sign-in or the code is gone. Start again.              |
-| `invalid_link`           | 400    | The link is used, revoked or unknown.                                        |
-| `invalid_credential`     | 400    | The passkey response fails.                                                  |
-| `invalid_token`          | 400    | The enrollment token is not valid.                                           |
-| `no_session`             | 401    | No valid session cookie.                                                     |
-| `invalid_origin`         | 403    | The `Origin` header is missing or not in `allowedOrigins`.                   |
-| `step_up_required`       | 403    | The operation needs a fresh step-up first.                                   |
-| `not_allowed`            | 403    | The policy does not allow the method.                                        |
-| `not_found`              | 404    | No such route, or the feature is not configured.                             |
-| `method_not_allowed`     | 405    | The route exists with another method.                                        |
-| `no_passkey`             | 409    | A passkey step-up for an account without a passkey.                          |
-| `payload_too_large`      | 413    | The body is larger than `maxBodyBytes`.                                      |
-| `unsupported_media_type` | 415    | A body that is not `application/json`.                                       |
-| `rate_limited`           | 429    | Any limit. The body is `{ error, retryAfter }`, with a `Retry-After` header. |
-| `internal_error`         | 500    | An unexpected error. It goes to `onError`, not into the response.            |
+- `invalid_request` (400): the body fails the schema, or identkit refuses an argument.
+- `invalid_code` (400): a wrong code. The flow stays open.
+- `expired` (400): the flow, the pending sign-in or the code is gone. Start again.
+- `invalid_link` (400): the link is used, revoked or unknown.
+- `invalid_credential` (400): the passkey response fails.
+- `invalid_token` (400): the enrollment token is not valid.
+- `no_session` (401): no valid session cookie.
+- `invalid_origin` (403): the `Origin` header is missing or not in `allowedOrigins`, or a
+  `GET /session` comes from another site.
+- `step_up_required` (403): the operation needs a fresh step-up first.
+- `not_allowed` (403): the policy does not allow the method.
+- `not_found` (404): no such route, or the feature is not configured.
+- `method_not_allowed` (405): the route exists with another method.
+- `no_passkey` (409): a passkey step-up for an account without a passkey.
+- `payload_too_large` (413): the body is larger than `maxBodyBytes`.
+- `unsupported_media_type` (415): a body that is not `application/json`.
+- `rate_limited` (429): any limit. The body is `{ error, retryAfter }`, with a `Retry-After`
+  header.
+- `internal_error` (500): an unexpected error. It goes to `onError`, not into the response.
 
-Every limit (cooldown, send limit, lockout, mail cap, your `rateLimit`) gives the same 429 shape,
-so the answer does not tell which limit fired. A code or link request gives the same answer for
-every address, so it does not tell whether an account exists.
+Every limit of identkit (cooldown, send limit, lockout, mail cap) gives the same 429 shape. Its
+`retryAfter` is rounded up to 300, 900, 3600 or 86400 seconds, so the exact value does not tell
+which limit fired. A resend cooldown is also in the `resendAfter` of the last answer. Your own
+`rateLimit` gives its `retryAfterSeconds` as it is.
+
+A code or link request gives the same answer for every address, so it does not tell whether an
+account exists. That holds only if the policy sets `signInMailRecipients: "known"` and your mail
+sender has a `mail.defer` that hands each send to `ctx.waitUntil` (Worker) or `setImmediate`
+(Node). Without `defer`, the response time shows whether a mail went out.
 
 ## Cookies
 
-| Cookie                         | Holds                                     | Lifetime                          |
-| ------------------------------ | ----------------------------------------- | --------------------------------- |
-| `__Host-identkit-session`      | the session token                         | browser session, see below        |
-| `__Host-identkit-flow`         | the flow id of a sign-in code             | until the code expires            |
-| `__Host-identkit-step-up-flow` | the flow id of a step-up code             | until the code expires            |
-| `__Host-identkit-pending`      | the pending token of a second-factor step | until the pending sign-in expires |
-| `__Host-identkit-oidc`         | the sealed OpenID Connect transaction     | until the transaction expires     |
+- `__Host-identkit-session`: the session token. A browser session, see below.
+- `__Host-identkit-flow`: the flow id of a sign-in code. Until the code expires.
+- `__Host-identkit-step-up-flow`: the flow id of a step-up code. Until the code expires.
+- `__Host-identkit-pending`: the pending token of a second-factor step. Until the pending sign-in
+  expires.
+- `__Host-identkit-oidc`: the sealed OpenID Connect transaction. Until the transaction expires.
 
 Every cookie is `HttpOnly; Secure; SameSite=Lax; Path=/` and has no `Domain`. The session cookie
 has no `Max-Age`: identkit's idle and absolute timeouts decide when the session ends. No token is
@@ -203,9 +279,20 @@ In this order, for every request:
 4. Your `rateLimit` runs for every POST route.
 5. The body must be at most `maxBodyBytes`, `application/json` and valid for the route's schema.
 
-`/oidc/callback` is the only GET with an effect. The `state` parameter must match the sealed
-transaction in the `__Host-identkit-oidc` cookie, which only the browser that began the flow
-holds. The handler clears that cookie after every callback.
+Two GET routes have an effect:
+
+- `/oidc/callback`: the `state` parameter must match the sealed transaction in the
+  `__Host-identkit-oidc` cookie, which only the browser that began the flow holds. The handler
+  clears that cookie after every callback.
+- `/session`: identkit extends the idle time of a valid session, so the handler refuses a request
+  from another site before it reads the token. If the browser sends `Sec-Fetch-Site`, the value
+  must be `same-origin`. Else a present `Origin` must be in `allowedOrigins`. A client that sends
+  neither header, for example a browser from before 2023 or a server, passes: the session cookie
+  is `SameSite=Lax`, so a request from another site does not carry it. A token that is no longer
+  valid clears the session cookie.
+
+A sign-in revokes the session that the browser still holds. A sign-out revokes the session and a
+pending second-factor token on the server, not only in the browser.
 
 ## Not built
 
