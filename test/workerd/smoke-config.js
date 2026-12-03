@@ -43,6 +43,19 @@ export const config = {
   },
 };
 
+export const recoveryCodeConfig = {
+  count: 10,
+  length: 24,
+  enrollmentTtlSeconds: 600,
+  lockout: {
+    maxFailures: 10,
+    windowSeconds: 900,
+    maxConsecutiveFailures: 100,
+    lockSeconds: 900,
+    maxLockSeconds: 86_400,
+  },
+};
+
 export const oidcConfig = {
   transactionTtlSeconds: 600,
   clockSkewSeconds: 60,
