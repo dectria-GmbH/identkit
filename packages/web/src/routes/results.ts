@@ -1,8 +1,8 @@
 import type { IssuedSession, SecondFactorMethod, SessionView } from "identkit";
 import type { SessionInfo, SignInResponse } from "../contract.js";
-import { clearCookie, secondsUntil, setCookie } from "../cookies.js";
+import { clearCookie, readToken, secondsUntil, setCookie } from "../cookies.js";
 import { exhaustive } from "../exhaustive.js";
-import { failure, ok, rateLimited, type Reply } from "../http.js";
+import { failure, identkitLimited, ok, type Reply } from "../http.js";
 import type { RouteContext } from "./route.js";
 
 export function sessionInfo(view: SessionView): SessionInfo {
@@ -23,8 +23,17 @@ export function sessionCookie(ctx: RouteContext, issued: IssuedSession): string 
   return setCookie(ctx.options.cookies.session, issued.token, null);
 }
 
-/** A full session: set its cookie, end the pending sign-in, and answer without the token. */
-export function signedIn(ctx: RouteContext, issued: IssuedSession, cookies: string[]): Reply {
+/**
+ * A full session: set its cookie, end the pending sign-in, and answer without the token. A
+ * session that the browser still holds ends here, so a sign-in does not leave it behind.
+ */
+export async function signedIn(
+  ctx: RouteContext,
+  issued: IssuedSession,
+  cookies: string[],
+): Promise<Reply> {
+  const previous = readToken(ctx.request.headers, ctx.options.cookies.session);
+  if (previous !== null) await ctx.identkit.sessions.revoke(previous);
   const body: SignInResponse = { status: "signed_in", session: sessionInfo(issued.session) };
   return ok(body, [
     sessionCookie(ctx, issued),
@@ -44,11 +53,11 @@ export type FirstFactorOutcome =
     }
   | { status: "second_factor_unavailable"; reason: "enrolment_required" | "method_not_allowed" };
 
-export function firstFactor(
+export async function firstFactor(
   ctx: RouteContext,
   result: FirstFactorOutcome,
   cookies: string[],
-): Reply {
+): Promise<Reply> {
   switch (result.status) {
     case "signed_in":
       return signedIn(ctx, result, cookies);
@@ -86,7 +95,7 @@ export function codeFailure(
     case "expired":
       return failure("expired", clear);
     case "locked":
-      return { ...rateLimited(ctx.options.limitedRetryAfterSeconds), cookies: clear };
+      return { ...identkitLimited(ctx.options.limitedRetryAfterSeconds), cookies: clear };
     default:
       return exhaustive(reason);
   }

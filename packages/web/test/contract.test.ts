@@ -87,8 +87,8 @@ describe("e-mail code", () => {
     await b.post("/email/request", { email: EMAIL });
     const again = await b.post("/email/request", { email: EMAIL });
     expect(again.status).toBe(429);
-    expect(body<AuthErrorBody>(again)).toEqual({ error: "rate_limited", retryAfter: 30 });
-    expect(again.headers.get("retry-after")).toBe("30");
+    expect(body<AuthErrorBody>(again)).toEqual({ error: "rate_limited", retryAfter: 300 });
+    expect(again.headers.get("retry-after")).toBe("300");
   });
 });
 
@@ -123,7 +123,8 @@ describe("sign-in link", () => {
   });
 
   it("answers not_found without the signInLinks option", async () => {
-    const f = await fixture({ signInLinks: false });
+    // The missing option reaches onError; hardening.test.ts checks that.
+    const f = await fixture({ signInLinks: false, handler: { onError: () => {} } });
     const requested = await f.browser().post("/link/request", { email: EMAIL });
     expect(requested.status).toBe(404);
     expect(body<AuthErrorBody>(requested)).toEqual({ error: "not_found" });

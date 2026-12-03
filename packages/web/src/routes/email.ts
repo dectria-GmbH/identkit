@@ -1,7 +1,7 @@
 import type { LinkInspectResponse, MailSentResponse } from "../contract.js";
 import { clearCookie, FLOW_ID_SHAPE, readValue, secondsUntil, setCookie } from "../cookies.js";
 import { exhaustive } from "../exhaustive.js";
-import { failure, ok, rateLimited, readBody, type Reply } from "../http.js";
+import { failure, identkitLimited, ok, readBody, type Reply } from "../http.js";
 import { codeBody, emailBody, linkTokenBody } from "../schemas.js";
 import { codeFailure, firstFactor } from "./results.js";
 import { clientKey, mailContext, post, type RouteContext, type RouteTable } from "./route.js";
@@ -20,7 +20,8 @@ type MailRefusal =
 
 /**
  * One shape for every address: `sent` for known and unknown addresses alike, and one 429 shape
- * for every limit, so the answer tells neither whether an account exists nor which limit fired.
+ * with a stepped `retryAfter` for every limit, so the answer tells neither whether an account
+ * exists nor which limit fired.
  */
 function mailRequestReply<Sent extends MailSent>(
   ctx: RouteContext,
@@ -39,10 +40,10 @@ function mailRequestReply<Sent extends MailSent>(
     }
     case "cooldown":
     case "rate_limited":
-      return rateLimited(result.retryAfterSeconds);
+      return identkitLimited(result.retryAfterSeconds);
     case "locked":
     case "mail_limited":
-      return rateLimited(ctx.options.limitedRetryAfterSeconds);
+      return identkitLimited(ctx.options.limitedRetryAfterSeconds);
     default:
       return exhaustive(result);
   }

@@ -2,10 +2,12 @@ import type { OidcBeginResponse, OidcCallbackError } from "../contract.js";
 import { clearCookie, readValue, secondsUntil, setCookie, TRANSACTION_SHAPE } from "../cookies.js";
 import { exhaustive } from "../exhaustive.js";
 import { failure, ok, readBody, redirect, type Reply } from "../http.js";
-import type { OidcRedirects } from "../options.js";
+import { reportError, type OidcRedirects } from "../options.js";
 import { oidcBeginBody } from "../schemas.js";
 import { firstFactor } from "./results.js";
 import { get, post, type RouteContext, type RouteTable } from "./route.js";
+
+const MAX_COOKIE_PAIR = 4096;
 
 /** `errorUrl` with `?error=<code>`. The code is one of a fixed set, never a query value. */
 function errorLocation(redirects: OidcRedirects, error: OidcCallbackError): string {
@@ -28,7 +30,7 @@ async function callback(ctx: RouteContext, redirects: OidcRedirects): Promise<Re
       params: new URL(ctx.request.url).searchParams,
     });
   } catch (error) {
-    ctx.options.onError(error, ctx.request);
+    reportError(ctx.options, error, ctx.request);
     return redirect(errorLocation(redirects, "oidc_failed"), [clear]);
   }
 
@@ -42,7 +44,7 @@ async function callback(ctx: RouteContext, redirects: OidcRedirects): Promise<Re
     case "signed_in":
     case "second_factor_required": {
       // Same cookies as the JSON routes; the redirect targets are fixed by the host.
-      const { cookies } = firstFactor(ctx, result, [clear]);
+      const { cookies } = await firstFactor(ctx, result, [clear]);
       const target =
         result.status === "signed_in" ? redirects.signedInUrl : redirects.secondFactorUrl;
       return redirect(target, cookies);
@@ -62,7 +64,10 @@ export const oidcRoutes: RouteTable<"oidcBegin" | "oidcCallback"> = {
     const body = await readBody(ctx.request, oidcBeginBody, ctx.options.maxBodyBytes);
     if (!body.ok) return body.reply;
     const begun = await ctx.identkit.oidc.begin(body.value);
-    if (!TRANSACTION_SHAPE.test(begun.transaction)) {
+    // The browser drops a cookie whose name and value together pass 4096 bytes.
+    const cookieName = ctx.options.cookies.oidc;
+    const size = cookieName.length + 1 + begun.transaction.length;
+    if (!TRANSACTION_SHAPE.test(begun.transaction) || size > MAX_COOKIE_PAIR) {
       throw new Error("the sealed OIDC transaction does not fit into a cookie");
     }
     const maxAge = secondsUntil(begun.expiresAt, ctx.options.clock.now());

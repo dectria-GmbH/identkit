@@ -52,7 +52,11 @@ export interface AuthHandlerOptions {
   mailContext?: (request: Request) => unknown;
   /**
    * Your own limit per route, called before every route that is not a GET. Return a refusal to
-   * answer 429. identkit asks for such limits on the verify routes.
+   * answer 429. identkit asks for a limit on every route that takes a guess or starts a
+   * ceremony: `emailVerify`, `linkRedeem`, `passkeySignInOptions`, `passkeySignInVerify`,
+   * `secondFactorPasskeyOptions`, `secondFactorPasskeyVerify`, `secondFactorTotp`,
+   * `stepUpEmailVerify`, `stepUpPasskeyVerify` and `stepUpTotp`. If a limit lives elsewhere
+   * (an edge rule), pass `() => null`. Without this option, `onError` gets one warning.
    */
   rateLimit?: (input: {
     request: Request;
@@ -71,8 +75,18 @@ export interface AuthHandlerOptions {
   oidc?: OidcRedirects;
   /** Default: the system clock. Pass identkit's clock in tests. */
   clock?: Clock;
-  /** Receives every unexpected error. The response never contains it. */
-  onError?: (error: unknown, request: Request) => void;
+  /**
+   * Receives every unexpected error, and the warning that `rateLimit` is not set. The response
+   * never contains it. The second argument holds only the method and path of the request, not
+   * its headers, so a log line cannot leak a cookie. An error that `onError` throws is dropped.
+   */
+  onError?: (error: unknown, request: ErrorRequest) => void;
+}
+
+/** What `onError` learns about the request: no headers, no query, no body. */
+export interface ErrorRequest {
+  method: string;
+  path: string;
 }
 
 export interface ResolvedOptions {
@@ -86,11 +100,29 @@ export interface ResolvedOptions {
   limitedRetryAfterSeconds: number;
   oidc: OidcRedirects | null;
   clock: Clock;
-  onError: (error: unknown, request: Request) => void;
+  onError: (error: unknown, request: ErrorRequest) => void;
+}
+
+/** Hands an error to the host's `onError`. A throwing `onError` must not change the answer. */
+export function reportError(options: ResolvedOptions, error: unknown, request: Request): void {
+  try {
+    options.onError(error, { method: request.method, path: new URL(request.url).pathname });
+  } catch {
+    // The host's logging failed. The handler still answers.
+  }
 }
 
 const COOKIE_NAME = /^__Host-[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const MAX_BODY_LIMIT = 1_048_576;
+const PLACEHOLDER_ORIGIN = "https://x.invalid";
+
+function hasControlCharacter(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
 
 function fail(message: string): never {
   throw new TypeError(`createAuthHandler: ${message}`);
@@ -118,6 +150,14 @@ function localPath(name: string, value: unknown): string {
     fail(`${name} must be a path that starts with a single "/"`);
   }
   if (value.includes("\\")) fail(`${name} must not contain a backslash`);
+  if (hasControlCharacter(value)) fail(`${name} must not contain a control character`);
+  // A URL parser drops tabs and line breaks and normalises dots, so the parsed result must
+  // equal the input: the browser then goes where the host wrote.
+  const parsed = new URL(value, PLACEHOLDER_ORIGIN);
+  const serialised = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  if (parsed.origin !== PLACEHOLDER_ORIGIN || serialised !== value) {
+    fail(`${name} must be a plain path on the own origin: ${JSON.stringify(value)}`);
+  }
   return value;
 }
 

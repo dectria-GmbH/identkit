@@ -48,17 +48,19 @@ const email = z.string().min(1).max(320);
 const code = z.string().min(1).max(64);
 const token = z.string().min(1).max(1024);
 
-export const emptyBody = z.object({});
-export const emailBody = z.object({ email });
-export const codeBody = z.object({ code });
-export const linkTokenBody = z.object({ token });
-export const assertionBody = z.object({ response: assertion });
-export const registrationOptionsBody = z.object({ enrollmentToken: token.exactOptional() });
-export const registrationBody = z.object({
+// Top-level bodies refuse an unknown key, so a client bug shows at once. The WebAuthn response
+// objects above stay open, because authenticators add fields.
+export const emptyBody = z.strictObject({});
+export const emailBody = z.strictObject({ email });
+export const codeBody = z.strictObject({ code });
+export const linkTokenBody = z.strictObject({ token });
+export const assertionBody = z.strictObject({ response: assertion });
+export const registrationOptionsBody = z.strictObject({ enrollmentToken: token.exactOptional() });
+export const registrationBody = z.strictObject({
   response: registration,
   enrollmentToken: token.exactOptional(),
 });
-export const oidcBeginBody = z.object({
+export const oidcBeginBody = z.strictObject({
   provider: z.string().min(1).max(64),
   loginHint: z.string().min(1).max(256).exactOptional(),
 });

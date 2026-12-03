@@ -1,6 +1,11 @@
 import { AUTH_ROUTES, type AuthRouteName } from "./contract.js";
 import { failure, originAllowed, rateLimited, toResponse, type Reply } from "./http.js";
-import { resolveOptions, type AuthHandlerOptions, type ResolvedOptions } from "./options.js";
+import {
+  reportError,
+  resolveOptions,
+  type AuthHandlerOptions,
+  type ResolvedOptions,
+} from "./options.js";
 import type { AuthIdentkit } from "./port.js";
 import { emailRoutes } from "./routes/email.js";
 import { oidcRoutes } from "./routes/oidc.js";
@@ -27,21 +32,35 @@ function isRouteName(name: string): name is AuthRouteName {
   return Object.hasOwn(ROUTES, name);
 }
 
-/** identkit errors by their stable `code`, so a second copy of identkit maps the same way. */
-function errorReply(error: unknown): Reply | null {
+/**
+ * identkit errors by their stable `code`, so a second copy of identkit maps the same way.
+ * `report` is true for an error that points at the host's setup, not at the person's input.
+ */
+function errorReply(error: unknown): { reply: Reply; report: boolean } | null {
   if (!(error instanceof Error)) return null;
-  if (error.name === "InvalidEmailError") return failure("invalid_request");
+  if (error.name === "InvalidEmailError")
+    return { reply: failure("invalid_request"), report: false };
   const code: unknown = Reflect.get(error, "code");
   switch (code) {
     case "invalid_argument":
-      return failure("invalid_request");
+      return { reply: failure("invalid_request"), report: false };
     case "method_not_allowed":
-      return failure("not_allowed");
+      return { reply: failure("not_allowed"), report: false };
     case "not_configured":
-      return failure("not_found");
+      return { reply: failure("not_found"), report: true };
     default:
       return null;
   }
+}
+
+/** The warning for a host that sets no `rateLimit`, once per handler. */
+function noRateLimitWarning(): Error {
+  const warning = new Error(
+    "createAuthHandler: rateLimit is not set. identkit asks for a limit on every verify route. " +
+      "Pass rateLimit, or `() => null` if an edge rule limits these routes.",
+  );
+  warning.name = "RateLimitNotSet";
+  return warning;
 }
 
 async function dispatch(
@@ -80,13 +99,21 @@ export function createAuthHandler(
   options: AuthHandlerOptions,
 ): (request: Request) => Promise<Response> {
   const resolved = resolveOptions(options);
+  let warned = resolved.rateLimit !== null;
   return async (request) => {
+    if (!warned) {
+      warned = true;
+      reportError(resolved, noRateLimitWarning(), request);
+    }
     try {
       return toResponse(await dispatch(request, identkit, resolved));
     } catch (error) {
       const known = errorReply(error);
-      if (known) return toResponse(known);
-      resolved.onError(error, request);
+      if (known) {
+        if (known.report) reportError(resolved, error, request);
+        return toResponse(known.reply);
+      }
+      reportError(resolved, error, request);
       return toResponse(failure("internal_error"));
     }
   };

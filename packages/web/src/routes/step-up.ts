@@ -13,7 +13,7 @@ import {
   setCookie,
 } from "../cookies.js";
 import { exhaustive } from "../exhaustive.js";
-import { failure, ok, rateLimited, readBody, type Reply } from "../http.js";
+import { failure, identkitLimited, ok, readBody, type Reply } from "../http.js";
 import { assertionBody, codeBody, emptyBody } from "../schemas.js";
 import { codeFailure, sessionCookie, sessionInfo } from "./results.js";
 import { mailContext, post, type RouteContext, type RouteTable } from "./route.js";
@@ -72,9 +72,9 @@ export const stepUpRoutes: RouteTable<
         return ok(reply, [setCookie(ctx.options.cookies.stepUpFlow, result.flowId, maxAge)]);
       }
       case "cooldown":
-        return rateLimited(result.retryAfterSeconds);
+        return identkitLimited(result.retryAfterSeconds);
       case "locked":
-        return rateLimited(ctx.options.limitedRetryAfterSeconds);
+        return identkitLimited(ctx.options.limitedRetryAfterSeconds);
       case "denied":
         return failure("no_session");
       default:

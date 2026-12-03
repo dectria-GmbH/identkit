@@ -103,6 +103,7 @@ export class Browser {
   constructor(
     private readonly handler: (request: Request) => Promise<Response>,
     private readonly log: Seen[],
+    private readonly errors: unknown[] = [],
   ) {}
 
   async send(
@@ -124,6 +125,8 @@ export class Browser {
     const url = path.startsWith("http") ? path : `${BASE}${path}`;
     const request = new Request(url, { method, headers, ...(body === undefined ? {} : { body }) });
     const response = await this.handler(request);
+    // An error that reaches `onError` fails the test, unless the test collects errors itself.
+    if (this.errors.length > 0) throw this.errors[0];
     const text = await response.text();
     const setCookies = response.headers.getSetCookie();
     for (const cookie of setCookies) {
@@ -187,9 +190,11 @@ export async function fixture(options: FixtureOptions = {}) {
       fetch: google.fetch,
     },
   });
+  const errors: unknown[] = [];
   const handler = createAuthHandler(options.wrap ? options.wrap(identkit) : identkit, {
     allowedOrigins: [ORIGIN],
     clientKey: () => CLIENT_IP,
+    rateLimit: () => null,
     clock,
     ...(options.oidcRoutes === false
       ? {}
@@ -201,14 +206,14 @@ export async function fixture(options: FixtureOptions = {}) {
           },
         }),
     onError: (error) => {
-      throw error;
+      errors.push(error);
     },
     ...options.handler,
   });
   const authenticator = createSoftwareAuthenticator({ origin: ORIGIN });
   /** Every response of every browser of this fixture, oldest first. */
   const seen: Seen[] = [];
-  const browser = () => new Browser(handler, seen);
+  const browser = () => new Browser(handler, seen, errors);
 
   /** The last code mailed to `email`. */
   function codeFor(email: string): string {
@@ -249,6 +254,7 @@ export async function fixture(options: FixtureOptions = {}) {
     authenticator,
     browser,
     seen,
+    errors,
     codeFor,
     signedIn,
     registerPasskey,

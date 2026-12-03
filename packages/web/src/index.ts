@@ -1,8 +1,10 @@
+export { clientKeyFromIp } from "./client-ip.js";
 export { createAuthHandler } from "./handler.js";
 export {
   DEFAULT_COOKIE_NAMES,
   type AuthHandlerOptions,
   type CookieNames,
+  type ErrorRequest,
   type OidcRedirects,
   type RateLimitRefusal,
 } from "./options.js";

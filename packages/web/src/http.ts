@@ -48,6 +48,20 @@ export function rateLimited(retryAfterSeconds: number): Reply {
   return { status: 429, body, cookies: [], retryAfter };
 }
 
+/** The `retryAfter` values of limits that identkit enforces. */
+export const RETRY_AFTER_STEPS: readonly number[] = [300, 900, 3600, 86_400];
+const LONGEST_RETRY_AFTER = 86_400;
+
+/**
+ * 429 for a limit of identkit. A cooldown ends in seconds, a lockout has no known end, and a
+ * send limit ends with its window. The exact value would tell which limit fired, so the answer
+ * rounds up to a fixed step. A resend cooldown is also in the `resendAfter` of the last answer.
+ */
+export function identkitLimited(retryAfterSeconds: number): Reply {
+  const step = RETRY_AFTER_STEPS.find((candidate) => candidate >= retryAfterSeconds);
+  return rateLimited(step ?? LONGEST_RETRY_AFTER);
+}
+
 export function redirect(location: string, cookies: string[]): Reply {
   return { status: 303, body: null, cookies, location };
 }
@@ -72,6 +86,20 @@ export function toResponse(reply: Reply): Response {
 export function originAllowed(request: Request, allowed: ReadonlySet<string>): boolean {
   const origin = request.headers.get("origin");
   return origin !== null && allowed.has(origin);
+}
+
+/**
+ * A GET that has an effect (it extends the idle time of a session) must come from the own
+ * origin. `Sec-Fetch-Site` decides if the browser sends it. Else a present `Origin` must be
+ * allowed. A browser that sends neither (before 2023) cannot be told apart from a non-browser
+ * client, so the request passes: the session cookie is `SameSite=Lax`, which a cross-site
+ * subresource request does not carry in those browsers either.
+ */
+export function sameOriginRead(request: Request, allowed: ReadonlySet<string>): boolean {
+  const site = request.headers.get("sec-fetch-site");
+  if (site !== null) return site === "same-origin";
+  const origin = request.headers.get("origin");
+  return origin === null || allowed.has(origin);
 }
 
 export type BodyResult<T> = { ok: true; value: T } | { ok: false; reply: Reply };
