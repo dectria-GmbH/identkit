@@ -8,6 +8,7 @@ import {
   MethodNotAllowedError,
   NotConfiguredError,
   RecoveryCodeNotifyError,
+  SessionsNotRevokedError,
   type RecoveryCodeNotice,
   type SignInPolicy,
 } from "../src/index.js";
@@ -19,8 +20,10 @@ import {
 } from "../src/testing/index.js";
 import {
   emailFirstPolicy,
+  hookedTotpStore,
   mfaPolicy,
   setup,
+  STEP,
   testConfig,
   testRecoveryCodeConfig,
   type SetupOptions,
@@ -437,6 +440,17 @@ describe("recovery codes: policy", () => {
   });
 });
 
+/** A TOTP-only account with codes; returns a session with a fresh TOTP step-up. */
+async function totpUserWithCodes(t: ReturnType<typeof recoverySetup>) {
+  const user = await t.signIn("person@example.org");
+  const { secret } = await t.enrolTotp(user.token);
+  t.clock.advanceSeconds(STEP);
+  const stepped = await t.ik.stepUp.verifyTotp(user.token, { code: t.totpCode(secret) });
+  if (stepped.status !== "granted") throw new Error(stepped.status);
+  expect((await t.ik.recoveryCodes.generate(stepped.token)).status).toBe("ok");
+  return { accountId: user.account.id, token: stepped.token };
+}
+
 describe("recovery codes: factor removal", () => {
   it("removing the last passkey deletes the codes", async () => {
     const t = recoverySetup();
@@ -480,15 +494,18 @@ describe("recovery codes: factor removal", () => {
 
   it("a self-service TOTP removal deletes the codes of a TOTP-only account", async () => {
     const t = recoverySetup();
-    const user = await t.signIn("person@example.org");
-    const { secret } = await t.enrolTotp(user.token);
-    t.clock.advanceSeconds(30);
-    const stepped = await t.ik.stepUp.verifyTotp(user.token, { code: t.totpCode(secret) });
-    if (stepped.status !== "granted") throw new Error(stepped.status);
-    const generated = await t.ik.recoveryCodes.generate(stepped.token);
-    expect(generated.status).toBe("ok");
-    expect(await t.ik.totp.remove(stepped.token)).toEqual({ status: "removed" });
-    expect(await t.ik.recoveryCodes.status(user.account.id)).toBeNull();
+    const user = await totpUserWithCodes(t);
+    expect(await t.ik.totp.remove(user.token)).toEqual({ status: "removed" });
+    expect(await t.ik.recoveryCodes.status(user.accountId)).toBeNull();
+  });
+
+  it("a TOTP removal whose session revocation fails still deletes the codes", async () => {
+    const { store, hooks } = hookedTotpStore();
+    const t = recoverySetup({ store });
+    const user = await totpUserWithCodes(t);
+    hooks.failRevokeAll = 2;
+    await expect(t.ik.totp.remove(user.token)).rejects.toThrow(SessionsNotRevokedError);
+    expect(await t.ik.recoveryCodes.status(user.accountId)).toBeNull();
   });
 });
 
