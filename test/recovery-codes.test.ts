@@ -72,7 +72,13 @@ function recoverySetup(options: SetupOptions = {}) {
     const token = await passkeyStepUp(user.token);
     const generated = await t.ik.recoveryCodes.generate(token);
     if (generated.status !== "ok") throw new Error(`generate denied: ${generated.reason}`);
-    return { accountId: user.account.id, token, codes: generated.codes, setId: generated.setId };
+    return {
+      accountId: user.account.id,
+      credentialId: user.credentialId,
+      token,
+      codes: generated.codes,
+      setId: generated.setId,
+    };
   }
 
   /** An e-mail code sign-in, after the resend cooldown, that waits for its second factor. */
@@ -354,10 +360,13 @@ describe("recovery codes: redeem", () => {
   });
 
   it("the enrollment token is no session, no step-up and no approval grant", async () => {
-    const t = recoverySetup();
+    // A full session as the grant: the token it yields still has none of the session's rights.
+    const t = recoverySetup({ policy: emailFirstPolicy });
     const { codes } = await t.userWithCodes("person@example.org");
+    t.clock.advanceSeconds(testConfig.emailOtp.resendCooldownSeconds);
+    const session = await t.signIn("person@example.org");
     const redeemed = await t.ik.recoveryCodes.redeem(
-      { pendingToken: await t.pendingSignIn("person@example.org") },
+      { sessionToken: session.token },
       { code: firstOf(codes) },
     );
     if (redeemed.status !== "enrollment_granted") throw new Error(redeemed.status);
@@ -445,7 +454,18 @@ describe("recovery codes: factor removal", () => {
     ]);
   });
 
-  it("an administrative passkey revoke and a TOTP removal delete the codes when no factor is left", async () => {
+  it("an administrative revoke of the last passkey deletes the codes, not of an earlier factor", async () => {
+    const t = recoverySetup();
+    const user = await t.userWithCodes("person@example.org");
+    await t.enrolTotp(user.token);
+    // A passkey is left: the codes stay.
+    expect(await t.ik.totp.revoke(user.accountId)).toBe(true);
+    expect((await t.ik.recoveryCodes.status(user.accountId))?.remaining).toBe(10);
+    expect(await t.ik.passkeys.revoke(user.accountId, user.credentialId)).toBe(true);
+    expect(await t.ik.recoveryCodes.status(user.accountId)).toBeNull();
+  });
+
+  it("an administrative revoke of the last TOTP factor deletes the codes", async () => {
     const t = recoverySetup();
     const user = await t.userWithCodes("person@example.org");
     await t.enrolTotp(user.token);
