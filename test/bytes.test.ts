@@ -1,4 +1,5 @@
 import { randomBytes as nodeRandomBytes } from "node:crypto";
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   bytesEqual,
@@ -10,6 +11,7 @@ import {
   toBase64Url,
   toHex,
   utf8,
+  webCryptoBytes,
 } from "../src/bytes.js";
 import { digestsEqual } from "../src/crypto.js";
 
@@ -101,5 +103,28 @@ describe("byte helpers", () => {
     for (const text of ["", "abc", "Grüße \u{1F511}", "lone \uD800 end"]) {
       expect(Buffer.from(utf8(text)).equals(Buffer.from(text, "utf8"))).toBe(true);
     }
+  });
+});
+
+describe("webCryptoBytes", () => {
+  it("returns a view on the same memory for an ArrayBuffer-backed input", () => {
+    const bytes = new Uint8Array([1, 2, 3, 4]).subarray(1, 3);
+    const view = webCryptoBytes(bytes);
+    expect([...view]).toEqual([2, 3]);
+    expect(view).toBe(bytes);
+  });
+
+  it("returns an input backed by an ArrayBuffer from another realm as it is", () => {
+    const foreign = runInNewContext("new Uint8Array([5, 6])") as Uint8Array;
+    expect(foreign.buffer).not.toBeInstanceOf(ArrayBuffer);
+    expect(webCryptoBytes(foreign)).toBe(foreign);
+  });
+
+  it("copies a SharedArrayBuffer-backed input into an ArrayBuffer", () => {
+    const shared = new Uint8Array(new SharedArrayBuffer(3));
+    shared.set([7, 8, 9]);
+    const copy = webCryptoBytes(shared);
+    expect(copy.buffer).toBeInstanceOf(ArrayBuffer);
+    expect([...copy]).toEqual([7, 8, 9]);
   });
 });

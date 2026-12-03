@@ -14,7 +14,12 @@ concurrency:
 
 jobs:
   check:
-    name: types, lint, format, tests, build
+    # Node 24 is the engines floor, Node 26 the newest LTS.
+    name: types, lint, format, tests, build (node ${{ matrix.node }})
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [24, 26]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -38,9 +43,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
@@ -65,14 +70,32 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
       - name: warn on long lines and review ids
         continue-on-error: true
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: node scripts/warn-style.mjs "$BASE"
+
+  outdated:
+    # Warn mode: annotations on dependencies whose newest release is a breaking update. The script
+    # always exits 0, and the job may not fail the build either.
+    name: outdated majors
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: warn on breaking releases
+        run: node scripts/warn-outdated-majors.mjs
 
   dependencies:
     name: dependency scan
@@ -83,9 +106,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
       - run: pnpm audit --audit-level low
 
   secrets:
@@ -97,7 +120,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: trufflesecurity/trufflehog@d232362a64a09a9e7d58267b8f5acef00ae90e23 # v3.100.0
+      - uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
         with:
           extra_args: --results=verified,unknown
 
@@ -109,5 +132,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: pipx install semgrep==1.186.0
+      - run: pipx install semgrep==1.187.0
       - run: semgrep scan --error --metrics=off --config p/typescript --config p/nodejs --config p/secrets src

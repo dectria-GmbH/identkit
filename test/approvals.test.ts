@@ -148,7 +148,7 @@ describe("approval proofs", () => {
   it("a removed passkey can no longer approve", async () => {
     const t = setup();
     const user = await t.userWithPasskey("person@example.org");
-    const options = await startApproval(t, user.token, payloadA);
+    await startApproval(t, user.token, payloadA);
     await t.ik.passkeys.revoke(user.account.id, user.credentialId);
     t.clock.advanceSeconds(testConfig.emailOtp.resendCooldownSeconds);
     const fresh = await t.signIn("person@example.org");
@@ -158,7 +158,6 @@ describe("approval proofs", () => {
       status: "denied",
       reason: "no_passkey",
     });
-    void options;
   });
 
   it("refuses a payload hash that is not a SHA-256 hex digest", async () => {
