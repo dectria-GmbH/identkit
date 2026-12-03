@@ -2980,6 +2980,29 @@ identkit leaves these to the consumer:
   Decide whether a sign-out everywhere ends agents, and call `agents.revokeAll` there if it
   should. Apply the migration (PostgreSQL 0008, D1 0006) before you deploy.
 
+## Upgrade to 0.7.0
+
+0.7.0 has no breaking change: configuration, policies, results, the store contract, the audit
+types and the migrations stay as in 0.6.0. It adds options for operator consoles with long
+sessions:
+
+1. Configuration: `sessions.idleTimeoutSeconds` accepts 60 to 604800 (7 days), up from 86400
+   in 0.6.0. The absolute timeout keeps its bounds and must still be at least the idle timeout.
+2. Policy: `privilegedSecondFactor` (`required`, the default, or `as_policy`). With `as_policy`,
+   a privileged account follows `secondFactor` and `secondFactorMethods` like any other account,
+   and identkit does not call `isPrivilegedAccount` at sign-in. Ask for a fresh step-up for
+   sensitive actions (see "Step-up per request").
+3. `sessions.requireStepUp(token, { methods?, maxAgeSeconds? })`: `maxAgeSeconds` (1 to 3600)
+   shortens the step-up window for one call; it never lengthens `stepUp.validitySeconds`.
+4. Mail: `emailSignIn.requestCode`, `emailSignIn.requestLink`, `stepUp.requestEmailCode`,
+   `invitations.create` and `invitations.resend` take an optional `context`, which the mail
+   sender receives unchanged (see "Mail context"). A sender that ignores the field needs no
+   change.
+5. `readSessionToken(headers, { cookieName })` reads the session token from the `Cookie` header
+   (see "Cookies").
+6. Documentation: the PostgreSQL store and migrations follow the connection's `search_path`, and
+   the migration role needs `USAGE` and `CREATE` on that schema (see "Storage").
+
 ## Upgrade to 0.6.0
 
 0.6.0 hardens e-mail code sign-in against an attacker who locks an address or guesses from many
