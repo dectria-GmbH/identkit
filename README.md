@@ -2545,6 +2545,17 @@ identkit returns tokens; your HTTP layer stores them. Recommendations:
 migrations in `migrations/` first, with `migrateIdentkit(db)` or with your own migration tool.
 Use a database role for migrations that differs from the runtime role.
 
+Schema: no migration and no store query names a schema. Every table, index and query uses the
+first schema of the connection's `search_path`, so you can keep identkit in its own schema, for
+example with `options: "-c search_path=identkit"` on the pool. Set the same `search_path` for the
+migration role and the runtime role. The migration role needs `USAGE` and `CREATE` on that
+schema (`CREATE` to add tables, `USAGE` to find them again); the migrations create no schema,
+role or extension and grant nothing. The runtime role needs `USAGE` on the schema and `SELECT`,
+`INSERT`, `UPDATE` and `DELETE` on the tables. Tests check this: a scan of the migrations and the
+PostgreSQL store for schema names and such statements, and a PostgreSQL test that migrates a
+schema with `public` second on the path and finds every table in that schema and none in
+`public`.
+
 identkit does not delete expired rows, except through its purge calls (see "Operator duties").
 Remove expired challenges and sessions, pending
 credentials older than the challenge lifetime, and pending TOTP factors (`activated_at` null)
