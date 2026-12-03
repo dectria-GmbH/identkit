@@ -218,7 +218,8 @@ Passkey options and responses use the WebAuthn JSON forms, so a browser can pass
 The operator chooses the methods. identkit enforces the policy on every call; it does not store
 the policy or decide who may change it. Pass a function to apply policy changes at once.
 
-Every field is required, except `signInMailRecipients`, whose default is `any`.
+Every field is required, except `signInMailRecipients`, whose default is `any`, and
+`privilegedSecondFactor`, whose default is `required`.
 
 | Field                        | Values                                         | Effect                                                                                                                                                                                     |
 | ---------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -229,6 +230,7 @@ Every field is required, except `signInMailRecipients`, whose default is `any`.
 | `approvalEvidenceLevels`     | `signature`, `code-confirmation` (one or both) | Approval evidence levels accepted, exactly as listed. `["signature"]` refuses code confirmations; a code-only list refuses signatures. A call can narrow it with `levels`, never widen it. |
 | `createAccountOnFirstSignIn` | `true`, `false`                                | If false, an e-mail sign-in for an address without an account fails like a wrong code, unless the address has an open invitation.                                                          |
 | `signInMailRecipients`       | `any`, `known`                                 | `any` (default): a sign-in code or link goes to every valid address. `known`: only to an active account or to an invited address without one. The answer is the same.                      |
+| `privilegedSecondFactor`     | `required`, `as_policy`                        | `required` (default): a privileged account always needs a second factor. `as_policy`: a privileged account follows `secondFactor` and `secondFactorMethods` like any other account.        |
 
 Recipients of sign-in codes and links:
 
@@ -255,12 +257,18 @@ Second factor after an e-mail code:
   none, the e-mail code yields no session: `second_factor_unavailable` with reason
   `enrolment_required`. Onboard such accounts with a passkey enrollment token, or enrol the
   factor before you mark the account privileged. If the hook throws, the sign-in fails.
-- With `if_enrolled` (or a privileged account), every enrolled factor counts, also one that
-  `secondFactorMethods` does not allow. If the account has factors but none is allowed, the
-  answer is `second_factor_unavailable` with reason `method_not_allowed`, not a session from the
-  code alone. So a change of `secondFactorMethods` cannot lower the sign-in of an account below
-  its factors. A change of `secondFactor` to `none` does: non-privileged accounts then sign in
-  with the e-mail code alone, whatever factors they have.
+- `privilegedSecondFactor: "as_policy"` turns the rule above off: a privileged account then
+  follows `secondFactor` and `secondFactorMethods` like any other account. With
+  `secondFactor: "none"`, it signs in with the e-mail code alone. identkit does not call
+  `isPrivilegedAccount` at sign-in while this value is set. The value applies to e-mail codes,
+  sign-in links, invitation accepts and external providers. Use it when operators sign in by
+  e-mail code, and protect sensitive actions with a fresh step-up instead (see below).
+- With `if_enrolled` (or a privileged account under `required`), every enrolled factor counts,
+  also one that `secondFactorMethods` does not allow. If the account has factors but none is
+  allowed, the answer is `second_factor_unavailable` with reason `method_not_allowed`, not a
+  session from the code alone. So a change of `secondFactorMethods` cannot lower the sign-in of
+  an account below its factors. A change of `secondFactor` to `none` does: non-privileged
+  accounts then sign in with the e-mail code alone, whatever factors they have.
 - A TOTP factor counts at sign-in even if the policy names TOTP only through
   `approvalEvidenceLevels`. With `if_enrolled` and no `totp` in `secondFactorMethods`, such an
   account gets `method_not_allowed`; list `totp` in `secondFactorMethods` if you let accounts
@@ -270,8 +278,10 @@ Second factor after an e-mail code:
 
 OWASP ASVS 5.0.0 requirement 6.3.6 (Level 3) says e-mail is not used as an authentication
 mechanism, and NIST SP 800-63B-4 does not accept e-mail as an out-of-band authenticator. An
-e-mail code is a proof of control of the address. For sensitive actions, require a passkey
-step-up: `sessions.requireStepUp(token, { methods: ["passkey"] })`.
+e-mail code is a proof of control of the address, not an authenticator. With
+`privilegedSecondFactor: "as_policy"`, a privileged account can hold a session from the e-mail
+code alone. For sensitive actions, require a fresh step-up, for example by passkey:
+`sessions.requireStepUp(token, { methods: ["passkey"] })`.
 
 ## Configuration
 

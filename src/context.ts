@@ -56,7 +56,10 @@ export interface Context {
   getPolicy: () => Promise<SignInPolicy>;
   identityVerification: IdentityVerificationAdapter | null;
   sealer: SecretSealer | null;
-  /** The consumer's decision whether an account needs a second factor whatever the policy says. */
+  /**
+   * The consumer's decision whether an account needs a second factor whatever `secondFactor`
+   * says. The policy's `privilegedSecondFactor: "as_policy"` turns that rule off.
+   */
   isPrivilegedAccount: (account: AccountView) => Promise<boolean>;
   emit(event: Omit<AuditEvent, "at"> & { at?: Date }): Promise<void>;
 }

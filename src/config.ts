@@ -218,7 +218,7 @@ export const signInPolicySchema = z
     /**
      * After an e-mail code sign-in: `none` gives a full session, `if_enrolled` asks for a
      * second factor when the account has one (passkey or TOTP). A privileged account always
-     * needs one, whatever this value says.
+     * needs one, whatever this value says, unless `privilegedSecondFactor` is `as_policy`.
      */
     secondFactor: z.enum(["none", "if_enrolled"]),
     /** Methods that may complete a sign-in as second factor. */
@@ -238,6 +238,12 @@ export const signInPolicySchema = z
      * every address.
      */
     signInMailRecipients: z.enum(["any", "known"]).optional(),
+    /**
+     * The second factor of a privileged account after an e-mail code or an external provider.
+     * `required` (the default): always one, `enrolment_required` if it has none. `as_policy`:
+     * `secondFactor` and `secondFactorMethods` apply as to any other account.
+     */
+    privilegedSecondFactor: z.enum(["required", "as_policy"]).optional(),
   })
   .strict();
 
