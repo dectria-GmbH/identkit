@@ -105,7 +105,6 @@ const SIGN_IN = "passkeySignIn";
 export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskeySignIn {
   const autofillWanted = options.autofill === true;
   const client = useAuthClient();
-  const { run, limit } = useTask(client.now);
   const conditional = useRef<AbortController | null>(null);
   // True while the handler checks a passkey from autofill. A ref, so a click in the same
   // frame, before `verifying` renders, sees it too.
@@ -118,6 +117,7 @@ export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskey
     error: null,
     limitedUntil: null,
   });
+  const { run, limit, heldFor } = useTask(client.now, setModel);
   const retryAfter = useSecondsUntil(model.limitedUntil, client.now);
   const signedIn = finished(model.state);
 
@@ -141,6 +141,8 @@ export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskey
 
   useEffect(() => {
     if (!autofillWanted || signedIn) return undefined;
+    // A hide and show by React Activity runs this again: a held sign-in must not go out.
+    if (heldFor(SIGN_IN) > 0) return undefined;
     const attempt = autofillRun;
     const controller = new AbortController();
     conditional.current = controller;
@@ -183,7 +185,7 @@ export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskey
       controller.abort();
       if (conditional.current === controller) conditional.current = null;
     };
-  }, [client, autofillWanted, autofillRun, signedIn, settle]);
+  }, [client, autofillWanted, autofillRun, signedIn, settle, heldFor]);
 
   const busy = model.state.status === "waiting" || model.state.status === "verifying";
 
@@ -274,13 +276,13 @@ const REGISTER = "passkeyRegister";
  */
 export function usePasskeyEnrollment(options: PasskeyEnrollmentOptions = {}): UsePasskeyEnrollment {
   const client = useAuthClient();
-  const { run, cancel, limit } = useTask(client.now);
   const tokenRef = useRef(options.enrollmentToken ?? undefined);
   const [model, setModel] = useState<{
     state: PasskeyEnrollmentState;
     error: AuthHookError | null;
     limitedUntil: number | null;
   }>({ state: { status: "idle" }, error: null, limitedUntil: null });
+  const { run, cancel, limit } = useTask(client.now, setModel);
   const retryAfter = useSecondsUntil(model.limitedUntil, client.now);
 
   useEffect(() => {

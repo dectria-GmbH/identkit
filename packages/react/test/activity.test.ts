@@ -198,7 +198,7 @@ describe("a hook hidden by React Activity during an action", () => {
     expect(navigate).toHaveBeenCalledOnce();
   });
 
-  it("useEmailSignIn: a request that the handler answered goes back to idle, not to the old code", async () => {
+  it("useEmailSignIn: a request that the handler answered goes back to idle", async () => {
     const gate = answerGate();
     const f = await fixture({ tamper: gate.tamper });
     const page = f.page();
@@ -241,7 +241,7 @@ describe("a hook hidden by React Activity during an action", () => {
     expect(hook.result.current.state).toEqual({ status: "idle" });
   });
 
-  it("useLinkSignIn: a check that a show starts again does not replace the result of confirm()", async () => {
+  it("useLinkSignIn: a late check after a show keeps the result of confirm()", async () => {
     const f = await fixture();
     await f.page().client.linkRequest({ email: EMAIL });
     const token = f.mail.links.at(-1)?.token ?? null;
@@ -260,5 +260,27 @@ describe("a hook hidden by React Activity during an action", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     expect(hook.result.current.state.status).toBe("signed_in");
+  });
+
+  it("useLinkSignIn: a show sends no check while the limit on the check runs", async () => {
+    const f = await fixture({
+      handler: {
+        rateLimit: ({ route }) => (route === "linkInspect" ? { retryAfterSeconds: 60 } : null),
+      },
+    });
+    await f.page().client.linkRequest({ email: EMAIL });
+    const token = f.mail.links.at(-1)?.token ?? null;
+    const page = f.page();
+    const hook = track(page, () => useLinkSignIn(token));
+    await waitFor(() => expect(hook.result.current.error?.code).toBe("rate_limited"));
+    const inspects = () =>
+      page.browser.requests.filter((r) => r.url.includes("/link/inspect")).length;
+    expect(inspects()).toBe(1);
+
+    hook.hide();
+    hook.show();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(inspects()).toBe(1);
+    expect(hook.result.current.retryAfter).toBe(60);
   });
 });

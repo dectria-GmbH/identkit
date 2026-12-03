@@ -342,7 +342,7 @@ describe("routes", () => {
     expect(await client.session()).toEqual({ ok: true, data: { status: "signed_out" } });
   });
 
-  it("registers a passkey with an enrollment token and keeps the token out of results", async () => {
+  it("registers a passkey by enrollment token and keeps the token out of results", async () => {
     const f = await fixture();
     const owner = await f.signedInPage(EMAIL);
     const session = await owner.client.session();

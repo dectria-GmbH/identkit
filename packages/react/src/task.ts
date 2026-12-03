@@ -14,24 +14,36 @@ export interface RunOptions {
   undo?: () => void;
   /**
    * The rate limit that the action's route answers: the route name, and for a mail also the
-   * address. While `limit()` holds this key, the action sends nothing.
+   * address. While `limit()` holds this key, the action sends nothing and shows the limit.
    */
   hold?: string;
+}
+
+/** The part of a hook's model that shows a rate limit. */
+interface Limited {
+  error: AuthHookError | null;
+  limitedUntil: number | null;
 }
 
 /**
  * One running action per hook. `start` answers null while an action runs, so a double click
  * does not send twice. Unmount aborts the running action; its result is then dropped.
  * `<Activity mode="hidden">` aborts it too; `undo` then takes back its transient state, so
- * the hook works again when it shows.
+ * the hook works again when it shows. Pass `setModel` to show a held call as a
+ * `rate_limited` error with the time left.
  */
-export function useTask(now: () => number = Date.now) {
+export function useTask<M extends Limited = Limited>(
+  now: () => number = Date.now,
+  setModel?: Dispatch<SetStateAction<M>>,
+) {
   const running = useRef<AbortController | null>(null);
   // False after unmount, so a late callback cannot start a request that nothing aborts.
   // The effect sets it again when StrictMode mounts the hook a second time.
   const mounted = useRef(true);
-  // The end of each rate limit (ms, client clock) by key. State, so a hook can render it.
+  // The end of each rate limit (ms, client clock) by key. State, so a hook can render it,
+  // and a ref with the same map, so an effect can read it without depending on it.
   const [holds, setHolds] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const holdsRef = useRef<ReadonlyMap<string, number>>(holds);
 
   useEffect(() => {
     mounted.current = true;
@@ -53,7 +65,14 @@ export function useTask(now: () => number = Date.now) {
     if (running.current?.signal === signal) running.current = null;
   }, []);
 
-  /** The end of the rate limit on `key`, or null if none runs. */
+  const update = useCallback((change: (next: Map<string, number>) => void) => {
+    const next = new Map(holdsRef.current);
+    change(next);
+    holdsRef.current = next;
+    setHolds(next);
+  }, []);
+
+  /** The end of the rate limit on `key`, or null if none runs. For render. */
   const heldUntil = useCallback(
     (key: string): number | null => {
       const until = holds.get(key);
@@ -62,13 +81,47 @@ export function useTask(now: () => number = Date.now) {
     [holds, now],
   );
 
+  /** Milliseconds left on the rate limit of `key`, 0 if none. Stable, for effects. */
+  const heldFor = useCallback(
+    (key: string): number => Math.max(0, (holdsRef.current.get(key) ?? 0) - now()),
+    [now],
+  );
+
   /** Holds `key` until a `rate_limited` error with `retryAfter` ends. Other errors do nothing. */
   const limit = useCallback(
     (key: string, error: AuthHookError) => {
       const until = limitedUntil(error, now);
-      if (until !== null) setHolds((current) => new Map(current).set(key, until));
+      if (until !== null) update((next) => next.set(key, until));
     },
-    [now],
+    [now, update],
+  );
+
+  /** Ends the hold on `key`, for example when a new flow replaces the one that was locked. */
+  const release = useCallback(
+    (key: string) => {
+      if (holdsRef.current.has(key)) update((next) => next.delete(key));
+    },
+    [update],
+  );
+
+  /**
+   * True if `key` is held. The hook then shows the limit as a `rate_limited` error, so a held
+   * call is never silent.
+   */
+  const refuse = useCallback(
+    (key: string): boolean => {
+      const left = heldFor(key);
+      if (left === 0) return false;
+      const until = now() + left;
+      const retryAfter = Math.ceil(left / 1000);
+      setModel?.((m) => ({
+        ...m,
+        error: { code: "rate_limited", status: 429, retryAfter },
+        limitedUntil: until,
+      }));
+      return true;
+    },
+    [heldFor, now, setModel],
   );
 
   /**
@@ -81,7 +134,7 @@ export function useTask(now: () => number = Date.now) {
       options: RunOptions = {},
     ): Promise<void> => {
       const { hold, undo } = options;
-      if (hold !== undefined && heldUntil(hold) !== null) return;
+      if (hold !== undefined && refuse(hold)) return;
       const signal = start();
       if (signal === null) return;
       try {
@@ -91,7 +144,7 @@ export function useTask(now: () => number = Date.now) {
         if (signal.aborted) undo?.();
       }
     },
-    [start, finish, heldUntil],
+    [start, finish, refuse],
   );
 
   const cancel = useCallback(() => {
@@ -99,7 +152,7 @@ export function useTask(now: () => number = Date.now) {
     running.current = null;
   }, []);
 
-  return { run, cancel, limit, heldUntil };
+  return { run, cancel, limit, release, refuse, heldUntil, heldFor };
 }
 
 /**

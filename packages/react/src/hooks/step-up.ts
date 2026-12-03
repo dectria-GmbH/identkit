@@ -58,8 +58,8 @@ const FLOW_GONE: ReadonlySet<AuthHookError["code"]> = new Set([
  */
 export function useStepUp(): UseStepUp {
   const client = useAuthClient();
-  const { run, cancel, limit, heldUntil } = useTask(client.now);
   const [model, setModel] = useState<Model>({ state: IDLE, error: null, limitedUntil: null });
+  const { run, cancel, limit, release, heldUntil } = useTask(client.now, setModel);
   const retryAfter = useSecondsUntil(model.limitedUntil, client.now);
   const sent = model.state.status === "code_sent" ? model.state : null;
   const resendAt = sent === null ? null : client.clientTime(sent.resendAfter);
@@ -104,6 +104,8 @@ export function useStepUp(): UseStepUp {
         const result = await client.stepUpEmailRequest({ signal });
         if (signal.aborted) return;
         if (result.ok) {
+          // A new code starts a new flow: a lock on the old code does not hold it.
+          release(HOLD.emailVerify);
           const { expiresAt, resendAfter } = result.data;
           setModel({
             state: { status: "code_sent", expiresAt, resendAfter },
@@ -116,7 +118,7 @@ export function useStepUp(): UseStepUp {
       },
       { undo: step.undo, hold: HOLD.mail },
     );
-  }, [model, cooldown, client, run, fail]);
+  }, [model, cooldown, client, run, release, fail]);
 
   const verifyEmailCode = useCallback(
     async (code: string) => {

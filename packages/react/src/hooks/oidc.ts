@@ -37,13 +37,13 @@ function isHttps(url: string): boolean {
  */
 export function useOidcSignIn(options: OidcSignInOptions = {}): UseOidcSignIn {
   const client = useAuthClient();
-  const { run, limit } = useTask(client.now);
   const { navigate } = options;
   const [model, setModel] = useState<{
     state: OidcSignInState;
     error: AuthHookError | null;
     limitedUntil: number | null;
   }>({ state: { status: "idle" }, error: null, limitedUntil: null });
+  const { run, limit } = useTask(client.now, setModel);
   const retryAfter = useSecondsUntil(model.limitedUntil, client.now);
 
   const begin = useCallback(

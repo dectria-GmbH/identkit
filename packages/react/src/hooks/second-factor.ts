@@ -39,12 +39,12 @@ const PASSKEY = "secondFactorPasskey";
  */
 export function useSecondFactor(): UseSecondFactor {
   const client = useAuthClient();
-  const { run, limit } = useTask(client.now);
   const [model, setModel] = useState<Model>({
     state: { status: "idle" },
     error: null,
     limitedUntil: null,
   });
+  const { run, limit } = useTask(client.now, setModel);
   const retryAfter = useSecondsUntil(model.limitedUntil, client.now);
 
   /** `hold` is the rate limit of the action's route. */

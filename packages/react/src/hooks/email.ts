@@ -1,6 +1,7 @@
 import type { MailSentResponse, SignInResponse } from "@identkit/web/contract";
 import { useCallback, useState } from "react";
 import type { AuthClient } from "../client.js";
+import { normalizeAddress, sameAddress } from "../address.js";
 import { useAuthClient } from "../context.js";
 import { limitedUntil, steps, useSecondsUntil, useTask } from "../task.js";
 import type { AuthHookError, AuthResult } from "../types.js";
@@ -37,7 +38,7 @@ function useCooldown(
 
 /** True if a new mail to `email` must wait: the last one went to the same address. */
 function waitsForCooldown(sent: MailSent | null, email: string, cooldown: number): boolean {
-  return sent !== null && sent.email === email && cooldown > 0;
+  return sent !== null && sameAddress(sent.email, email) && cooldown > 0;
 }
 
 function mailSent(email: string, data: MailSentResponse): MailSent {
@@ -78,24 +79,32 @@ type Send = (
   signal: AbortSignal,
 ) => Promise<AuthResult<MailSentResponse>>;
 
-/** The rate limit of a mail route holds one address. */
-const mailHold = (route: "emailRequest" | "linkRequest", email: string) => `${route}:${email}`;
+/** The rate limit of the code check. A sent code starts a new flow and ends it. */
+const VERIFY = "emailVerify";
 
-/** The request part that sign-in codes and sign-in links share. */
+/** The rate limit of a mail route holds one address, as the handler normalizes it. */
+const mailHold = (route: "emailRequest" | "linkRequest", email: string) =>
+  `${route}:${normalizeAddress(email)}`;
+
+/**
+ * The request part that sign-in codes and sign-in links share. `flowHold` is the hold of a
+ * check that the new flow of a sent mail replaces: a lock on the old code does not hold it.
+ */
 function useMailRequest<State extends { status: string }>(
   route: "emailRequest" | "linkRequest",
   send: Send,
   initial: State,
   sentState: (sent: MailSent) => State,
   requestingState: (email: string) => State,
+  flowHold?: string,
 ) {
   const client = useAuthClient();
-  const { run, cancel, limit, heldUntil } = useTask(client.now);
   const [model, setModel] = useState<Model<State>>({
     state: initial,
     error: null,
     limitedUntil: null,
   });
+  const { run, cancel, limit, release, heldUntil } = useTask(client.now, setModel);
 
   const request = useCallback(
     (email: string, back: State) => {
@@ -109,6 +118,7 @@ function useMailRequest<State extends { status: string }>(
           const result = await send(client, email, signal);
           if (signal.aborted) return;
           if (!result.ok) limit(hold, result.error);
+          else if (flowHold !== undefined) release(flowHold);
           setModel((m) =>
             result.ok
               ? { state: sentState(mailSent(email, result.data)), error: null, limitedUntil: null }
@@ -122,7 +132,7 @@ function useMailRequest<State extends { status: string }>(
         { undo: step.undo, hold },
       );
     },
-    [client, run, limit, route, send, initial, sentState, requestingState],
+    [client, run, limit, release, route, send, initial, sentState, requestingState, flowHold],
   );
 
   // A rate limit stays: the handler still holds it.
@@ -134,7 +144,7 @@ function useMailRequest<State extends { status: string }>(
   const addressHeldUntil = (sent: MailSent | null) =>
     sent === null ? null : heldUntil(mailHold(route, sent.email));
 
-  return { client, run, limit, model, setModel, request, reset, addressHeldUntil };
+  return { client, run, limit, release, model, setModel, request, reset, addressHeldUntil };
 }
 
 const IDLE = { status: "idle" } as const;
@@ -153,6 +163,7 @@ export function useEmailSignIn(): UseEmailSignIn {
     IDLE,
     codeSent,
     requestingCode,
+    VERIFY,
   );
   const { client, run, limit, model, setModel, request, reset, addressHeldUntil } = mail;
   const sent =
@@ -201,7 +212,7 @@ export function useEmailSignIn(): UseEmailSignIn {
           }
           // An expired or locked flow has no cookie any more: start again.
           const { error } = result;
-          limit("emailVerify", error);
+          limit(VERIFY, error);
           const flowGone = error.code === "expired" || error.code === "rate_limited";
           setModel((m) => ({
             state: flowGone ? IDLE : { status: "code_sent", ...sentInfo },
@@ -209,7 +220,7 @@ export function useEmailSignIn(): UseEmailSignIn {
             limitedUntil: limitedUntil(error, client.now) ?? m.limitedUntil,
           }));
         },
-        { undo: step.undo, hold: "emailVerify" },
+        { undo: step.undo, hold: VERIFY },
       );
     },
     [model, client, run, limit, setModel],

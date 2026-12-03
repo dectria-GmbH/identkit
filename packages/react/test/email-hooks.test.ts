@@ -134,8 +134,12 @@ describe("useEmailSignIn", () => {
     await act(() => hook.result.current.requestCode(THIRD));
     expect(page.browser.requests.length).toBe(sent + 2);
     expect(hook.result.current.state).toMatchObject({ status: "code_sent", email: THIRD });
+    expect(hook.result.current.retryAfter).toBe(0);
+    // The held address shows its limit again when the person asks for it.
     await act(() => hook.result.current.requestCode(OTHER));
     expect(page.browser.requests.length).toBe(sent + 2);
+    expect(hook.result.current.error).toMatchObject({ code: "rate_limited", retryAfter: 200 });
+    expect(hook.result.current.retryAfter).toBe(200);
 
     f.clock.advanceSeconds(200);
     await act(() => hook.result.current.requestCode(OTHER));
@@ -159,10 +163,80 @@ describe("useEmailSignIn", () => {
 
     await act(() => hook.result.current.requestCode(OTHER));
     expect(hook.result.current.state).toMatchObject({ status: "code_sent", email: OTHER });
-    // The check itself stays held.
+    // The new code starts a new flow: the lock on the old code does not hold its check.
     const sent = page.browser.requests.length;
     await act(() => hook.result.current.verifyCode(f.codeFor(OTHER)));
+    expect(page.browser.requests.length).toBe(sent + 1);
+  });
+
+  it("checks a new code after five wrong codes locked the old one", async () => {
+    const f = await fixture();
+    const page = f.page();
+    const hook = track(page, useEmailSignIn);
+    await act(() => hook.result.current.requestCode(EMAIL));
+    const wrong = f.codeFor(EMAIL) === "00000000" ? "11111111" : "00000000";
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await act(() => hook.result.current.verifyCode(wrong));
+    }
+    expect(hook.result.current.state).toEqual({ status: "idle" });
+    expect(hook.result.current.error).toMatchObject({ code: "rate_limited", retryAfter: 300 });
+
+    f.clock.advanceSeconds(31);
+    await act(() => hook.result.current.requestCode(EMAIL));
+    expect(hook.result.current.state.status).toBe("code_sent");
+    await act(() => hook.result.current.verifyCode(f.codeFor(EMAIL)));
+    expect(hook.result.current.state.status).toBe("signed_in");
+  });
+
+  it("shows a held address after reset as rate_limited and sends nothing", async () => {
+    const f = await fixture();
+    const page = f.page();
+    const hook = track(page, useEmailSignIn);
+    await act(() => hook.result.current.requestCode(EMAIL));
+    act(() => hook.result.current.reset());
+    await act(() => hook.result.current.requestCode(EMAIL));
+    expect(hook.result.current.error).toMatchObject({ code: "rate_limited", retryAfter: 300 });
+
+    act(() => hook.result.current.reset());
+    expect(hook.result.current.retryAfter).toBe(0);
+    f.clock.advanceSeconds(31);
+    const sent = page.browser.requests.length;
+    await act(() => hook.result.current.requestCode(EMAIL));
     expect(page.browser.requests.length).toBe(sent);
+    expect(hook.result.current.error).toEqual({
+      code: "rate_limited",
+      status: 429,
+      retryAfter: 269,
+    });
+    expect(hook.result.current.retryAfter).toBe(269);
+  });
+
+  it("holds an address in every spelling that the handler treats as the same", async () => {
+    let limited = false;
+    const f = await fixture({
+      handler: {
+        rateLimit: ({ route }) =>
+          limited && route === "emailRequest" ? { retryAfterSeconds: 300 } : null,
+      },
+    });
+    const page = f.page();
+    const hook = track(page, useEmailSignIn);
+    await act(() => hook.result.current.requestCode(EMAIL));
+    // The cooldown of the last address holds its other spellings too.
+    const sent = page.browser.requests.length;
+    await act(() => hook.result.current.requestCode(" Person@EXAMPLE.com"));
+    expect(page.browser.requests.length).toBe(sent);
+
+    limited = true;
+    await act(() => hook.result.current.requestCode(OTHER));
+    limited = false;
+    act(() => hook.result.current.reset());
+    const before = page.browser.requests.length;
+    for (const spelling of ["Other@Example.com", " other@example.com ", "OTHER@EXAMPLE.COM"]) {
+      await act(() => hook.result.current.requestCode(spelling));
+    }
+    expect(page.browser.requests.length).toBe(before);
+    expect(hook.result.current.error?.code).toBe("rate_limited");
   });
 
   it("keeps a newer action when an older one ends aborted after reset", async () => {

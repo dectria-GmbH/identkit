@@ -59,7 +59,6 @@ const REDEEM = "linkRedeem";
  */
 export function useLinkSignIn(token: string | null): UseLinkSignIn {
   const client = useAuthClient();
-  const { run, limit, heldUntil } = useTask(client.now);
   // True from `confirm()` on: the token is used, a new check would only answer `invalid`.
   const bound = useRef(false);
   // The token of `confirm()` while a retry can still use it. A ref, never rendered.
@@ -76,11 +75,13 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
     error: null,
     limitedUntil: null,
   });
+  const { run, limit, refuse, heldFor } = useTask(client.now, setModel);
   const retryAfter = useSecondsUntil(model.limitedUntil, client.now);
   const current = token !== null && model.key === inspectKey;
 
   useEffect(() => {
-    if (token === null || bound.current) return undefined;
+    // A hide and show by React Activity runs this again: a held check must not go out.
+    if (token === null || bound.current || heldFor(INSPECT) > 0) return undefined;
     const key = inspectKey;
     const controller = new AbortController();
     const { signal } = controller;
@@ -102,7 +103,7 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
       );
     });
     return () => controller.abort();
-  }, [client, token, inspectKey, limit]);
+  }, [client, token, inspectKey, limit, heldFor]);
 
   const state: LinkSignInState = model.confirmed
     ? model.state
@@ -114,8 +115,8 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
   const error = model.confirmed || current ? model.error : null;
 
   const inspect = useCallback(() => {
-    if (!bound.current && heldUntil(INSPECT) === null) setInspectRun((count) => count + 1);
-  }, [heldUntil]);
+    if (!bound.current && !refuse(INSPECT)) setInspectRun((count) => count + 1);
+  }, [refuse]);
 
   const confirm = useCallback(async () => {
     if (model.state.status !== "valid" || !(model.confirmed || current)) return;

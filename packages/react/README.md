@@ -96,17 +96,21 @@ Each hook returns its state as a union on `state.status`, plus these fields:
 
 - `error`: the last error, or `null`. It does not change `state` unless the flow must start
   again.
-- `retryAfter`: seconds until a `rate_limited` error ends, counting down, 0 without a limit.
+- `retryAfter`: seconds until the limit of the `rate_limited` error in `error` ends, counting
+  down, 0 without such an error.
 - `cooldown` (hooks that mail a code): seconds until the next mail to the address of the last
   code can go, the larger of a limit on that address and the time until the handler's
   `resendAfter`.
 
 A hook runs one action at a time: a second call while one runs does nothing. The handler limits
 each route, and each address on a mail route. After a `rate_limited` error, the hook sends
-nothing to that route (for a mail, to that address) until the limit ends. Its other actions
+nothing to that route (for a mail, to that address) until the limit ends. A call in that time
+sends nothing and sets `error` to `rate_limited` with the time left, also after `reset()`. The
+hook compares addresses as the handler does: trimmed, Unicode NFC, lowercase. Its other actions
 still send: a limit on the mail route does not hold back a code check or a passkey. This also
-holds for `inspect()` of `useLinkSignIn`. Unmount aborts the running request and every browser
-passkey request of the hook.
+holds for `inspect()` of `useLinkSignIn` and for the passkey autofill. A new code starts a new
+flow, so a lock on the check of the old code does not hold the check of the new one. Unmount
+aborts the running request and every browser passkey request of the hook.
 
 ### useSession
 

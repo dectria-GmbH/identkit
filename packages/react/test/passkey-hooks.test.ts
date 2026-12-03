@@ -141,6 +141,33 @@ describe("usePasskeySignIn", () => {
     expect(hook.result.current.retryAfter).toBe(30);
   });
 
+  it("starts no autofill request on a hide and show while the limit runs", async () => {
+    const f = await fixture({
+      tamper: async (response, request) => {
+        if (!request.url.endsWith(AUTH_ROUTES.passkeySignInOptions)) return response;
+        await response.body?.cancel();
+        return Response.json({ error: "rate_limited", retryAfter: 30 }, { status: 429 });
+      },
+    });
+    installFakeWebAuthn(f.authenticator);
+    const page = f.page();
+    const hook = track(page, () => usePasskeySignIn({ autofill: true }));
+    await waitFor(() => expect(hook.result.current.error?.code).toBe("rate_limited"));
+    const asked = () =>
+      page.browser.requests.filter((r) => r.url.endsWith(AUTH_ROUTES.passkeySignInOptions)).length;
+    expect(asked()).toBe(1);
+
+    hook.hide();
+    hook.show();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(asked()).toBe(1);
+
+    f.clock.advanceSeconds(30);
+    hook.hide();
+    hook.show();
+    await waitFor(() => expect(asked()).toBe(2));
+  });
+
   it("ends autofill when the policy has no passkey sign-in and does not ask again", async () => {
     const f = await fixture({ policy: { ...basePolicy, signInMethods: ["email_otp"] } });
     installFakeWebAuthn(f.authenticator);
@@ -400,7 +427,7 @@ describe("useStepUp", () => {
     });
   });
 
-  it("lets a limit on the mail route hold back neither the passkey nor the TOTP route", async () => {
+  it("lets a limit on the mail route hold neither the passkey nor the TOTP route", async () => {
     let limited = false;
     const f = await fixture({
       tamper: async (response, request) =>
@@ -430,6 +457,26 @@ describe("useStepUp", () => {
     act(() => hook.result.current.reset());
     await act(() => hook.result.current.requestEmailCode());
     expect(page.browser.requests.length).toBe(sent);
+  });
+
+  it("checks a new step-up code after five wrong codes locked the old one", async () => {
+    const f = await fixture();
+    const page = await f.signedInPage(EMAIL);
+    f.clock.advanceSeconds(31);
+    const hook = track(page, useStepUp);
+    await act(() => hook.result.current.requestEmailCode());
+    const wrong = f.codeFor(EMAIL) === "00000000" ? "11111111" : "00000000";
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await act(() => hook.result.current.verifyEmailCode(wrong));
+    }
+    expect(hook.result.current.state).toEqual({ status: "idle" });
+    expect(hook.result.current.error).toMatchObject({ code: "rate_limited", retryAfter: 300 });
+
+    f.clock.advanceSeconds(31);
+    await act(() => hook.result.current.requestEmailCode());
+    expect(hook.result.current.state.status).toBe("code_sent");
+    await act(() => hook.result.current.verifyEmailCode(f.codeFor(EMAIL)));
+    expect(hook.result.current.state.status).toBe("granted");
   });
 
   it("keeps code_sent after a failed request and takes the same code again", async () => {
