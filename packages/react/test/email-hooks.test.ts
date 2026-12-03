@@ -374,6 +374,33 @@ describe("useLinkRequest and useLinkSignIn", () => {
     expect(hook.result.current.state.status).toBe("signed_in");
   });
 
+  it("checks the link again only after a limit on the check ends", async () => {
+    let limited = true;
+    const f = await fixture({
+      handler: {
+        rateLimit: ({ route }) =>
+          limited && route === "linkInspect" ? { retryAfterSeconds: 60 } : null,
+      },
+    });
+    await f.page().client.linkRequest({ email: EMAIL });
+    const token = f.mail.links.at(-1)?.token ?? null;
+    const page = f.page();
+    const hook = track(page, () => useLinkSignIn(token));
+    await waitFor(() => expect(hook.result.current.error?.code).toBe("rate_limited"));
+    expect(hook.result.current.retryAfter).toBe(60);
+    const inspects = () =>
+      page.browser.requests.filter((r) => r.url.includes("/link/inspect")).length;
+    expect(inspects()).toBe(1);
+
+    limited = false;
+    act(() => hook.result.current.inspect());
+    expect(inspects()).toBe(1);
+    f.clock.advanceSeconds(60);
+    act(() => hook.result.current.inspect());
+    await waitFor(() => expect(hook.result.current.state.status).toBe("valid"));
+    expect(inspects()).toBe(2);
+  });
+
   it("stays idle without a token", async () => {
     const f = await fixture();
     const page = f.page();
