@@ -638,12 +638,11 @@ Passkeys:
   removing a passkey revokes the other sessions of the account.
 - Enrollment tokens can be revoked. A new token revokes every earlier token of the account, and
   so do `passkeys.revoke`, `passkeys.revokeEnrollmentTokens`, `totp.revoke`,
-  `recoveryCodes.revoke` and the removal of the account's last second factor. A registration that
-  is using a
-  token at that moment fails its next check after the insert and its passkey goes. A
-  registration that passed its last check before the revocation keeps its passkey, so list the
-  account's passkeys after a revocation. For a recovery, revoke the lost factor first, then issue
-  the token.
+  `recoveryCodes.revoke`, and, only with the option `recoveryCodes`, the removal of the account's
+  last second factor. A registration that is using a token at that moment fails its next check
+  after the insert and its passkey goes. A registration that passed its last check before the
+  revocation keeps its passkey, so list the account's passkeys after a revocation. For a
+  recovery, revoke the lost factor first, then issue the token.
 - Every challenge is single use, bound to its purpose, and expires. The challenges of
   registration, second factor, step-up and approval are also bound to a session. The challenge
   of the discoverable sign-in (`startSignIn`) has no session: any client can complete it with a
@@ -743,13 +742,16 @@ TOTP:
   of them for `revoke`). If that revocation fails, enrolment removes the factor again and ends
   every session; `revoke` ends all sessions also when it finds no factor, so a retry after an
   error completes it. Removal retries once. If the retry fails too, the factor stays removed and
-  `remove` throws `SessionsNotRevokedError`: a retried `remove` answers `not_found`, so finish
+  `remove` throws `SessionsNotRevokedError`: a retried `remove` answers `not_found` (within the
+  step-up window; after it, `step_up_required`), so finish
   with `sessions.revokeAll(error.accountId, error.revokeAllOptions)`, which also runs the hook.
   With recovery codes on, the cleanup of the codes still runs. If it fails too, the `cause` of
   `SessionsNotRevokedError` is an `AggregateError` of the revocation error and the cleanup error,
-  in this order; otherwise the cause is the revocation error. If the audit sink and the cleanup
-  both fail in `passkeys.remove` or `totp.remove`, the call throws an `AggregateError` whose
-  `errors` hold the sink's error first; one failure is thrown as it is.
+  in this order; otherwise the cause is the revocation error. If more than one step fails in
+  `passkeys.remove`, `passkeys.revoke`, `totp.remove`, `totp.revoke` or `recoveryCodes.revoke`
+  (the audit sink, the cleanup, the sink on a revoked session), the call throws an
+  `AggregateError` whose `errors` hold the sink's error first. One failure is thrown as it is.
+  An `AggregateError` can nest inside another: read `errors` recursively.
   If the first attempt committed and lost its reply, the retry finds no live session: the hook
   gets an empty `revokedSessionIds`, and no `session.revoked` event is recorded for the sessions
   that the first attempt revoked.
@@ -798,11 +800,12 @@ Recovery codes:
   deletes its codes (`recovery_codes.revoked`, reason `last_factor_removed`) and revokes its
   enrollment tokens (`enrollment.revoked`, reason `last_factor_removed`), so a token that a code
   produced does not outlive the last factor. `recoveryCodes.revoke` and `totp.revoke` also revoke
-  the account's enrollment tokens, as `passkeys.revoke` does. Before a passkey or TOTP factor
+  the account's enrollment tokens, as `passkeys.revoke` does; `totp.revoke` does so also without
+  the option. Before a passkey or TOTP factor
   becomes active on an account with no other active second factor, identkit deletes codes that an
   earlier failed cleanup left (`recovery_codes.revoked`, reason `stale_before_first_factor`). So
-  printed codes never come back with a later factor. All of this runs only while the option
-  `recoveryCodes` is set (see "Operator duties").
+  printed codes never come back with a later factor. The rest of this runs only while the
+  option `recoveryCodes` is set (see "Operator duties").
 - After its writes, `generate` checks its grant again (session, factor and step-up) and deletes its
   own set if the grant is gone. After `notify` it checks that its set is still the stored one. If
   a concurrent `generate` replaced the set, or a concurrent `revoke` or last-factor removal
@@ -2850,8 +2853,8 @@ changes nothing else, so the previous release runs on the new schema. Apply it b
 the option `recoveryCodes`.
 
 A custom store needs the member `recoveryCodes` (`replaceSet`, `consume`, `summary`,
-`deleteSet`, `deleteAllForAccount`) to use recovery codes. It is optional in the type, so a custom store from
-an earlier release still compiles. `replaceSet` deletes the account's codes and inserts the new set
+`deleteSet`, `deleteAllForAccount`) to use recovery codes. It is optional in the type, so a
+custom store from an earlier release still compiles. `replaceSet` deletes the account's codes and inserts the new set
 atomically, serialized per account. `consume` marks one unused code as used in one conditional
 write, so of concurrent calls with the same code exactly one gets it. The store contract tests
 check both with concurrent calls. `deleteSet(accountId, setId)` deletes one set and returns the
@@ -3127,7 +3130,7 @@ identkit leaves these to the consumer:
 ## Upgrade to 0.8.0
 
 0.8.0 adds recovery codes (see "Recovery codes" under "How the rules work"). Without the option
-`recoveryCodes`, only `totp.revoke` changes at runtime (item 7). Type additions can stop a build:
+`recoveryCodes`, only `totp.revoke` and `totp.remove` change at runtime (items 7 and 8). Type additions can stop a build:
 
 1. `AuditEventType` gains `recovery_codes.generated`, `recovery_codes.revoked`,
    `recovery_code.redeemed`, `recovery_code.redeem_failed` and `recovery_code.locked`. An
@@ -3144,7 +3147,9 @@ identkit leaves these to the consumer:
 7. Runtime, also without the option: `totp.revoke` now revokes the account's open enrollment
    tokens, as `passkeys.revoke` does, and records `enrollment.revoked` with reason `totp_revoked`
    if it ended any. Issue a token for a recovery after the revoke, not before it.
-8. Store contract: a custom store adds `recoveryCodes.deleteSet` to use the option.
+8. Runtime, also without the option: `totp.remove` on an account without a TOTP factor answers
+   `step_up_required` to a session without a fresh step-up. 0.7.0 answered `not_found` first.
+9. Store contract: a custom store adds `recoveryCodes.deleteSet` to use the option.
 
 ## Upgrade to 0.7.0
 
