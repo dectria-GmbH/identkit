@@ -45,16 +45,35 @@ answers `{ ok: true, data }` or `{ ok: false, error }`, and `error.code` is one 
 - `aborted`: the `signal` of the call aborted.
 
 `createAuthClient` throws a `TypeError` for a `baseUrl` on another origin than the page, for a
-relative path without a leading `/`, and for a `baseUrl` with a backslash, a control character,
-`?` or `#`. That is a mistake in the code, not an outcome.
+relative path without a leading `/`, for a scheme other than `http:` or `https:`, and for a
+`baseUrl` with a backslash, a control character, `?` or `#`. That is a mistake in the code, not
+an outcome.
+
+Use a path as `baseUrl` (the default is `/api/auth`). A path needs no page, so a client at module
+scope also works during server rendering. An absolute `baseUrl` needs the origin of the page:
+outside a browser, `createAuthClient` throws for it. Create such a client in the browser only,
+for example in an effect:
+
+```tsx
+const [auth, setAuth] = useState<AuthClient | null>(null);
+useEffect(() => setAuth(createAuthClient({ baseUrl: "https://app.example.com/api/auth" })), []);
+if (auth === null) return null;
+return <AuthClientProvider client={auth}>{children}</AuthClientProvider>;
+```
+
+The client takes the offset between the page clock and the handler clock from the `Date` header
+of each answer. `client.clientTime(iso)` puts a time of the handler on the page clock, so a page
+clock that is off does not shorten or lengthen a cooldown.
 
 Every method takes `{ signal }` as its last argument.
 
 ## The hooks
 
 The hooks keep no global store: each call keeps its own state. They abort their requests on
-unmount. They do not support a subtree that React hides with `<Activity mode="hidden">`: a
-request that the hiding aborts leaves its transient state (`redeeming`, `waiting`) in place.
+unmount and when React hides them with `<Activity mode="hidden">`. A hidden hook goes back to
+the state before the aborted action (`requesting` back to `idle`, `verifying` back to
+`code_sent`), so the action works again when the hook shows. The aborted request can still have
+reached the handler: a mail can then be on its way, and its cooldown runs on the handler.
 
 Put the client into a provider once:
 
@@ -76,8 +95,9 @@ Each hook returns its state as a union on `state.status`, plus these fields:
 - `cooldown` (hooks that mail a code): seconds until the next mail can go, the larger of
   `retryAfter` and the time until the handler's `resendAfter`.
 
-A hook keeps no global store. It runs one action at a time: a second call while one runs does
-nothing. Unmount aborts the running request and every browser passkey request of the hook.
+A hook runs one action at a time: a second call while one runs does nothing. While `retryAfter`
+is above 0, the actions of the hook send nothing. Unmount aborts the running request and every
+browser passkey request of the hook.
 
 ### useSession
 
@@ -113,7 +133,8 @@ if (state.status === "code_sent" || state.status === "verifying") {
 
 States: `idle`, `requesting`, `code_sent`, `verifying`, then the sign-in answer: `signed_in` or
 `second_factor_required` (with `methods`). A wrong code keeps `code_sent`. An expired code goes
-back to `idle`. The handler answers the same for a known and an unknown address, and so does the
+back to `idle`. `requestCode()` for the address of the last code waits for `cooldown`, as
+`resend()` does; another address can get a code at once. The handler answers the same for a known and an unknown address, and so does the
 hook: render `code_sent` the same way for both.
 
 ### useLinkRequest and useLinkSignIn
@@ -122,14 +143,17 @@ hook: render `code_sent` the same way for both.
 and `link_sent`, with `cooldown` as above.
 
 The page that the link opens reads the token from the URL once, removes it from the address bar
-and passes it on every render:
+and passes it on every render. Read it in an effect: `location` and `history` do not exist
+during server rendering.
 
 ```tsx
-const [token] = useState(() => {
+const [token, setToken] = useState<string | null>(null);
+useEffect(() => {
   const value = new URLSearchParams(location.search).get("token");
+  if (value === null) return;
   history.replaceState(null, "", location.pathname);
-  return value;
-});
+  setToken(value);
+}, []);
 const { state, confirm } = useLinkSignIn(token);
 
 if (state.status === "valid") {
@@ -186,14 +210,15 @@ timed out. Start the sign-in again then.
 ### usePasskeyEnrollment
 
 ```tsx
-const { state, error, register } = usePasskeyEnrollment();
+const { state, error, register, reset } = usePasskeyEnrollment();
 // Or, on the page of an invitation or recovery link:
 const enrollment = usePasskeyEnrollment({ enrollmentToken: tokenFromUrl });
 ```
 
 States: `idle`, `waiting`, `verifying`, `registered` (with `credentialId`). Without a token the
 session is the grant. If the account already has a second factor, the handler asks for a fresh
-step-up first: the error is then `step_up_required`.
+step-up first: the error is then `step_up_required`. `reset()` goes back to `idle`, for example
+to add one more passkey.
 
 ### useStepUp
 
@@ -203,7 +228,9 @@ const { state, cooldown, requestEmailCode, verifyEmailCode, verifyPasskey, verif
 ```
 
 States: `idle`, `requesting`, `code_sent`, `verifying` (with `method`), `granted` (with
-`session`). A wrong e-mail code keeps `code_sent`.
+`session`). A wrong e-mail code and a failed request (a network or server error) keep
+`code_sent`: the same code can work again. An expired or locked code and a lost session go back
+to `idle`.
 
 ### useSignOut and useOidcSignIn
 
