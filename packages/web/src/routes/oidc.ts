@@ -76,7 +76,8 @@ export const oidcRoutes: RouteTable<"oidcBegin" | "oidcCallback"> = {
   }),
 
   /**
-   * The one GET with an effect: the provider redirects the browser here. The `state` check
+   * One of two GET routes with an effect (the other is `/session`): the provider redirects the
+   * browser here. The `state` check
    * against the transaction cookie binds the callback to the browser that began the flow.
    */
   oidcCallback: get(async (ctx) => {

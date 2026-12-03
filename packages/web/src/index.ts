@@ -1,4 +1,5 @@
 export { clientKeyFromIp } from "./client-ip.js";
+export { SessionRevokeFailed } from "./errors.js";
 export { createAuthHandler } from "./handler.js";
 export {
   DEFAULT_COOKIE_NAMES,

@@ -47,6 +47,7 @@ describe("clientKeyFromIp", () => {
     "1.2.3.4, 5.6.7.8",
     "198.51.100.7%eth0",
     "fe80::1%",
+    "198.51.100.7%a:b",
   ])("throws for %j", (address) => {
     expect(() => clientKeyFromIp(address)).toThrow(TypeError);
   });

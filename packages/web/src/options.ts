@@ -78,9 +78,10 @@ export interface AuthHandlerOptions {
   /**
    * Receives every unexpected error, and the warning that `rateLimit` is not set. The response
    * never contains it. The second argument holds only the method and path of the request, not
-   * its headers, so a log line cannot leak a cookie. An error that `onError` throws is dropped.
+   * its headers, so a log line cannot leak a cookie. An error that `onError` throws, or rejects
+   * with, is dropped.
    */
-  onError?: (error: unknown, request: ErrorRequest) => void;
+  onError?: (error: unknown, request: ErrorRequest) => void | Promise<void>;
 }
 
 /** What `onError` learns about the request: no headers, no query, no body. */
@@ -100,13 +101,18 @@ export interface ResolvedOptions {
   limitedRetryAfterSeconds: number;
   oidc: OidcRedirects | null;
   clock: Clock;
-  onError: (error: unknown, request: ErrorRequest) => void;
+  onError: (error: unknown, request: ErrorRequest) => void | Promise<void>;
 }
 
 /** Hands an error to the host's `onError`. A throwing `onError` must not change the answer. */
 export function reportError(options: ResolvedOptions, error: unknown, request: Request): void {
   try {
-    options.onError(error, { method: request.method, path: new URL(request.url).pathname });
+    const result = options.onError(error, {
+      method: request.method,
+      path: new URL(request.url).pathname,
+    });
+    // An async `onError` that rejects must not become an unhandled rejection.
+    if (result instanceof Promise) result.catch(() => {});
   } catch {
     // The host's logging failed. The handler still answers.
   }

@@ -1,5 +1,6 @@
 import type { SessionResponse, SignedOutResponse } from "../contract.js";
 import { clearCookie, readToken } from "../cookies.js";
+import { SessionRevokeFailed } from "../errors.js";
 import { reportError } from "../options.js";
 import { failure, ok, readBody, sameOriginRead } from "../http.js";
 import { emptyBody } from "../schemas.js";
@@ -10,7 +11,8 @@ export const sessionRoutes: RouteTable<"session" | "signOut"> = {
   /**
    * Reads the session. identkit extends the idle time as on every use, so a request from
    * another site is refused before the token is read. It sets no cookie, also for a token that
-   * is no longer valid, so it cannot race a parallel sign-in. Only sign-out clears cookies.
+   * is no longer valid, so it cannot race a parallel sign-in. Only sign-out clears the
+   * session cookie.
    */
   session: get(async (ctx) => {
     if (!sameOriginRead(ctx.request, ctx.options.allowedOrigins)) return failure("invalid_origin");
@@ -35,7 +37,7 @@ export const sessionRoutes: RouteTable<"session" | "signOut"> = {
       try {
         await ctx.identkit.sessions.revoke(token);
       } catch (error) {
-        reportError(ctx.options, error, ctx.request);
+        reportError(ctx.options, new SessionRevokeFailed("sign_out", error), ctx.request);
       }
     }
     const reply: SignedOutResponse = { status: "signed_out" };

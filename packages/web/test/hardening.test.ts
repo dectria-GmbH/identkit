@@ -1,6 +1,6 @@
 import type { Identkit, PasskeyRequestOptions } from "identkit";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_COOKIE_NAMES, type ErrorRequest } from "../src/index.js";
+import { DEFAULT_COOKIE_NAMES, SessionRevokeFailed, type ErrorRequest } from "../src/index.js";
 import { identkitLimited, RETRY_AFTER_STEPS } from "../src/http.js";
 import { BASE, basePolicy, fixture, ORIGIN, type FixtureOptions } from "./fixture.js";
 import { recordCalls } from "./recorder.js";
@@ -214,6 +214,21 @@ describe("onError", () => {
     expect(recorder.calls).toEqual([]);
   });
 
+  it("drops the rejection of an async onError", async () => {
+    const { f, recorder } = await recordedFixture({
+      handler: {
+        clientKey: () => {
+          throw new Error("no client address");
+        },
+        onError: () => Promise.reject(new Error("the logger is down")),
+      },
+    });
+    const seen = await f.browser().post("/email/request", { email: EMAIL });
+    expect(seen.status).toBe(500);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(recorder.calls).toEqual([]);
+  });
+
   it("warns once per handler when rateLimit is not set", async () => {
     const reported: unknown[] = [];
     const f = await fixture();
@@ -400,6 +415,8 @@ describe("best-effort revokes", () => {
     expect((verified.body as { status: string }).status).toBe("signed_in");
     expect(b.jar.get(COOKIES.session)).not.toBe("a".repeat(43));
     expect(reported).toHaveLength(1);
+    expect(reported[0]).toBeInstanceOf(SessionRevokeFailed);
+    expect((reported[0] as SessionRevokeFailed).cause).toEqual(new Error("store unavailable"));
   });
 
   it("clears every cookie on sign-out and reports every failed revoke", async () => {
@@ -416,5 +433,6 @@ describe("best-effort revokes", () => {
     expect(out.body).toEqual({ status: "signed_out" });
     expect(out.setCookies).toHaveLength(Object.values(COOKIES).length);
     expect(reported).toHaveLength(2);
+    expect(reported.every((error) => error instanceof SessionRevokeFailed)).toBe(true);
   });
 });

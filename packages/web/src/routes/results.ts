@@ -2,6 +2,7 @@ import type { IssuedSession, SecondFactorMethod, SessionView } from "identkit";
 import type { SessionInfo, SignInResponse } from "../contract.js";
 import { clearCookie, readToken, secondsUntil, setCookie } from "../cookies.js";
 import { exhaustive } from "../exhaustive.js";
+import { SessionRevokeFailed } from "../errors.js";
 import { reportError } from "../options.js";
 import { failure, identkitLimited, ok, type Reply } from "../http.js";
 import type { RouteContext } from "./route.js";
@@ -39,7 +40,7 @@ export async function signedIn(
     try {
       await ctx.identkit.sessions.revoke(previous);
     } catch (error) {
-      reportError(ctx.options, error, ctx.request);
+      reportError(ctx.options, new SessionRevokeFailed("sign_in", error), ctx.request);
     }
   }
   const body: SignInResponse = { status: "signed_in", session: sessionInfo(issued.session) };

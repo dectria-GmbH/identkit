@@ -295,12 +295,15 @@ Two GET routes have an effect:
   browser, a cross-site top-level navigation can extend the idle time, because the `SameSite=Lax`
   cookie travels with it, but the other site cannot read the answer. A token that is no longer
   valid gives `signed_out` and no `Set-Cookie`, so the route cannot race a parallel sign-in. Only
-  sign-out clears the cookies.
+  sign-out clears the session cookie.
 
 A sign-in revokes the session that the browser still holds, and a sign-out revokes the session
 and a pending second-factor token on the server. Both are best effort: an error of identkit goes
-to `onError`, the sign-in still answers `signed_in` with the new cookie, and the sign-out still
-clears every cookie.
+to `onError` as a `SessionRevokeFailed` (the identkit error is its `cause`), the sign-in still
+answers `signed_in` with the new cookie, and the sign-out still clears every cookie. If a
+sign-out revoke fails, the session stays valid on the server until its idle or absolute timeout.
+If the revoke of the previous session fails at sign-in, that old session stays valid outside the
+browser until it times out. Alert on `SessionRevokeFailed` to catch both.
 
 ## Not built
 
