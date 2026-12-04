@@ -10,6 +10,7 @@ import { noticeFor } from "@/lib/identkit/notice";
 
 type SignedIn = Extract<PasskeySignInState, { status: "signed_in" }>;
 type SecondFactor = Extract<PasskeySignInState, { status: "second_factor_required" }>;
+type Unavailable = Extract<PasskeySignInState, { status: "second_factor_unavailable" }>;
 
 export interface PasskeySignInProps {
   messages: Pick<IdentkitMessages, "common" | "passkey">;
@@ -20,6 +21,11 @@ export interface PasskeySignInProps {
   autofill?: boolean;
   onSignedIn?: (session: SignedIn["session"]) => void;
   onSecondFactor?: (methods: SecondFactor["methods"]) => void;
+  /**
+   * Called once if the policy needs a second method that the account cannot use here. The
+   * screen shows `common.secondFactorUnavailable`.
+   */
+  onSecondFactorUnavailable?: (reason: Unavailable["reason"]) => void;
   className?: string;
 }
 
@@ -32,6 +38,7 @@ export function PasskeySignIn({
   autofill = true,
   onSignedIn,
   onSecondFactor,
+  onSecondFactorUnavailable,
   className,
 }: PasskeySignInProps) {
   const { common, passkey: m } = messages;
@@ -42,13 +49,17 @@ export function PasskeySignIn({
   const finished = useEffectEvent((done: PasskeySignInState) => {
     if (done.status === "signed_in") onSignedIn?.(done.session);
     if (done.status === "second_factor_required") onSecondFactor?.(done.methods);
+    if (done.status === "second_factor_unavailable") onSecondFactorUnavailable?.(done.reason);
   });
   useEffect(() => {
     finished(state);
   }, [state]);
 
   // One text for every failure that is not a rate limit.
-  const notice = noticeFor(error, common, {}, m.failed);
+  const notice =
+    state.status === "second_factor_unavailable"
+      ? ({ kind: "text", text: common.secondFactorUnavailable } as const)
+      : noticeFor(error, common, {}, m.failed);
 
   return (
     <div className={cn("grid gap-2", className)}>

@@ -1,5 +1,6 @@
 import { useLinkSignIn } from "@identkit/react";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { StrictMode } from "react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { LinkSignIn } from "@/components/identkit/link-sign-in";
@@ -41,6 +42,58 @@ describe("LinkSignIn", () => {
     expect(screen.getByText("Sign in as person@example.com?")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: en.link.confirm }));
     expect(result.confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not sign in on focus, blur or the double effects of StrictMode", async () => {
+    const result = linkHook({ state: VALID });
+    hook.mockReturnValue(result);
+    render(<StrictMode>{ui()}</StrictMode>);
+    await act(async () => {});
+    const button = screen.getByRole("button", { name: en.link.confirm });
+    fireEvent.focus(button);
+    fireEvent.blur(button);
+    fireEvent.pointerEnter(button);
+    fireEvent.keyDown(button, { key: "Tab" });
+    expect(result.confirm).not.toHaveBeenCalled();
+  });
+
+  it("offers a new check after a failed one, and holds it while a limit runs", async () => {
+    const result = linkHook({
+      state: { status: "idle" },
+      error: { code: "network_error" },
+    });
+    hook.mockReturnValue(result);
+    const { rerender } = render(ui());
+    expect(screen.getByRole("alert")).toHaveTextContent(en.common.networkError);
+    await userEvent.click(screen.getByRole("button", { name: en.link.retry }));
+    expect(result.inspect).toHaveBeenCalledTimes(1);
+    expect(result.confirm).not.toHaveBeenCalled();
+
+    hook.mockReturnValue(
+      linkHook({
+        state: { status: "idle" },
+        error: { code: "rate_limited", status: 429, retryAfter: 60 },
+        retryAfter: 59,
+      }),
+    );
+    rerender(ui());
+    expect(screen.getByRole("button", { name: en.link.retry })).toBeDisabled();
+  });
+
+  it("offers no new check without a token", () => {
+    hook.mockReturnValue(linkHook({ state: { status: "idle" }, error: { code: "network_error" } }));
+    render(ui({ token: null }));
+    expect(screen.queryByRole("button", { name: en.link.retry })).toBeNull();
+  });
+
+  it("says so if the account cannot finish the sign-in this way", () => {
+    const onSecondFactorUnavailable = vi.fn();
+    hook.mockReturnValue(
+      linkHook({ state: { status: "second_factor_unavailable", reason: "enrolment_required" } }),
+    );
+    render(ui({ onSecondFactorUnavailable }));
+    expect(screen.getByRole("alert")).toHaveTextContent(en.common.secondFactorUnavailable);
+    expect(onSecondFactorUnavailable).toHaveBeenCalledWith("enrolment_required");
   });
 
   it("moves focus to the button when the link is valid", () => {

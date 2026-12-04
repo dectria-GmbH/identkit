@@ -56,8 +56,12 @@ locale of your i18n library, for example `useLocale()` of next-intl.
 
 - `EmailCodeSignIn`: `onSignedIn(session)`, `onSecondFactor(methods)`. Set `codeAlphabet="text"`
   if your identkit config mails letter codes.
+- The three sign-in screens also take `onSecondFactorUnavailable(reason)`: the first step
+  worked, but the policy needs a second method that the account cannot use. The screen shows
+  `common.secondFactorUnavailable`.
 - `LinkSignIn`: `token` from `useLinkToken()`, which reads `?token=` once and removes it from the
-  address bar. `requestNewLink` is the link or button for an expired link.
+  address bar. `requestNewLink` is the link or button for an expired link. If the check fails
+  on the network or a limit, the screen offers to check the link again.
 - `PasskeySignIn`: put it on the same page as `EmailCodeSignIn`. Its autofill listens on the
   e-mail field (`autocomplete="username webauthn"`).
 - `SecondFactor`: `methods` from the `second_factor_required` answer. After an OpenID Connect
@@ -73,11 +77,14 @@ locale of your i18n library, for example `useLocale()` of next-intl.
 - No text says whether an account exists. A mailed code or link reads the same for every
   address. Keep this if you change the messages.
 - Every failed passkey sign-in shows one text.
-- A rate limit shows one text and a countdown (`role="timer"`), never which limit fired.
+- A rate limit shows one text and a countdown (`role="timer"`), never which limit fired. The
+  length of the countdown still follows the limit.
 - A sign-in link signs in only after a click. Mail scanners open links; a load must not redeem.
 - Live regions stay in the page while empty: `role="status"` for progress, `role="alert"` for
   errors. Focus moves to the next field after each step, never on the first render.
-- Light mode only. The items use shadcn tokens and carry no `dark:` classes.
+- Light mode only. The items use shadcn tokens and carry no `dark:` classes. The shadcn
+  primitives they pull in (`button`, `card`, `input`, `label`, `dialog`) come from the shadcn
+  registry with their `dark:` classes, unless your app already has its own copies.
 
 The tests in `test/guards.test.tsx` check the texts, the dark classes and the link rule on every
 file of the registry.

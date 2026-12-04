@@ -42,6 +42,11 @@ export interface IdentkitMessages {
     /** Any other error. */
     failed: string;
     signedIn: string;
+    /**
+     * The first step worked, but the policy needs a second method that the account cannot use
+     * here, for example because none is set up.
+     */
+    secondFactorUnavailable: string;
   };
   emailCode: {
     title: string;
@@ -69,6 +74,8 @@ export interface IdentkitMessages {
     missing: string;
     invalid: string;
     requestNew: string;
+    /** Checks the link again after a network error or a limit. */
+    retry: string;
   };
   passkey: {
     button: string;

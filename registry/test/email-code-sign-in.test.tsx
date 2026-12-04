@@ -163,6 +163,19 @@ describe("EmailCodeSignIn", () => {
     expect(onSecondFactor).toHaveBeenCalledWith(["passkey", "totp"]);
   });
 
+  it("says so if the account cannot finish the sign-in this way, and offers a restart", async () => {
+    const onSecondFactorUnavailable = vi.fn();
+    const result = emailHook({
+      state: { status: "second_factor_unavailable", reason: "method_not_allowed" },
+    });
+    hook.mockReturnValue(result);
+    render(ui({ onSecondFactorUnavailable }));
+    expect(screen.getByRole("alert")).toHaveTextContent(en.common.secondFactorUnavailable);
+    expect(onSecondFactorUnavailable).toHaveBeenCalledWith("method_not_allowed");
+    await userEvent.click(screen.getByRole("button", { name: en.emailCode.otherAddress }));
+    expect(result.reset).toHaveBeenCalled();
+  });
+
   it("renders German texts from the de messages", () => {
     hook.mockReturnValue(emailHook());
     render(ui({ messages: de }));

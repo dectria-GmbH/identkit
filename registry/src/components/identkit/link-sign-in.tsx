@@ -11,6 +11,7 @@ import { useFocusOnChange } from "@/lib/identkit/use-focus-on-change";
 
 type SignedIn = Extract<LinkSignInState, { status: "signed_in" }>;
 type SecondFactor = Extract<LinkSignInState, { status: "second_factor_required" }>;
+type Unavailable = Extract<LinkSignInState, { status: "second_factor_unavailable" }>;
 
 export interface LinkSignInProps {
   /**
@@ -21,6 +22,11 @@ export interface LinkSignInProps {
   messages: Pick<IdentkitMessages, "common" | "link">;
   onSignedIn?: (session: SignedIn["session"]) => void;
   onSecondFactor?: (methods: SecondFactor["methods"]) => void;
+  /**
+   * Called once if the policy needs a second method that the account cannot use here. The
+   * screen shows `common.secondFactorUnavailable`.
+   */
+  onSecondFactorUnavailable?: (reason: Unavailable["reason"]) => void;
   /** Where the person asks for a new link, for example `<a href="/sign-in">`. */
   requestNewLink?: ReactNode;
   className?: string;
@@ -35,11 +41,12 @@ export function LinkSignIn({
   messages,
   onSignedIn,
   onSecondFactor,
+  onSecondFactorUnavailable,
   requestNewLink,
   className,
 }: LinkSignInProps) {
   const { common, link: m } = messages;
-  const { state, error, retryAfter, confirm } = useLinkSignIn(token ?? null);
+  const { state, error, retryAfter, confirm, inspect } = useLinkSignIn(token ?? null);
   // The button takes focus when it appears, and again after a failed attempt.
   const confirmRef = useFocusOnChange<HTMLButtonElement>(
     state.status === "valid" ? (error ?? "valid") : null,
@@ -48,13 +55,21 @@ export function LinkSignIn({
   const finished = useEffectEvent((done: LinkSignInState) => {
     if (done.status === "signed_in") onSignedIn?.(done.session);
     if (done.status === "second_factor_required") onSecondFactor?.(done.methods);
+    if (done.status === "second_factor_unavailable") onSecondFactorUnavailable?.(done.reason);
   });
   useEffect(() => {
     finished(state);
   }, [state]);
 
+  // An invalid link shows its text in the error region, so the region exists before the text.
   const notice =
-    state.status === "invalid" ? null : noticeFor(error, common, { invalid_link: m.invalid });
+    state.status === "invalid"
+      ? ({ kind: "text", text: m.invalid } as const)
+      : state.status === "second_factor_unavailable"
+        ? ({ kind: "text", text: common.secondFactorUnavailable } as const)
+        : noticeFor(error, common, { invalid_link: m.invalid });
+  // The check failed for a reason that can pass, for example a network error or a limit.
+  const canRetry = state.status === "idle" && error !== null && typeof token === "string";
   const pending = state.status === "valid" || state.status === "redeeming" ? state : null;
 
   return (
@@ -78,16 +93,19 @@ export function LinkSignIn({
             </Button>
           </>
         ) : null}
-        {state.status === "invalid" ? (
-          <div className="grid gap-2">
-            <p role="alert" className="text-sm text-destructive">
-              {m.invalid}
-            </p>
-            {requestNewLink}
-          </div>
+        {canRetry ? (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={retryAfter > 0}
+            onClick={() => inspect()}
+          >
+            {m.retry}
+          </Button>
         ) : null}
         {token === null ? <p className="text-sm">{m.missing}</p> : null}
         <ErrorNotice notice={notice} retryAfter={retryAfter} common={common} />
+        {state.status === "invalid" ? requestNewLink : null}
         <StatusText>
           {state.status === "inspecting"
             ? m.checking

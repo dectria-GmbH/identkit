@@ -13,6 +13,8 @@ export const en = {
     notAllowed: "This sign-in method is not available.",
     failed: "That did not work. Please try again.",
     signedIn: "You are signed in.",
+    secondFactorUnavailable:
+      "The sign-in cannot be finished this way. Please contact the support of this service.",
   },
   emailCode: {
     title: "Sign in",
@@ -37,6 +39,7 @@ export const en = {
     missing: "This link is incomplete. Open it again from the mail.",
     invalid: "This link no longer works. It was used already or it expired.",
     requestNew: "Request a new link",
+    retry: "Check the link again",
   },
   passkey: {
     button: "Sign in with a passkey",

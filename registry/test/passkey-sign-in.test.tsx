@@ -56,6 +56,16 @@ describe("PasskeySignIn", () => {
     expect(screen.getByRole("timer")).toHaveTextContent("0:42");
   });
 
+  it("says so if the account cannot finish the sign-in this way", () => {
+    const onSecondFactorUnavailable = vi.fn();
+    hook.mockReturnValue(
+      passkeyHook({ state: { status: "second_factor_unavailable", reason: "enrolment_required" } }),
+    );
+    render(ui({ onSecondFactorUnavailable }));
+    expect(screen.getByRole("alert")).toHaveTextContent(en.common.secondFactorUnavailable);
+    expect(onSecondFactorUnavailable).toHaveBeenCalledWith("enrolment_required");
+  });
+
   it("mentions the autofill only while the browser offers it", () => {
     hook.mockReturnValue(passkeyHook({ autofill: "listening" }));
     const { rerender } = render(ui());
