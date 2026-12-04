@@ -24,18 +24,22 @@ export interface UseLinkSignIn {
   inspect: () => void;
 }
 
-/**
- * Error codes after which the same link can pass on a second try: a limit, a network error or
- * a server error. Every other failure of the link is final. A screen can use it to offer a
- * second check.
- */
-export const retryableLinkErrors: ReadonlySet<string> = new Set([
+const RETRYABLE: ReadonlySet<AuthHookError["code"]> = new Set<AuthHookError["code"]>([
   "rate_limited",
   "network_error",
   "internal_error",
   "unexpected_response",
   "aborted",
 ]);
+
+/**
+ * Whether the same link can pass on a second try after this error: a limit, a network error or
+ * a server error. Every other failure of the link is final. A screen can use it to offer a
+ * second check.
+ */
+export function isRetryableLinkError(code: AuthHookError["code"]): boolean {
+  return RETRYABLE.has(code);
+}
 
 interface Model {
   /**
@@ -175,7 +179,7 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
         limit(REDEEM, failure);
         // A limit, a network error or a server error leaves the link unused: `confirm()` can
         // try it again. Every other answer is final.
-        const retry = retryableLinkErrors.has(failure.code);
+        const retry = isRetryableLinkError(failure.code);
         if (!retry) confirmedToken.current = null;
         setModel((m) => ({
           ...m,

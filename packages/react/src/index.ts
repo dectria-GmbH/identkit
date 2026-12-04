@@ -15,7 +15,7 @@ export {
   type UseLinkRequest,
 } from "./hooks/email.js";
 export {
-  retryableLinkErrors,
+  isRetryableLinkError,
   useLinkSignIn,
   type LinkSignInState,
   type UseLinkSignIn,

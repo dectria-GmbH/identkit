@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, type ReactNode } from "react";
-import { retryableLinkErrors, useLinkSignIn, type LinkSignInState } from "@identkit/react";
+import { isRetryableLinkError, useLinkSignIn, type LinkSignInState } from "@identkit/react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ErrorNotice, StatusText } from "@/components/identkit/form-notice";
@@ -70,7 +70,7 @@ export function LinkSignIn({
         : noticeFor(error, common, { invalid_link: m.invalid });
   // A failed check offers a second try if the reason can pass, and a new link otherwise.
   const checkFailed = state.status === "idle" && error !== null && typeof token === "string";
-  const canRetry = checkFailed && retryableLinkErrors.has(error.code);
+  const canRetry = checkFailed && isRetryableLinkError(error.code);
   const offerNewLink = state.status === "invalid" || (checkFailed && !canRetry);
   const pending = state.status === "valid" || state.status === "redeeming" ? state : null;
   // A final answer removes the focused button, so focus moves to the heading above its text.
@@ -81,6 +81,8 @@ export function LinkSignIn({
         ? error
         : null,
   );
+  // "Check again" goes away while the check runs. Each failure that brings it back focuses it.
+  const retryRef = useFocusOnChange<HTMLButtonElement>(canRetry ? error : null);
 
   return (
     <Card className={className}>
@@ -107,6 +109,7 @@ export function LinkSignIn({
         ) : null}
         {canRetry ? (
           <Button
+            ref={retryRef}
             type="button"
             variant="outline"
             disabled={retryAfter > 0}
