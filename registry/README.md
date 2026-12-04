@@ -26,7 +26,8 @@ Every screen pulls in `identkit-core` and the shadcn primitives it uses (`button
 ## Install
 
 The source of the registry is [`registry.json`](../registry.json) at the repo root. The built
-items are committed in [`registry/r`](./r), so GitHub serves them at each tag. Add the namespace
+items are committed in [`registry/r`](./r). Once a tag holds `registry/r`, GitHub serves them at
+that tag (not verified against GitHub before the first tag). Add the namespace
 to `components.json` and replace `<tag>` with a release tag:
 
 ```json
