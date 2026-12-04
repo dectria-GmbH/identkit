@@ -4,7 +4,7 @@ import { clearCookie, readToken, secondsUntil, setCookie } from "../cookies.js";
 import { exhaustive } from "../exhaustive.js";
 import { SessionRevokeFailed } from "../errors.js";
 import { reportError } from "../options.js";
-import { failure, identkitLimited, ok, type Reply } from "../http.js";
+import { failure, flowLocked, identkitLimited, ok, type Reply } from "../http.js";
 import type { RouteContext } from "./route.js";
 
 export function sessionInfo(view: SessionView): SessionInfo {
@@ -104,7 +104,10 @@ export function codeFailure(
     case "expired":
       return failure("expired", clear);
     case "locked":
-      return { ...identkitLimited(ctx.options.limitedRetryAfterSeconds), cookies: clear };
+      // Only a lock that ends a flow clears its cookie and says so; a TOTP lock has no flow.
+      return flowCookie === null
+        ? identkitLimited(ctx.options.limitedRetryAfterSeconds)
+        : flowLocked(ctx.options.limitedRetryAfterSeconds, clear);
     default:
       return exhaustive(reason);
   }

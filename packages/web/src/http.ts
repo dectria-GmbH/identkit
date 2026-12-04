@@ -58,8 +58,22 @@ const LONGEST_RETRY_AFTER = 86_400;
  * rounds up to a fixed step. A resend cooldown is also in the `resendAfter` of the last answer.
  */
 export function identkitLimited(retryAfterSeconds: number): Reply {
-  const step = RETRY_AFTER_STEPS.find((candidate) => candidate >= retryAfterSeconds);
-  return rateLimited(step ?? LONGEST_RETRY_AFTER);
+  return rateLimited(retryAfterStep(retryAfterSeconds));
+}
+
+/**
+ * 429 for a code lock that ended the caller's flow: it clears the flow cookie, and the body
+ * says so with `flowEnded`, so a client knows that a new code starts a new flow. A limit that
+ * leaves the flow open never carries it.
+ */
+export function flowLocked(retryAfterSeconds: number, cookies: string[]): Reply {
+  const retryAfter = retryAfterStep(retryAfterSeconds);
+  const body: AuthErrorBody = { error: "rate_limited", retryAfter, flowEnded: true };
+  return { status: 429, body, cookies, retryAfter };
+}
+
+function retryAfterStep(retryAfterSeconds: number): number {
+  return RETRY_AFTER_STEPS.find((step) => step >= retryAfterSeconds) ?? LONGEST_RETRY_AFTER;
 }
 
 export function redirect(location: string, cookies: string[]): Reply {

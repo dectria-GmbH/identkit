@@ -83,6 +83,11 @@ export interface AuthErrorBody {
   error: AuthErrorCode;
   /** Only with `rate_limited`: seconds until a new attempt can succeed. */
   retryAfter?: number;
+  /**
+   * Only with `rate_limited` from a code check whose lock ended the caller's flow: the flow
+   * cookie is cleared, and a new code starts a new flow. Every other limit leaves it out.
+   */
+  flowEnded?: true;
 }
 
 export type SecondFactorMethodName = "passkey" | "totp";

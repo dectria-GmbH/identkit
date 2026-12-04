@@ -25,6 +25,17 @@ async function sessionOf(b: Browser): Promise<SessionResponse> {
   return body<SessionResponse>(await b.get("/session"));
 }
 
+/** A code that is not the one in the mail. */
+const wrongCode = (code: string): string => (code === "00000000" ? "11111111" : "00000000");
+
+/** Posts wrong codes until the check answers something other than invalid_code. */
+async function lockCode(b: Browser, path: string, code: string): Promise<Seen> {
+  for (let attempt = 1; attempt < 5; attempt += 1) {
+    expect((await b.post(path, { code: wrongCode(code) })).status).toBe(400);
+  }
+  return b.post(path, { code: wrongCode(code) });
+}
+
 describe("e-mail code", () => {
   it("sends a code, sets the flow cookie and signs in with the code", async () => {
     const f = await fixture();
@@ -66,9 +77,7 @@ describe("e-mail code", () => {
     const f = await fixture();
     const b = f.browser();
     await b.post("/email/request", { email: EMAIL });
-    const wrong = f.codeFor(EMAIL) === "00000000" ? "11111111" : "00000000";
-
-    const verified = await b.post("/email/verify", { code: wrong });
+    const verified = await b.post("/email/verify", { code: wrongCode(f.codeFor(EMAIL)) });
     expect(verified.status).toBe(400);
     expect(body<AuthErrorBody>(verified)).toEqual({ error: "invalid_code" });
     expect(b.jar.has(COOKIES.flow)).toBe(true);
@@ -89,6 +98,38 @@ describe("e-mail code", () => {
     expect(again.status).toBe(429);
     expect(body<AuthErrorBody>(again)).toEqual({ error: "rate_limited", retryAfter: 300 });
     expect(again.headers.get("retry-after")).toBe("300");
+  });
+
+  it("ends the flow on a code lock and says so with flowEnded", async () => {
+    const f = await fixture();
+    const b = f.browser();
+    await b.post("/email/request", { email: EMAIL });
+
+    const locked = await lockCode(b, "/email/verify", f.codeFor(EMAIL));
+    expect(locked.status).toBe(429);
+    expect(body<AuthErrorBody>(locked)).toEqual({
+      error: "rate_limited",
+      retryAfter: 300,
+      flowEnded: true,
+    });
+    expect(cookieNamed(locked, COOKIES.flow)).toMatch(/Max-Age=0(;|$)/);
+    expect(b.jar.has(COOKIES.flow)).toBe(false);
+  });
+
+  it("keeps the flow and leaves out flowEnded on a host limit of the code check", async () => {
+    const f = await fixture({
+      handler: {
+        rateLimit: ({ route }) => (route === "emailVerify" ? { retryAfterSeconds: 120 } : null),
+      },
+    });
+    const b = f.browser();
+    await b.post("/email/request", { email: EMAIL });
+
+    const limited = await b.post("/email/verify", { code: f.codeFor(EMAIL) });
+    expect(limited.status).toBe(429);
+    expect(body<AuthErrorBody>(limited)).toEqual({ error: "rate_limited", retryAfter: 120 });
+    expect(limited.setCookies).toEqual([]);
+    expect(b.jar.has(COOKIES.flow)).toBe(true);
   });
 });
 
@@ -291,6 +332,34 @@ describe("step-up", () => {
     expect(b.jar.get(COOKIES.session)).not.toBe(before);
     expect(b.jar.has(COOKIES.stepUpFlow)).toBe(false);
     expect((await sessionOf(b)).status).toBe("signed_in");
+  });
+
+  it("ends the step-up flow on a code lock and says so with flowEnded", async () => {
+    const f = await fixture();
+    const b = await f.signedIn(EMAIL);
+    f.clock.advanceSeconds(31);
+    await b.post("/step-up/email/request", {});
+
+    const locked = await lockCode(b, "/step-up/email/verify", f.codeFor(EMAIL));
+    expect(locked.status).toBe(429);
+    expect(body<AuthErrorBody>(locked).flowEnded).toBe(true);
+    expect(b.jar.has(COOKIES.stepUpFlow)).toBe(false);
+  });
+
+  it("leaves out flowEnded on a host limit of the step-up code check", async () => {
+    const f = await fixture({
+      handler: {
+        rateLimit: ({ route }) =>
+          route === "stepUpEmailVerify" ? { retryAfterSeconds: 120 } : null,
+      },
+    });
+    const b = await f.signedIn(EMAIL);
+    f.clock.advanceSeconds(31);
+    await b.post("/step-up/email/request", {});
+
+    const limited = await b.post("/step-up/email/verify", { code: f.codeFor(EMAIL) });
+    expect(body<AuthErrorBody>(limited)).toEqual({ error: "rate_limited", retryAfter: 120 });
+    expect(b.jar.has(COOKIES.stepUpFlow)).toBe(true);
   });
 
   it("grants a step-up by passkey", async () => {

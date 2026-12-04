@@ -234,13 +234,18 @@ An error answers with a status code and `{ error }`:
 - `payload_too_large` (413): the body is larger than `maxBodyBytes`.
 - `unsupported_media_type` (415): a body that is not `application/json`.
 - `rate_limited` (429): any limit. The body is `{ error, retryAfter }`, with a `Retry-After`
-  header.
+  header. A code check whose lock ends the flow (`POST /email/verify`, `POST /step-up/email/verify`)
+  also clears the flow cookie and adds `flowEnded: true`: a new code starts a new flow, which the
+  lock does not hold. No other limit sets `flowEnded`, also not your own `rateLimit`.
 - `internal_error` (500): an unexpected error. It goes to `onError`, not into the response.
 
-Every limit of identkit (cooldown, send limit, lockout, mail cap) gives the same 429 shape. Its
-`retryAfter` is rounded up to 300, 900, 3600 or 86400 seconds, so the exact value does not tell
-which limit fired. A resend cooldown is also in the `resendAfter` of the last answer. Your own
-`rateLimit` gives its `retryAfterSeconds` as it is.
+Every limit of identkit (cooldown, send limit, lockout, mail cap) gives the same 429 shape,
+apart from `flowEnded` on a code lock. `flowEnded` tells only that the caller's own flow ended,
+which the cleared cookie shows anyway; a flow exists for every address, so it tells nothing
+about an account. The `retryAfter` of every identkit limit is rounded up to 300, 900, 3600 or
+86400 seconds, so the exact value does not tell which limit fired. A resend cooldown is also
+in the `resendAfter` of the last answer. Your own `rateLimit` gives its `retryAfterSeconds` as
+it is.
 
 A code or link request gives the same answer for every address, so it does not tell whether an
 account exists. That holds only if the policy sets `signInMailRecipients: "known"` and your mail
