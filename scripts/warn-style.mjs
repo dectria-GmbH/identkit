@@ -1,11 +1,14 @@
-// Warns about added lines that break two style rules, in warn mode: it always exits 0.
+// Warns about added lines and commit messages that break style rules, in warn mode: it always exits 0.
 // - a line over 100 characters in src/, test/ or README.md (README table rows and the generated
 //   src/d1/migrations-sql.ts excluded);
 // - a review id in a test name or a comment in src/ or test/ ("review r2", "of the review",
-//   "Probe P1", "R3-N1", or a test name that starts with an id such as "M1:" or "row 4:").
+//   "Probe P1", "R3-N1", or a test name that starts with an id such as "M1:" or "row 4:");
+// - a commit message line over 100 characters, or a subject that is not
+//   "type(scope): description" with a lowercase description. Merge commits are skipped.
 //
-// Usage: node scripts/warn-style.mjs [--raw] [base]. It compares `base` (default origin/main) with
-// the working tree. Each finding is a GitHub Actions warning annotation on its line.
+// Usage: node scripts/warn-style.mjs [--raw] [base [head]]. The file checks compare `base` (default
+// origin/main) with the working tree. The commit checks read the commits in base..head (head
+// defaults to HEAD). Each finding is a GitHub Actions warning annotation.
 import { spawnSync } from "node:child_process";
 
 const MAX_WIDTH = 100;
@@ -18,6 +21,9 @@ const REVIEW_ID = /[Rr]eview (r[0-9]|row|list)|of the review|Probe P[0-9]|\bR[0-
 const TEST_NAME = /\b(it|test|describe)(\.each\((?:[^()]|\([^()]*\))*\))?\(\s*["'`]/;
 const ID_TEST_NAME = new RegExp(`${TEST_NAME.source}([A-Z]{1,2}[0-9]+[a-z]?|row [0-9]+)[:,]`);
 const COMMENT = /^\s*(\/\/|\/\*|\*)/;
+// Conventional Commits subject with a description that does not start with an upper-case letter.
+// A revert subject that git generates is exempt.
+const SUBJECT = /^([a-z]+(\([^()\s]+\))?!?: [^\sA-Z]|Revert ")/u;
 
 const args = process.argv.slice(2);
 // Raw output only on request or when neither GitHub Actions nor another CI is detected.
@@ -40,6 +46,12 @@ const escapeProperty = (text) =>
     .replaceAll(":", "%3A")
     .replaceAll(",", "%2C")
     .replaceAll("##[", "#%23[");
+
+/** Prints a finding on a commit: fixed text only, titled with the short sha. */
+function warnCommit(sha, line, message) {
+  if (!rawOutput) console.log(`::warning title=${escapeProperty(sha)}::line ${line}: ${message}`);
+  else console.log(`${sha}:${line}: ${message}`);
+}
 
 /** Prints one finding; `message` is fixed text from `findingsOf`. */
 function warn(file, line, message) {
@@ -138,18 +150,82 @@ function addedLines(diff) {
   return lines;
 }
 
+/** The findings of one commit message, as `{ line, message }` with 1-based line numbers. */
+function messageFindings(message) {
+  const found = [];
+  const lines = message.replace(/\n+$/, "").split("\n");
+  lines.forEach((text, index) => {
+    const width = [...text].length;
+    if (width > MAX_WIDTH) {
+      found.push({ line: index + 1, message: `${width} characters, over ${MAX_WIDTH}` });
+    }
+  });
+  if (!SUBJECT.test(lines[0] ?? "")) {
+    found.push({ line: 1, message: "subject is not `type(scope): lowercase description`" });
+  }
+  return found;
+}
+
+/**
+ * Runs git and returns its stdout. On a failure it prints a note and returns null: warn mode
+ * reports a missing base, it never fails the build. `what` is fixed text; `local` names the
+ * range for raw output.
+ */
+function runGit(gitArgs, what, local) {
+  const git = spawnSync("git", ["-c", "core.quotePath=false", ...gitArgs], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const stderr = (git.stderr ?? "").trimEnd();
+  if (git.error) {
+    note(
+      `${what} skipped: spawn failed: ${codeName(git.error.code)}`,
+      `${what} skipped: git ${local} failed: ${git.error.message}`,
+    );
+    return null;
+  }
+  if (git.status !== 0) {
+    const exit = git.status === null ? codeName(git.signal) : String(git.status);
+    note(`${what} skipped: git exited ${exit}`, `${what} skipped: git ${local} failed\n${stderr}`);
+    return null;
+  }
+  // Git warnings, for example about line endings, name paths that come from the change.
+  if (stderr) log("git produced warnings (not shown)", stderr);
+  return git.stdout;
+}
+
+/** Warns about the messages of the commits in base..head; returns the number of findings. */
+function checkCommits(base, head) {
+  // `-z` ends each commit with NUL, and %x00 splits the short sha from the body: no message
+  // text can break the parsing.
+  const out = runGit(
+    ["log", "-z", "--no-merges", "--format=%h%x00%B", `${base}..${head}`, "--"],
+    "commit message warnings",
+    `log ${base}..${head}`,
+  );
+  if (out === null) return 0;
+  const fields = out.split("\0");
+  let count = 0;
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const sha = fields[i].replace(/^\n/, "");
+    for (const { line, message } of messageFindings(fields[i + 1])) {
+      warnCommit(sha, line, message);
+      count += 1;
+    }
+  }
+  return count;
+}
+
 function main() {
-  const base = args.find((arg) => arg !== "--raw") ?? "origin/main";
-  if (base.startsWith("-")) {
+  const [base = "origin/main", head = "HEAD"] = args.filter((arg) => arg !== "--raw");
+  if (base.startsWith("-") || head.startsWith("-")) {
     const message = "style warnings skipped: the base looks like an option";
-    note(message, `${message}: ${base}`);
+    note(message, `${message}: ${base} ${head}`);
     return;
   }
-  const git = spawnSync(
-    "git",
+  const diff = runGit(
     [
-      "-c",
-      "core.quotePath=false",
       "diff",
       "-U0",
       "--no-color",
@@ -160,36 +236,20 @@ function main() {
       "--",
       ...PATHS,
     ],
-    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] },
+    "style warnings",
+    `diff against ${base}`,
   );
-  const stderr = (git.stderr ?? "").trimEnd();
-  // Warn mode: a missing base is reported, never a failed build.
-  if (git.error) {
-    note(
-      `style warnings skipped: spawn failed: ${codeName(git.error.code)}`,
-      `style warnings skipped: git diff against ${base} failed: ${git.error.message}`,
-    );
-    return;
-  }
-  if (git.status !== 0) {
-    const exit = git.status === null ? codeName(git.signal) : String(git.status);
-    note(
-      `style warnings skipped: git exited ${exit}`,
-      `style warnings skipped: git diff against ${base} failed\n${stderr}`,
-    );
-    return;
-  }
-  // Git warnings, for example about line endings, name paths that come from the change.
-  if (stderr) log("git produced warnings (not shown)", stderr);
-  const diff = git.stdout;
   let count = 0;
-  for (const { file, line, text } of addedLines(diff)) {
-    for (const message of findingsOf(file, text)) {
-      warn(file, line, message);
-      count += 1;
+  if (diff !== null) {
+    for (const { file, line, text } of addedLines(diff)) {
+      for (const message of findingsOf(file, text)) {
+        warn(file, line, message);
+        count += 1;
+      }
     }
   }
-  const summary = `style warnings: ${count} on lines added since`;
+  count += checkCommits(base, head);
+  const summary = `style warnings: ${count} on lines and commit messages added since`;
   log(`${summary} the base`, `${summary} ${base}`);
 }
 
