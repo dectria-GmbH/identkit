@@ -153,7 +153,9 @@ describe("LinkSignIn", () => {
     const timer = screen.getByRole("timer");
     expect(alert).not.toContainElement(timer);
     expect(timer).not.toHaveAttribute("aria-live");
-    expect(screen.getByRole("button", { name: en.link.confirm })).toBeEnabled();
+    expect(screen.getByRole("button", { name: en.link.confirm })).not.toHaveAttribute(
+      "aria-disabled",
+    );
 
     hook.mockReturnValue(linkHook({ state: VALID, error, retryAfter: 899 }));
     rerender(ui());
@@ -180,6 +182,7 @@ describe("LinkSignIn", () => {
     const retry = screen.getByRole("button", { name: en.link.retry });
     expect(retry).toHaveFocus();
     expect(retry).toHaveAttribute("aria-disabled", "true");
+    expect(retry).toHaveAccessibleDescription(en.common.retryIn.replace("{time}", "0:30"));
     await userEvent.click(retry);
     await userEvent.keyboard("{Enter}");
     expect(waiting.inspect).not.toHaveBeenCalled();
@@ -189,7 +192,7 @@ describe("LinkSignIn", () => {
     rerender(ui());
     expect(retry).toHaveFocus();
     expect(retry).not.toHaveAttribute("aria-disabled");
-    expect(retry).toBeEnabled();
+    expect(retry).not.toHaveAttribute("aria-describedby");
     await userEvent.keyboard("{Enter}");
     expect(ended.inspect).toHaveBeenCalledTimes(1);
   });

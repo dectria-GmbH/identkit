@@ -45,6 +45,8 @@ export function PasskeySignIn({
   const passkey = usePasskeySignIn({ autofill });
   const { state, error, retryAfter, signIn } = passkey;
   const busy = state.status === "waiting" || state.status === "verifying";
+  // The button only looks disabled while it is held, so a pressed button keeps the focus.
+  const held = busy || state.status === "signed_in";
 
   const finished = useEffectEvent((done: PasskeySignInState) => {
     if (done.status === "signed_in") onSignedIn?.(done.session);
@@ -66,9 +68,11 @@ export function PasskeySignIn({
       <Button
         type="button"
         variant="outline"
-        disabled={busy || state.status === "signed_in"}
-        aria-busy={busy}
-        onClick={() => void signIn()}
+        aria-disabled={held || undefined}
+        aria-busy={busy || undefined}
+        onClick={() => {
+          if (!held) void signIn();
+        }}
       >
         {m.button}
       </Button>

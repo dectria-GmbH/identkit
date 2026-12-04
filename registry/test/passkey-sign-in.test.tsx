@@ -80,8 +80,31 @@ describe("PasskeySignIn", () => {
   it("holds the button and reports the browser step while a passkey is checked", () => {
     hook.mockReturnValue(passkeyHook({ state: { status: "waiting" } }));
     render(ui());
-    expect(screen.getByRole("button", { name: en.passkey.button })).toBeDisabled();
+    const button = screen.getByRole("button", { name: en.passkey.button });
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveAttribute("aria-busy", "true");
     expect(screen.getByRole("status")).toHaveTextContent(en.passkey.waiting);
+  });
+
+  it("keeps the focus on the pressed button through the check and after a failure", async () => {
+    const idle = passkeyHook();
+    hook.mockReturnValue(idle);
+    const { rerender } = render(ui());
+    const button = screen.getByRole("button", { name: en.passkey.button });
+    await userEvent.click(button);
+    expect(idle.signIn).toHaveBeenCalledTimes(1);
+
+    const waiting = passkeyHook({ state: { status: "waiting" } });
+    hook.mockReturnValue(waiting);
+    rerender(ui());
+    expect(button).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(waiting.signIn).not.toHaveBeenCalled();
+
+    hook.mockReturnValue(passkeyHook({ error: { code: "webauthn_cancelled" } }));
+    rerender(ui());
+    expect(button).toHaveFocus();
+    expect(button).not.toHaveAttribute("aria-disabled");
   });
 
   it("has no axe violations", async () => {

@@ -38,6 +38,9 @@ export function SecondFactor({
   const { state, error, retryAfter, verifyTotp, verifyPasskey } = useSecondFactor();
   const id = useId();
   const busy = state.status === "verifying";
+  // Held buttons only look disabled, so a pressed button keeps the focus. Enter in the field
+  // still submits the form, so the submit checks `held` itself.
+  const held = busy || state.status === "signed_in";
   const passkeyFailed = error !== null && error.code.startsWith("webauthn_");
   // A wrong code focuses the code field again; an expired sign-in focuses "start again".
   const totpRef = useFocusOnChange<HTMLInputElement>(
@@ -64,6 +67,7 @@ export function SecondFactor({
 
   const submitTotp = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (held) return;
     const code = new FormData(event.currentTarget).get("code");
     if (typeof code === "string") void verifyTotp(code.replace(/\s+/g, ""));
   };
@@ -92,8 +96,11 @@ export function SecondFactor({
               <Button
                 type="button"
                 variant={methods.includes("totp") ? "outline" : "default"}
-                disabled={busy || state.status === "signed_in"}
-                onClick={() => void verifyPasskey()}
+                aria-disabled={held || undefined}
+                aria-busy={busy || undefined}
+                onClick={() => {
+                  if (!held) void verifyPasskey();
+                }}
               >
                 {m.passkeyButton}
               </Button>
@@ -119,7 +126,11 @@ export function SecondFactor({
                     aria-describedby={`${id}-error`}
                   />
                 </div>
-                <Button type="submit" disabled={busy || state.status === "signed_in"}>
+                <Button
+                  type="submit"
+                  aria-disabled={held || undefined}
+                  aria-busy={busy || undefined}
+                >
                   {m.totpSubmit}
                 </Button>
               </form>

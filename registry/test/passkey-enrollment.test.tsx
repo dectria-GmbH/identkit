@@ -37,12 +37,21 @@ describe("PasskeyEnrollment", () => {
     expect(onSkip).toHaveBeenCalledTimes(1);
   });
 
-  it("reports the browser step and holds the buttons meanwhile", () => {
-    hook.mockReturnValue(enrollmentHook({ state: { status: "waiting" } }));
-    render(ui({ onSkip: vi.fn() }));
+  it("reports the browser step and holds the buttons meanwhile", async () => {
+    const onSkip = vi.fn();
+    const waiting = enrollmentHook({ state: { status: "waiting" } });
+    hook.mockReturnValue(waiting);
+    render(ui({ onSkip }));
     expect(screen.getByRole("status")).toHaveTextContent(en.enrollment.waiting);
-    expect(screen.getByRole("button", { name: en.enrollment.button })).toBeDisabled();
-    expect(screen.getByRole("button", { name: en.enrollment.skip })).toBeDisabled();
+    const button = screen.getByRole("button", { name: en.enrollment.button });
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveAttribute("aria-busy", "true");
+    await userEvent.click(button);
+    expect(waiting.register).not.toHaveBeenCalled();
+    const skip = screen.getByRole("button", { name: en.enrollment.skip });
+    expect(skip).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(skip);
+    expect(onSkip).not.toHaveBeenCalled();
   });
 
   it("reports the new passkey, calls onRegistered and focuses 'add another'", () => {

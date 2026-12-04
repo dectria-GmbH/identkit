@@ -27,6 +27,48 @@ async function check(page: Page, name: string) {
   await page.screenshot({ path: test.info().outputPath(`${name}.png`), fullPage: true });
 }
 
+/** Holds each request to `route` of the auth API until `release()` runs, then fails it. */
+async function holdThenFail(page: Page, route: string): Promise<() => void> {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`**/api/auth${route}`, async (request) => {
+    await held;
+    await request.abort();
+  });
+  return release;
+}
+
+// A pressed button only looks disabled while its request runs. Chromium moves the focus of a
+// button that turns `disabled` to the page, which jsdom does not do, so this runs here.
+test("a pressed button keeps the focus through a failed request", async ({ page }) => {
+  await page.goto("/en/sign-in");
+  await page.waitForLoadState("networkidle");
+  const { project, retry } = test.info();
+  await page.getByLabel(LOCALES.en.email).fill(`focus-${project.name}-${RUN}-${retry}@example.com`);
+  const failed = page.getByRole("alert").filter({ hasText: /\S/ });
+
+  const submit = page.getByRole("button", { name: LOCALES.en.sendCode });
+  const releaseEmail = await holdThenFail(page, "/email/request");
+  await submit.click();
+  await expect(submit).toHaveAttribute("aria-busy", "true");
+  await expect(submit).toBeFocused();
+  releaseEmail();
+  await expect(failed).toBeVisible();
+  await expect(submit).not.toHaveAttribute("aria-busy");
+  await expect(submit).toBeFocused();
+
+  const passkey = page.getByRole("button", { name: "Sign in with a passkey" });
+  const releasePasskey = await holdThenFail(page, "/passkey/sign-in/options");
+  await passkey.click();
+  await expect(passkey).toHaveAttribute("aria-busy", "true");
+  await expect(passkey).toBeFocused();
+  releasePasskey();
+  await expect(passkey).not.toHaveAttribute("aria-busy");
+  await expect(passkey).toBeFocused();
+});
+
 for (const [locale, t] of Object.entries(LOCALES)) {
   test.describe(locale, () => {
     test("email code sign-in", async ({ page }) => {

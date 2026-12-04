@@ -64,10 +64,28 @@ describe("StepUpDialog", () => {
     expect(field).toHaveAccessibleDescription(expect.stringContaining(en.stepUp.emailSent));
     const resend = screen.getByRole("button", { name: en.stepUp.resend });
     expect(resend).toHaveAttribute("aria-disabled", "true");
+    expect(resend).toHaveAccessibleDescription(en.stepUp.resendIn.replace("{time}", "0:30"));
     await userEvent.click(resend);
+    expect(resend).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard(" ");
     expect(sent.requestEmailCode).not.toHaveBeenCalled();
     expect(screen.getByRole("timer")).toHaveTextContent("0:30");
   });
+
+  it.each([
+    ["totp", en.stepUp.totpLabel, "verifyTotp"],
+    ["email_otp", en.common.codeLabel, "verifyEmailCode"],
+  ] as const)(
+    "checks no second %s code while the first check runs",
+    async (method, label, call) => {
+      const verifying = stepUpHook({ state: { status: "verifying", method } });
+      hook.mockReturnValue(verifying);
+      render(ui());
+      await userEvent.type(screen.getByLabelText(label), "123456{Enter}");
+      expect(verifying[call]).not.toHaveBeenCalled();
+    },
+  );
 
   it("focuses the field of the code that was wrong", async () => {
     const result = stepUpHook({ state: SENT });

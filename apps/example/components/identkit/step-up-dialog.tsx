@@ -93,15 +93,17 @@ function StepUpForm({
     const code = new FormData(event.currentTarget).get("code");
     return typeof code === "string" ? code.replace(/\s+/g, "") : null;
   };
+  // Busy buttons only look disabled, so a pressed button keeps the focus. Enter in a field still
+  // submits the form, so each submit checks `busy` itself.
   const submitTotp = (event: FormEvent<HTMLFormElement>) => {
     const code = codeFrom(event);
-    if (code === null) return;
+    if (busy || code === null) return;
     setChecked("totp");
     void step.verifyTotp(code);
   };
   const submitEmailCode = (event: FormEvent<HTMLFormElement>) => {
     const code = codeFrom(event);
-    if (code === null) return;
+    if (busy || code === null) return;
     setChecked("email_otp");
     void step.verifyEmailCode(code);
   };
@@ -114,8 +116,11 @@ function StepUpForm({
             key={method}
             type="button"
             variant="outline"
-            disabled={busy}
-            onClick={() => void step.verifyPasskey()}
+            aria-disabled={busy || undefined}
+            aria-busy={busy || undefined}
+            onClick={() => {
+              if (!busy) void step.verifyPasskey();
+            }}
           >
             {m.passkeyButton}
           </Button>
@@ -136,7 +141,12 @@ function StepUpForm({
               aria-invalid={checked === "totp" && codeError !== null ? true : undefined}
               aria-describedby={`${id}-error`}
             />
-            <Button type="submit" variant="outline" disabled={busy}>
+            <Button
+              type="submit"
+              variant="outline"
+              aria-disabled={busy || undefined}
+              aria-busy={busy || undefined}
+            >
               {m.totpSubmit}
             </Button>
           </form>
@@ -163,7 +173,7 @@ function StepUpForm({
             aria-invalid={checked === "email_otp" && codeError !== null ? true : undefined}
             aria-describedby={`${id}-email-sent ${id}-error`}
           />
-          <Button type="submit" disabled={busy}>
+          <Button type="submit" aria-disabled={busy || undefined} aria-busy={busy || undefined}>
             {m.emailCodeSubmit}
           </Button>
         </form>
@@ -171,21 +181,27 @@ function StepUpForm({
           type="button"
           variant="ghost"
           aria-disabled={resendHeld || undefined}
+          aria-describedby={cooldown > 0 ? `${id}-resend-wait` : undefined}
           onClick={() => {
             if (!resendHeld) void step.requestEmailCode();
           }}
         >
           {m.resend}
         </Button>
-        {cooldown > 0 ? <Countdown template={m.resendIn} seconds={cooldown} /> : null}
+        {cooldown > 0 ? (
+          <Countdown id={`${id}-resend-wait`} template={m.resendIn} seconds={cooldown} />
+        ) : null}
       </div>
     ) : (
       <Button
         key={method}
         type="button"
         variant="outline"
-        disabled={busy}
-        onClick={() => void step.requestEmailCode()}
+        aria-disabled={busy || undefined}
+        aria-busy={busy || undefined}
+        onClick={() => {
+          if (!busy) void step.requestEmailCode();
+        }}
       >
         {m.emailButton}
       </Button>

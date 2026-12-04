@@ -113,6 +113,6 @@ describe("source guards", () => {
     const uses = source.match(/(?<![.\w])confirm\b/g) ?? [];
     expect(uses).toHaveLength(2);
     expect(source).toMatch(/\{[^}]*\bconfirm\b[^}]*\} = useLinkSignIn\(/);
-    expect(source).toMatch(/onClick=\{\(\) => void confirm\(\)\}/);
+    expect(source).toMatch(/onClick=\{\(\) => \{\s*if \(!redeeming\) void confirm\(\);\s*\}\}/);
   });
 });

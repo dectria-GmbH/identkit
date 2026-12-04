@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useId, type ReactNode } from "react";
 import { isRetryableLinkError, useLinkSignIn, type LinkSignInState } from "@identkit/react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -86,6 +86,8 @@ export function LinkSignIn({
   // page and the button works once the countdown ends.
   const retryRef = useFocusOnChange<HTMLButtonElement>(canRetry ? error : null);
   const retryHeld = retryAfter > 0;
+  const redeeming = state.status === "redeeming";
+  const id = useId();
 
   return (
     <Card className={className}>
@@ -103,8 +105,11 @@ export function LinkSignIn({
             <Button
               ref={confirmRef}
               type="button"
-              disabled={state.status === "redeeming"}
-              onClick={() => void confirm()}
+              aria-disabled={redeeming || undefined}
+              aria-busy={redeeming || undefined}
+              onClick={() => {
+                if (!redeeming) void confirm();
+              }}
             >
               {m.confirm}
             </Button>
@@ -116,6 +121,7 @@ export function LinkSignIn({
             type="button"
             variant="outline"
             aria-disabled={retryHeld || undefined}
+            aria-describedby={retryHeld ? `${id}-wait` : undefined}
             onClick={() => {
               if (!retryHeld) inspect();
             }}
@@ -124,7 +130,12 @@ export function LinkSignIn({
           </Button>
         ) : null}
         {token === null ? <p className="text-sm">{m.missing}</p> : null}
-        <ErrorNotice notice={notice} retryAfter={retryAfter} common={common} />
+        <ErrorNotice
+          notice={notice}
+          retryAfter={retryAfter}
+          common={common}
+          timerId={`${id}-wait`}
+        />
         {offerNewLink ? requestNewLink : null}
         <StatusText>
           {state.status === "inspecting"

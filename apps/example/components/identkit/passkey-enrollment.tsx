@@ -42,6 +42,7 @@ export function PasskeyEnrollment({
   const { state, error, retryAfter, register, reset } = usePasskeyEnrollment(
     enrollmentToken === undefined ? {} : { enrollmentToken },
   );
+  // While busy, the buttons only look disabled, so a pressed button keeps the focus.
   const busy = state.status === "waiting" || state.status === "verifying";
   // After a passkey is added, "add another" takes focus; after a reset, the main button does.
   const doneRef = useFocusOnChange<HTMLButtonElement>(state.status === "registered");
@@ -84,14 +85,23 @@ export function PasskeyEnrollment({
             <Button
               ref={startRef}
               type="button"
-              disabled={busy}
-              aria-busy={busy}
-              onClick={() => void register()}
+              aria-disabled={busy || undefined}
+              aria-busy={busy || undefined}
+              onClick={() => {
+                if (!busy) void register();
+              }}
             >
               {m.button}
             </Button>
             {onSkip === undefined ? null : (
-              <Button type="button" variant="ghost" disabled={busy} onClick={onSkip}>
+              <Button
+                type="button"
+                variant="ghost"
+                aria-disabled={busy || undefined}
+                onClick={() => {
+                  if (!busy) onSkip();
+                }}
+              >
                 {m.skip}
               </Button>
             )}

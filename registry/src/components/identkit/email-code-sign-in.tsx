@@ -82,13 +82,17 @@ export function EmailCodeSignIn({
           invalid_request: phase === "email" ? m.invalidEmail : common.failed,
         });
 
+  // Busy buttons only look disabled, so a pressed button keeps the focus. Enter in a field still
+  // submits the form, so each submit checks `busy` itself.
   const submitEmail = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (busy) return;
     const email = new FormData(event.currentTarget).get("email");
     if (typeof email === "string") void requestCode(email.trim());
   };
   const submitCode = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (busy) return;
     const code = new FormData(event.currentTarget).get("code");
     if (typeof code === "string") void verifyCode(code.replace(/\s+/g, ""));
   };
@@ -119,7 +123,7 @@ export function EmailCodeSignIn({
                 aria-describedby={`${id}-error`}
               />
             </div>
-            <Button type="submit" disabled={busy}>
+            <Button type="submit" aria-disabled={busy || undefined} aria-busy={busy || undefined}>
               {m.submitEmail}
             </Button>
           </form>
@@ -152,7 +156,7 @@ export function EmailCodeSignIn({
                   aria-describedby={`${id}-sent ${id}-hint ${id}-error`}
                 />
               </div>
-              <Button type="submit" disabled={busy}>
+              <Button type="submit" aria-disabled={busy || undefined} aria-busy={busy || undefined}>
                 {m.submitCode}
               </Button>
             </form>
@@ -161,13 +165,16 @@ export function EmailCodeSignIn({
                 type="button"
                 variant="outline"
                 aria-disabled={resendHeld || undefined}
+                aria-describedby={cooldown > 0 ? `${id}-resend-wait` : undefined}
                 onClick={() => {
                   if (!resendHeld) void resend();
                 }}
               >
                 {m.resend}
               </Button>
-              {cooldown > 0 ? <Countdown template={m.resendIn} seconds={cooldown} /> : null}
+              {cooldown > 0 ? (
+                <Countdown id={`${id}-resend-wait`} template={m.resendIn} seconds={cooldown} />
+              ) : null}
               <Button type="button" variant="ghost" onClick={reset}>
                 {m.otherAddress}
               </Button>

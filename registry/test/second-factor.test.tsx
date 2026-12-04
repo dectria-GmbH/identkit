@@ -24,8 +24,20 @@ describe("SecondFactor", () => {
     expect(screen.queryByRole("button", { name: en.secondFactor.passkeyButton })).toBeNull();
     expect(screen.getByLabelText(en.secondFactor.totpLabel)).toBeInTheDocument();
     rerender(ui({ methods: ["passkey"] }));
-    expect(screen.getByRole("button", { name: en.secondFactor.passkeyButton })).toBeEnabled();
+    const passkey = screen.getByRole("button", { name: en.secondFactor.passkeyButton });
+    expect(passkey).not.toHaveAttribute("aria-disabled");
     expect(screen.queryByLabelText(en.secondFactor.totpLabel)).toBeNull();
+  });
+
+  it("checks no second code while the first check runs", async () => {
+    const verifying = secondFactorHook({ state: { status: "verifying", method: "totp" } });
+    hook.mockReturnValue(verifying);
+    render(ui());
+    await userEvent.type(screen.getByLabelText(en.secondFactor.totpLabel), "123456{Enter}");
+    expect(verifying.verifyTotp).not.toHaveBeenCalled();
+    const passkey = screen.getByRole("button", { name: en.secondFactor.passkeyButton });
+    expect(passkey).toHaveAttribute("aria-disabled", "true");
+    expect(passkey).toHaveAttribute("aria-busy", "true");
   });
 
   it("sends the authenticator code without spaces and starts the passkey on click", async () => {

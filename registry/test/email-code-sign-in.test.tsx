@@ -99,10 +99,14 @@ describe("EmailCodeSignIn", () => {
     hook.mockReturnValue(waiting);
     const { rerender } = render(ui());
     const resend = screen.getByRole("button", { name: en.emailCode.resend });
-    // It stays focusable while it waits, so a pressed button keeps the focus.
+    // It stays focusable while it waits, so a pressed button keeps the focus, and it names the
+    // countdown as the reason.
     expect(resend).toHaveAttribute("aria-disabled", "true");
+    expect(resend).toHaveAccessibleDescription(en.emailCode.resendIn.replace("{time}", "0:28"));
     await userEvent.click(resend);
     expect(resend).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard(" ");
     expect(waiting.resend).not.toHaveBeenCalled();
     expect(screen.getByRole("timer")).toHaveTextContent("0:28");
     hook.mockReturnValue(emailHook({ state: codeSent(), cooldown: 1 }));
@@ -111,6 +115,7 @@ describe("EmailCodeSignIn", () => {
     hook.mockReturnValue(emailHook({ state: codeSent(), cooldown: 0 }));
     rerender(ui());
     expect(resend).not.toHaveAttribute("aria-disabled");
+    expect(resend).not.toHaveAttribute("aria-describedby");
     expect(screen.queryByRole("timer")).toBeNull();
   });
 
@@ -159,7 +164,50 @@ describe("EmailCodeSignIn", () => {
     hook.mockReturnValue(emailHook({ state: { ...codeSent(), status: "verifying" } }));
     rerender(ui());
     expect(screen.getByRole("status")).toHaveTextContent(en.common.working);
-    expect(screen.getByRole("button", { name: en.emailCode.submitCode })).toBeDisabled();
+    const submit = screen.getByRole("button", { name: en.emailCode.submitCode });
+    expect(submit).toHaveAttribute("aria-disabled", "true");
+    expect(submit).toHaveAttribute("aria-busy", "true");
+  });
+
+  it("keeps the focus on a pressed submit button through the request and after a failure", async () => {
+    const idle = emailHook();
+    hook.mockReturnValue(idle);
+    const { rerender } = render(ui());
+    await userEvent.type(screen.getByLabelText(en.common.emailLabel), "person@example.com");
+    const submit = screen.getByRole("button", { name: en.emailCode.submitEmail });
+    await userEvent.click(submit);
+    expect(idle.requestCode).toHaveBeenCalledTimes(1);
+
+    hook.mockReturnValue(
+      emailHook({ state: { status: "requesting", email: "person@example.com" } }),
+    );
+    rerender(ui());
+    expect(submit).toHaveFocus();
+    expect(submit).toHaveAttribute("aria-disabled", "true");
+    expect(submit).toHaveAttribute("aria-busy", "true");
+
+    hook.mockReturnValue(emailHook({ error: { code: "network_error" } }));
+    rerender(ui());
+    expect(submit).toHaveFocus();
+    expect(submit).not.toHaveAttribute("aria-disabled");
+    expect(submit).not.toHaveAttribute("aria-busy");
+  });
+
+  it("sends no second address while the first request runs", async () => {
+    const requesting = emailHook({ state: { status: "requesting", email: "person@example.com" } });
+    hook.mockReturnValue(requesting);
+    render(ui());
+    await userEvent.type(screen.getByLabelText(en.common.emailLabel), "person@example.com{Enter}");
+    await userEvent.click(screen.getByRole("button", { name: en.emailCode.submitEmail }));
+    expect(requesting.requestCode).not.toHaveBeenCalled();
+  });
+
+  it("checks no second code while the first check runs", async () => {
+    const verifying = emailHook({ state: { ...codeSent(), status: "verifying" } });
+    hook.mockReturnValue(verifying);
+    render(ui());
+    await userEvent.type(screen.getByLabelText(en.common.codeLabel), "12345678{Enter}");
+    expect(verifying.verifyCode).not.toHaveBeenCalled();
   });
 
   it("calls onSignedIn once, also when the screen renders again", () => {

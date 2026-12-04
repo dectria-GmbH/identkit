@@ -19,12 +19,21 @@ export function StatusText({ children, className }: { children?: ReactNode; clas
 
 /**
  * Text with a `{time}` placeholder, where the countdown is a `role="timer"` element. A timer is
- * not a live region, so a screen reader does not read every second.
+ * not a live region, so a screen reader does not read every second. Pass `id` so that a waiting
+ * button can name the text in `aria-describedby`.
  */
-export function Countdown({ template, seconds }: { template: string; seconds: number }) {
+export function Countdown({
+  template,
+  seconds,
+  id,
+}: {
+  template: string;
+  seconds: number;
+  id?: string | undefined;
+}) {
   const [before = "", after = ""] = template.split("{time}");
   return (
-    <p className="text-sm text-muted-foreground">
+    <p id={id} className="text-sm text-muted-foreground">
       {before}
       <span role="timer" className="tabular-nums">
         {formatCountdown(seconds)}
@@ -39,6 +48,8 @@ interface ErrorNoticeProps {
   /** Seconds left of the limit in `notice`, from the hook's `retryAfter`. */
   retryAfter: number;
   common: IdentkitMessages["common"];
+  /** The id of the countdown text, for a button that waits on the limit. */
+  timerId?: string | undefined;
 }
 
 /**
@@ -48,7 +59,7 @@ interface ErrorNoticeProps {
  * field that names the region in `aria-describedby` reads only the timer. Removing text from
  * the alert is not announced. Once the countdown ends, the notice goes away.
  */
-export function ErrorNotice({ notice, retryAfter, common }: ErrorNoticeProps) {
+export function ErrorNotice({ notice, retryAfter, common, timerId }: ErrorNoticeProps) {
   // The wait the handler named when the limit fired: it does not tick.
   const start = notice?.kind === "limit" ? notice.seconds : null;
   const waiting = start !== null && retryAfter > 0;
@@ -74,7 +85,7 @@ export function ErrorNotice({ notice, retryAfter, common }: ErrorNoticeProps) {
           </span>
         ) : null}
       </p>
-      {waiting ? <Countdown template={common.retryIn} seconds={retryAfter} /> : null}
+      {waiting ? <Countdown id={timerId} template={common.retryIn} seconds={retryAfter} /> : null}
     </div>
   );
 }
