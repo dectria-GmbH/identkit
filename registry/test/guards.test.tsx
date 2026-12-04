@@ -5,12 +5,14 @@ import { de } from "@/lib/identkit/messages/de";
 import { en } from "@/lib/identkit/messages/en";
 import type { IdentkitMessages } from "@/lib/identkit/messages";
 import {
+  BORDER_PROBES,
   DARK_PROBES,
   DARK_STYLE,
   EM_DASH,
   ENUMERATION,
   ENUMERATION_PROBES,
   files,
+  oneSidedBorders,
   texts,
 } from "./rules";
 
@@ -19,9 +21,16 @@ const SRC = join(import.meta.dirname, "..", "src");
 const flags = (text: string) => ENUMERATION.some((rule) => rule.test(text));
 
 describe("guard rules", () => {
-  it.each(ENUMERATION_PROBES.flagged)("flags the account wording %j", (text) => {
-    expect(flags(text)).toBe(true);
+  it("has one probe per account wording rule", () => {
+    expect(ENUMERATION_PROBES.flagged).toHaveLength(ENUMERATION.length);
   });
+
+  it.each(ENUMERATION.map((rule, index) => [index, rule, ENUMERATION_PROBES.flagged[index]!]))(
+    "rule %i (%s) flags its probe %j",
+    (_, rule, probe) => {
+      expect(rule.test(probe)).toBe(true);
+    },
+  );
 
   it.each(ENUMERATION_PROBES.allowed)("allows the wording %j", (text) => {
     expect(flags(text)).toBe(false);
@@ -29,6 +38,14 @@ describe("guard rules", () => {
 
   it.each(DARK_PROBES)("flags the dark style %j", (style) => {
     expect(DARK_STYLE.test(style)).toBe(true);
+  });
+
+  it.each(BORDER_PROBES.flagged)("flags the one-sided border %s", (classes) => {
+    expect(oneSidedBorders(classes)).toEqual([classes]);
+  });
+
+  it.each(BORDER_PROBES.allowed)("allows the classes %s", (classes) => {
+    expect(oneSidedBorders(classes)).toEqual([]);
   });
 
   it("reads the files and texts it checks", () => {
@@ -63,6 +80,19 @@ describe("source guards", () => {
   ] as const)("has no %s text that says whether an account exists", (_, messages) => {
     const found = texts(messages).filter((text) => ENUMERATION.some((rule) => rule.test(text)));
     expect(found).toEqual([]);
+  });
+
+  // Warn mode: the check reports rounded elements with a border on one side, and fails nothing
+  // yet. In CI each finding is a warning annotation on the run. It can block once it ran two
+  // weeks without false hits.
+  it("warns on rounded elements with a border on one side only", async ({ annotate }) => {
+    for (const path of files(SRC)) {
+      for (const classes of oneSidedBorders(readFileSync(path, "utf8"))) {
+        const message = `[guard warning] one-sided border: ${relative(SRC, path)}: ${classes}`;
+        console.warn(message);
+        await annotate(message, "warning");
+      }
+    }
   });
 
   it("keeps the same keys and placeholders in de and en", () => {

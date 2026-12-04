@@ -27,7 +27,8 @@
         "e2e/**",
         "*.ts",
         "package.json",
-        "tsconfig.json"
+        "tsconfig.json",
+        "$TURBO_ROOT$/registry/test/rules.ts"
       ]
     },
     "lint": {
@@ -55,7 +56,8 @@
         "test/**",
         "*.ts",
         "package.json",
-        "tsconfig.json"
+        "tsconfig.json",
+        "$TURBO_ROOT$/registry/test/rules.ts"
       ]
     }
   }
