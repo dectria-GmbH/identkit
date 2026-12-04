@@ -19,6 +19,8 @@ const LOCALES = {
   },
 } as const;
 
+const RUN = Date.now().toString(36);
+
 async function check(page: Page, name: string) {
   const { violations } = await new AxeBuilder({ page }).analyze();
   expect(violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
@@ -31,8 +33,11 @@ for (const [locale, t] of Object.entries(LOCALES)) {
       await page.goto(`/${locale}/sign-in`);
       await expect(page.locator("html")).toHaveAttribute("lang", locale);
       await check(page, "sign-in-email");
-      // One address per test: identkit limits mails per address, and the tests share a server.
-      await page.getByLabel(t.email).fill(`${locale}-${test.info().project.name}@example.com`);
+      // One address per test: identkit limits mails per address, the tests share a server, and
+      // a local rerun may reuse it.
+      const { project, retry } = test.info();
+      const address = `${locale}-${project.name}-${RUN}-${retry}@example.com`;
+      await page.getByLabel(t.email).fill(address);
       await page.getByRole("button", { name: t.sendCode }).click();
       await expect(page.getByLabel(t.code, { exact: true })).toBeFocused();
       await check(page, "sign-in-code");

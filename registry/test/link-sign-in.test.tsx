@@ -80,6 +80,16 @@ describe("LinkSignIn", () => {
     expect(screen.getByRole("button", { name: en.link.retry })).toBeDisabled();
   });
 
+  it.each([["invalid_request"], ["not_found"], ["invalid_origin"]] as const)(
+    "offers a new link instead of a second check after %s",
+    (code) => {
+      hook.mockReturnValue(linkHook({ state: { status: "idle" }, error: { code, status: 400 } }));
+      render(ui({ requestNewLink: <a href="/sign-in">{en.link.requestNew}</a> }));
+      expect(screen.queryByRole("button", { name: en.link.retry })).toBeNull();
+      expect(screen.getByRole("link", { name: en.link.requestNew })).toBeInTheDocument();
+    },
+  );
+
   it("offers no new check without a token", () => {
     hook.mockReturnValue(linkHook({ state: { status: "idle" }, error: { code: "network_error" } }));
     render(ui({ token: null }));

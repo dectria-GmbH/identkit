@@ -13,6 +13,17 @@ type SignedIn = Extract<LinkSignInState, { status: "signed_in" }>;
 type SecondFactor = Extract<LinkSignInState, { status: "second_factor_required" }>;
 type Unavailable = Extract<LinkSignInState, { status: "second_factor_unavailable" }>;
 
+/**
+ * Failures of the link check that can pass on a second try: the retryable codes of
+ * `useLinkSignIn` without `aborted`, which the hook never leaves in `error` after a check.
+ */
+const PASSING: ReadonlySet<string> = new Set([
+  "network_error",
+  "internal_error",
+  "unexpected_response",
+  "rate_limited",
+]);
+
 export interface LinkSignInProps {
   /**
    * The token from the link: undefined while the page has not read the URL, null if the URL
@@ -68,8 +79,10 @@ export function LinkSignIn({
       : state.status === "second_factor_unavailable"
         ? ({ kind: "text", text: common.secondFactorUnavailable } as const)
         : noticeFor(error, common, { invalid_link: m.invalid });
-  // The check failed for a reason that can pass, for example a network error or a limit.
-  const canRetry = state.status === "idle" && error !== null && typeof token === "string";
+  // A failed check offers a second try if the reason can pass, and a new link otherwise.
+  const checkFailed = state.status === "idle" && error !== null && typeof token === "string";
+  const canRetry = checkFailed && PASSING.has(error.code);
+  const offerNewLink = state.status === "invalid" || (checkFailed && !canRetry);
   const pending = state.status === "valid" || state.status === "redeeming" ? state : null;
 
   return (
@@ -105,7 +118,7 @@ export function LinkSignIn({
         ) : null}
         {token === null ? <p className="text-sm">{m.missing}</p> : null}
         <ErrorNotice notice={notice} retryAfter={retryAfter} common={common} />
-        {state.status === "invalid" ? requestNewLink : null}
+        {offerNewLink ? requestNewLink : null}
         <StatusText>
           {state.status === "inspecting"
             ? m.checking

@@ -4,9 +4,44 @@ import { describe, expect, it } from "vitest";
 import { de } from "@/lib/identkit/messages/de";
 import { en } from "@/lib/identkit/messages/en";
 import type { IdentkitMessages } from "@/lib/identkit/messages";
-import { DARK_STYLE, EM_DASH, ENUMERATION, files, texts } from "./rules";
+import {
+  DARK_PROBES,
+  DARK_STYLE,
+  EM_DASH,
+  ENUMERATION,
+  ENUMERATION_PROBES,
+  files,
+  texts,
+} from "./rules";
 
 const SRC = join(import.meta.dirname, "..", "src");
+
+const flags = (text: string) => ENUMERATION.some((rule) => rule.test(text));
+
+describe("guard rules", () => {
+  it.each(ENUMERATION_PROBES.flagged)("flags the account wording %j", (text) => {
+    expect(flags(text)).toBe(true);
+  });
+
+  it.each(ENUMERATION_PROBES.allowed)("allows the wording %j", (text) => {
+    expect(flags(text)).toBe(false);
+  });
+
+  it.each(DARK_PROBES)("flags the dark style %j", (style) => {
+    expect(DARK_STYLE.test(style)).toBe(true);
+  });
+
+  it("reads the files and texts it checks", () => {
+    expect(files(SRC).map((path) => relative(SRC, path))).toEqual(
+      expect.arrayContaining([
+        "components/identkit/link-sign-in.tsx",
+        "lib/identkit/messages/de.ts",
+      ]),
+    );
+    expect(texts(en)).toContain(en.link.invalid);
+    expect(texts(de)).toHaveLength(texts(en).length);
+  });
+});
 
 describe("source guards", () => {
   it("ships light mode only: no dark: variants and no prefers-color-scheme", () => {

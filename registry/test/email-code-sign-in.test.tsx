@@ -168,9 +168,12 @@ describe("EmailCodeSignIn", () => {
     const result = emailHook({
       state: { status: "second_factor_unavailable", reason: "method_not_allowed" },
     });
+    hook.mockReturnValue(emailHook({ state: codeSent() }));
+    const { rerender } = render(ui({ onSecondFactorUnavailable }));
     hook.mockReturnValue(result);
-    render(ui({ onSecondFactorUnavailable }));
+    rerender(ui({ onSecondFactorUnavailable }));
     expect(screen.getByRole("alert")).toHaveTextContent(en.common.secondFactorUnavailable);
+    expect(screen.getByRole("button", { name: en.emailCode.otherAddress })).toHaveFocus();
     expect(onSecondFactorUnavailable).toHaveBeenCalledWith("method_not_allowed");
     await userEvent.click(screen.getByRole("button", { name: en.emailCode.otherAddress }));
     expect(result.reset).toHaveBeenCalled();

@@ -19,6 +19,8 @@ describe("app guards", () => {
     expect(SOURCES.map((path) => relative(APP, path))).toEqual(
       expect.arrayContaining(["app/globals.css", "components/ui/button.tsx", "messages/de.json"]),
     );
+    expect(texts(de)).toContain(de.link.requestNew);
+    expect(texts(en).length).toBeGreaterThan(20);
   });
 
   it("ships light mode only", () => {

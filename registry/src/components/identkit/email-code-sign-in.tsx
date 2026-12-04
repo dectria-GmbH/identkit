@@ -58,6 +58,9 @@ export function EmailCodeSignIn({
   // Focus follows the step; a wrong code focuses the code field again.
   const emailRef = useFocusOnChange<HTMLInputElement>(phase === "email" ? "email" : null);
   const codeRef = useFocusOnChange<HTMLInputElement>(phase === "code" ? (error ?? "code") : null);
+  const restartRef = useFocusOnChange<HTMLButtonElement>(
+    state.status === "second_factor_unavailable" ? "restart" : null,
+  );
 
   const finished = useEffectEvent((done: EmailSignInState) => {
     if (done.status === "signed_in") onSignedIn?.(done.session);
@@ -164,7 +167,7 @@ export function EmailCodeSignIn({
           </>
         ) : null}
         {state.status === "second_factor_unavailable" ? (
-          <Button type="button" variant="ghost" onClick={reset}>
+          <Button ref={restartRef} type="button" variant="ghost" onClick={reset}>
             {m.otherAddress}
           </Button>
         ) : null}
