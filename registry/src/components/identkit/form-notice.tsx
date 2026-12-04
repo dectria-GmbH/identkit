@@ -1,0 +1,70 @@
+import type { ReactNode } from "react";
+import { cn } from "cn";
+import { formatCountdown, type IdentkitMessages } from "@/lib/identkit/messages";
+import type { Notice } from "@/lib/identkit/notice";
+
+/**
+ * A polite live region for progress and results. It stays in the page while empty, so a screen
+ * reader announces the first text that appears in it.
+ */
+export function StatusText({ children, className }: { children?: ReactNode; className?: string }) {
+  return (
+    // Not <output>: screen readers do not all treat it as a live region.
+    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
+    <p role="status" className={cn("text-sm text-muted-foreground empty:sr-only", className)}>
+      {children}
+    </p>
+  );
+}
+
+/**
+ * Text with a `{time}` placeholder, where the countdown is a `role="timer"` element. A timer is
+ * not a live region, so a screen reader does not read every second.
+ */
+export function Countdown({ template, seconds }: { template: string; seconds: number }) {
+  const [before = "", after = ""] = template.split("{time}");
+  return (
+    <p className="text-sm text-muted-foreground">
+      {before}
+      <span role="timer" className="tabular-nums">
+        {formatCountdown(seconds)}
+      </span>
+      {after}
+    </p>
+  );
+}
+
+interface ErrorNoticeProps {
+  notice: Notice;
+  /** Seconds left of the limit in `notice`, from the hook's `retryAfter`. */
+  retryAfter: number;
+  common: IdentkitMessages["common"];
+}
+
+/**
+ * An assertive live region for errors. A rate limit shows one generic text and a countdown,
+ * never which limit fired. Once the countdown ends, the notice goes away.
+ */
+export function ErrorNotice({ notice, retryAfter, common }: ErrorNoticeProps) {
+  const limit = notice?.kind === "limit";
+  const text =
+    notice === null
+      ? null
+      : notice.kind === "text"
+        ? notice.text
+        : !notice.until
+          ? common.rateLimitedLater
+          : retryAfter > 0
+            ? common.rateLimited
+            : null;
+  return (
+    <div className="grid gap-1">
+      <p role="alert" className="text-sm text-destructive empty:sr-only">
+        {text}
+      </p>
+      {limit && notice.until && retryAfter > 0 ? (
+        <Countdown template={common.retryIn} seconds={retryAfter} />
+      ) : null}
+    </div>
+  );
+}

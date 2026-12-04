@@ -1,0 +1,116 @@
+import { useStepUp } from "@identkit/react";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { StepUpDialog } from "@/components/identkit/step-up-dialog";
+import { en } from "@/lib/identkit/messages/en";
+import { expectNoAxeViolations } from "./axe";
+import { SESSION, stepUpHook } from "./hooks";
+
+vi.mock("@identkit/react", async (original) => ({
+  ...(await original<typeof import("@identkit/react")>()),
+  useStepUp: vi.fn(),
+}));
+const hook = vi.mocked(useStepUp);
+
+const SENT = {
+  status: "code_sent",
+  expiresAt: "2026-12-04T10:10:00.000Z",
+  resendAfter: "2026-12-04T10:00:30.000Z",
+} as const;
+
+const ui = (props: Partial<Parameters<typeof StepUpDialog>[0]> = {}) => (
+  <StepUpDialog
+    open
+    onOpenChange={() => {}}
+    methods={["passkey", "totp", "email_otp"]}
+    messages={en}
+    {...props}
+  />
+);
+
+describe("StepUpDialog", () => {
+  it("is a labelled dialog that shows the methods in the given order", () => {
+    hook.mockReturnValue(stepUpHook());
+    render(ui({ methods: ["email_otp", "passkey"] }));
+    const dialog = screen.getByRole("dialog", { name: en.stepUp.title });
+    expect(dialog).toHaveAccessibleDescription(en.stepUp.description);
+    const buttons = screen.getAllByRole("button").map((button) => button.textContent);
+    expect(buttons).toEqual([en.stepUp.emailButton, en.stepUp.passkeyButton, en.stepUp.close]);
+    expect(screen.queryByLabelText(en.stepUp.totpLabel)).toBeNull();
+  });
+
+  it("renders nothing while closed", () => {
+    hook.mockReturnValue(stepUpHook());
+    render(ui({ open: false }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(hook).not.toHaveBeenCalled();
+  });
+
+  it("mails a code without naming the address and focuses the code field", async () => {
+    const result = stepUpHook();
+    hook.mockReturnValue(result);
+    const { rerender } = render(ui());
+    await userEvent.click(screen.getByRole("button", { name: en.stepUp.emailButton }));
+    expect(result.requestEmailCode).toHaveBeenCalledTimes(1);
+    hook.mockReturnValue(stepUpHook({ state: SENT, cooldown: 30 }));
+    rerender(ui());
+    expect(screen.getByText(en.stepUp.emailSent)).toBeInTheDocument();
+    const field = screen.getByLabelText(en.common.codeLabel);
+    expect(field).toHaveFocus();
+    expect(field).toHaveAttribute("autocomplete", "one-time-code");
+    expect(screen.getByRole("button", { name: en.stepUp.resend })).toBeDisabled();
+    expect(screen.getByRole("timer")).toHaveTextContent("0:30");
+  });
+
+  it("focuses the field of the code that was wrong", async () => {
+    const result = stepUpHook({ state: SENT });
+    hook.mockReturnValue(result);
+    const { rerender } = render(ui());
+    const totp = screen.getByLabelText(en.stepUp.totpLabel);
+    await userEvent.type(totp, "000 000");
+    await userEvent.click(screen.getAllByRole("button", { name: en.stepUp.totpSubmit })[0]!);
+    expect(result.verifyTotp).toHaveBeenCalledWith("000000");
+    totp.blur();
+    hook.mockReturnValue(stepUpHook({ state: SENT, error: { code: "invalid_code", status: 400 } }));
+    rerender(ui());
+    expect(totp).toHaveFocus();
+    expect(screen.getByRole("alert")).toHaveTextContent(en.stepUp.wrongCode);
+  });
+
+  it("shows one passkey text for every passkey failure", () => {
+    for (const error of [
+      { code: "webauthn_cancelled" },
+      { code: "webauthn_failed", name: "SecurityError" },
+      { code: "invalid_credential", status: 400 },
+    ] as const) {
+      hook.mockReturnValue(stepUpHook({ error }));
+      const { unmount } = render(ui());
+      expect(screen.getByRole("alert").textContent).toBe(en.stepUp.passkeyFailed);
+      unmount();
+    }
+  });
+
+  it("calls onGranted and closes itself", () => {
+    const onGranted = vi.fn();
+    const onOpenChange = vi.fn();
+    hook.mockReturnValue(stepUpHook({ state: { status: "granted", session: SESSION } }));
+    render(ui({ onGranted, onOpenChange }));
+    expect(onGranted).toHaveBeenCalledWith(SESSION);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("has no axe violations with a mailed code and a limit", async () => {
+    hook.mockReturnValue(
+      stepUpHook({
+        state: SENT,
+        cooldown: 12,
+        error: { code: "rate_limited", status: 429, retryAfter: 60 },
+        retryAfter: 59,
+      }),
+    );
+    render(ui());
+    expect(screen.getByRole("alert")).toHaveTextContent(en.common.rateLimited);
+    await expectNoAxeViolations(screen.getByRole("dialog"));
+  });
+});

@@ -1,0 +1,104 @@
+import { useLinkSignIn } from "@identkit/react";
+import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { LinkSignIn } from "@/components/identkit/link-sign-in";
+import { en } from "@/lib/identkit/messages/en";
+import { expectNoAxeViolations } from "./axe";
+import { linkHook, SESSION } from "./hooks";
+
+vi.mock("@identkit/react", async (original) => ({
+  ...(await original<typeof import("@identkit/react")>()),
+  useLinkSignIn: vi.fn(),
+}));
+const hook = vi.mocked(useLinkSignIn);
+
+const VALID = {
+  status: "valid",
+  email: "person@example.com",
+  expiresAt: "2026-12-04T10:10:00.000Z",
+} as const;
+
+const ui = (props: Partial<Parameters<typeof LinkSignIn>[0]> = {}) => (
+  <LinkSignIn token="link-token" messages={en} {...props} />
+);
+
+describe("LinkSignIn", () => {
+  it("checks the link and says so in the status region", () => {
+    hook.mockReturnValue(linkHook());
+    render(ui());
+    expect(hook).toHaveBeenCalledWith("link-token");
+    expect(screen.getByRole("status")).toHaveTextContent(en.link.checking);
+  });
+
+  it("signs in only when the person presses the button, never on load", async () => {
+    const result = linkHook({ state: VALID });
+    hook.mockReturnValue(result);
+    render(ui());
+    // Effects and a pending microtask had their chance to run.
+    await act(async () => {});
+    expect(result.confirm).not.toHaveBeenCalled();
+    expect(screen.getByText("Sign in as person@example.com?")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: en.link.confirm }));
+    expect(result.confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("moves focus to the button when the link is valid", () => {
+    hook.mockReturnValue(linkHook());
+    const { rerender } = render(ui());
+    hook.mockReturnValue(linkHook({ state: VALID }));
+    rerender(ui());
+    expect(screen.getByRole("button", { name: en.link.confirm })).toHaveFocus();
+  });
+
+  it("offers a new link for a used or expired one", () => {
+    hook.mockReturnValue(
+      linkHook({ state: { status: "invalid" }, error: { code: "invalid_link", status: 400 } }),
+    );
+    render(ui({ requestNewLink: <a href="/sign-in">{en.link.requestNew}</a> }));
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts.map((alert) => alert.textContent).filter(Boolean)).toEqual([en.link.invalid]);
+    expect(screen.getByRole("link", { name: en.link.requestNew })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: en.link.confirm })).toBeNull();
+  });
+
+  it("says that the link is incomplete if the URL has no token", () => {
+    hook.mockReturnValue(linkHook({ state: { status: "idle" } }));
+    render(ui({ token: null }));
+    expect(hook).toHaveBeenCalledWith(null);
+    expect(screen.getByText(en.link.missing)).toBeInTheDocument();
+  });
+
+  it("shows nothing about a missing token while the page still reads the URL", () => {
+    hook.mockReturnValue(linkHook({ state: { status: "idle" } }));
+    render(ui({ token: undefined }));
+    expect(screen.queryByText(en.link.missing)).toBeNull();
+  });
+
+  it("keeps the button after a limit and shows the countdown", () => {
+    hook.mockReturnValue(
+      linkHook({
+        state: VALID,
+        error: { code: "rate_limited", status: 429, retryAfter: 900 },
+        retryAfter: 899,
+      }),
+    );
+    render(ui());
+    expect(screen.getByRole("alert")).toHaveTextContent(en.common.rateLimited);
+    expect(screen.getByRole("timer")).toHaveTextContent("14:59");
+    expect(screen.getByRole("button", { name: en.link.confirm })).toBeEnabled();
+  });
+
+  it("calls onSignedIn after the confirmed sign-in", () => {
+    const onSignedIn = vi.fn();
+    hook.mockReturnValue(linkHook({ state: { status: "signed_in", session: SESSION } }));
+    render(ui({ onSignedIn }));
+    expect(onSignedIn).toHaveBeenCalledWith(SESSION);
+  });
+
+  it("has no axe violations", async () => {
+    hook.mockReturnValue(linkHook({ state: VALID }));
+    const { container } = render(ui());
+    await expectNoAxeViolations(container);
+  });
+});

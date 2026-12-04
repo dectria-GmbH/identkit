@@ -1,0 +1,188 @@
+import { useEmailSignIn } from "@identkit/react";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { EmailCodeSignIn } from "@/components/identkit/email-code-sign-in";
+import { de } from "@/lib/identkit/messages/de";
+import { en } from "@/lib/identkit/messages/en";
+import { expectNoAxeViolations } from "./axe";
+import { codeSent, emailHook, SESSION } from "./hooks";
+
+vi.mock("@identkit/react", async (original) => ({
+  ...(await original<typeof import("@identkit/react")>()),
+  useEmailSignIn: vi.fn(),
+}));
+const hook = vi.mocked(useEmailSignIn);
+
+const ui = (props: Partial<Parameters<typeof EmailCodeSignIn>[0]> = {}) => (
+  <EmailCodeSignIn messages={en} {...props} />
+);
+
+describe("EmailCodeSignIn", () => {
+  it("asks for the address in a field that also offers passkey autofill", async () => {
+    const result = emailHook();
+    hook.mockReturnValue(result);
+    render(ui());
+    const field = screen.getByLabelText(en.common.emailLabel);
+    expect(field).toHaveAttribute("type", "email");
+    expect(field).toHaveAttribute("autocomplete", "username webauthn");
+    await userEvent.type(field, "  person@example.com ");
+    await userEvent.click(screen.getByRole("button", { name: en.emailCode.submitEmail }));
+    expect(result.requestCode).toHaveBeenCalledWith("person@example.com");
+  });
+
+  it("does not take focus on mount", () => {
+    hook.mockReturnValue(emailHook());
+    render(ui());
+    expect(document.body).toHaveFocus();
+  });
+
+  it("renders the sent code the same way for every address", () => {
+    hook.mockReturnValue(emailHook({ state: codeSent("known@example.com") }));
+    const { container, rerender } = render(ui());
+    const known = container.textContent?.replace("known@example.com", "ADDRESS");
+    hook.mockReturnValue(emailHook({ state: codeSent("unknown@example.com") }));
+    rerender(ui());
+    expect(container.textContent?.replace("unknown@example.com", "ADDRESS")).toBe(known);
+    expect(screen.getByText(/a code is on its way/)).toBeInTheDocument();
+  });
+
+  it("takes the code in one field for one-time codes and sends it without spaces", async () => {
+    const result = emailHook({ state: codeSent() });
+    hook.mockReturnValue(result);
+    render(ui());
+    const field = screen.getByLabelText(en.common.codeLabel);
+    expect(field).toHaveAttribute("autocomplete", "one-time-code");
+    expect(field).toHaveAttribute("inputmode", "numeric");
+    expect(field).toHaveAttribute("type", "text");
+    await userEvent.type(field, "1234 5678");
+    await userEvent.click(screen.getByRole("button", { name: en.emailCode.submitCode }));
+    expect(result.verifyCode).toHaveBeenCalledWith("12345678");
+  });
+
+  it("moves focus to the code field when the code is sent, and back after a wrong code", () => {
+    hook.mockReturnValue(emailHook());
+    const { rerender } = render(ui());
+    hook.mockReturnValue(emailHook({ state: codeSent() }));
+    rerender(ui());
+    const field = screen.getByLabelText(en.common.codeLabel);
+    expect(field).toHaveFocus();
+
+    field.blur();
+    hook.mockReturnValue(
+      emailHook({ state: codeSent(), error: { code: "invalid_code", status: 400 } }),
+    );
+    rerender(ui());
+    expect(field).toHaveFocus();
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("alert")).toHaveTextContent(en.emailCode.wrongCode);
+  });
+
+  it("moves focus back to the address field when the person starts again", async () => {
+    const result = emailHook({ state: codeSent() });
+    hook.mockReturnValue(result);
+    const { rerender } = render(ui());
+    await userEvent.click(screen.getByRole("button", { name: en.emailCode.otherAddress }));
+    expect(result.reset).toHaveBeenCalled();
+    hook.mockReturnValue(emailHook());
+    rerender(ui());
+    expect(screen.getByLabelText(en.common.emailLabel)).toHaveFocus();
+  });
+
+  it("holds the resend button during the cooldown and shows the countdown as a timer", () => {
+    hook.mockReturnValue(emailHook({ state: codeSent(), cooldown: 28 }));
+    const { rerender } = render(ui());
+    const resend = screen.getByRole("button", { name: en.emailCode.resend });
+    expect(resend).toBeDisabled();
+    expect(screen.getByRole("timer")).toHaveTextContent("0:28");
+    hook.mockReturnValue(emailHook({ state: codeSent(), cooldown: 1 }));
+    rerender(ui());
+    expect(screen.getByRole("timer")).toHaveTextContent("0:01");
+    hook.mockReturnValue(emailHook({ state: codeSent(), cooldown: 0 }));
+    rerender(ui());
+    expect(resend).toBeEnabled();
+    expect(screen.queryByRole("timer")).toBeNull();
+  });
+
+  it("shows a rate limit as one generic text and a countdown until it ends", () => {
+    const error = { code: "rate_limited", status: 429, retryAfter: 300 } as const;
+    hook.mockReturnValue(emailHook({ error, retryAfter: 299 }));
+    const { rerender } = render(ui());
+    expect(screen.getByRole("alert")).toHaveTextContent(en.common.rateLimited);
+    expect(screen.getByRole("timer")).toHaveTextContent("4:59");
+    hook.mockReturnValue(emailHook({ error, retryAfter: 61 }));
+    rerender(ui());
+    expect(screen.getByRole("timer")).toHaveTextContent("1:01");
+    hook.mockReturnValue(emailHook({ error, retryAfter: 0 }));
+    rerender(ui());
+    expect(screen.getByRole("alert")).toBeEmptyDOMElement();
+    expect(screen.queryByRole("timer")).toBeNull();
+  });
+
+  it("shows a rate limit without an end as a text without a countdown", () => {
+    const error = { code: "rate_limited", status: 429, retryAfter: null } as const;
+    hook.mockReturnValue(emailHook({ error }));
+    render(ui());
+    expect(screen.getByRole("alert")).toHaveTextContent(en.common.rateLimitedLater);
+    expect(screen.queryByRole("timer")).toBeNull();
+  });
+
+  it("keeps empty live regions in the page and reports progress in the status region", () => {
+    hook.mockReturnValue(emailHook());
+    const { rerender } = render(ui());
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    expect(screen.getByRole("alert")).toBeEmptyDOMElement();
+    hook.mockReturnValue(emailHook({ state: { ...codeSent(), status: "verifying" } }));
+    rerender(ui());
+    expect(screen.getByRole("status")).toHaveTextContent(en.common.working);
+    expect(screen.getByRole("button", { name: en.emailCode.submitCode })).toBeDisabled();
+  });
+
+  it("calls onSignedIn once, also when the screen renders again", () => {
+    const onSignedIn = vi.fn();
+    hook.mockReturnValue(emailHook({ state: { status: "signed_in", session: SESSION } }));
+    const { rerender } = render(ui({ onSignedIn }));
+    rerender(ui({ onSignedIn }));
+    expect(onSignedIn).toHaveBeenCalledTimes(1);
+    expect(onSignedIn).toHaveBeenCalledWith(SESSION);
+    expect(screen.getByRole("status")).toHaveTextContent(en.common.signedIn);
+  });
+
+  it("hands the methods of a second factor to onSecondFactor", () => {
+    const onSecondFactor = vi.fn();
+    hook.mockReturnValue(
+      emailHook({
+        state: {
+          status: "second_factor_required",
+          methods: ["passkey", "totp"],
+          expiresAt: "2026-12-04T10:05:00.000Z",
+        },
+      }),
+    );
+    render(ui({ onSecondFactor }));
+    expect(onSecondFactor).toHaveBeenCalledWith(["passkey", "totp"]);
+  });
+
+  it("renders German texts from the de messages", () => {
+    hook.mockReturnValue(emailHook());
+    render(ui({ messages: de }));
+    expect(screen.getByRole("heading", { name: de.emailCode.title })).toBeInTheDocument();
+    expect(screen.getByLabelText(de.common.emailLabel)).toBeInTheDocument();
+  });
+
+  it("has no axe violations in each step", async () => {
+    hook.mockReturnValue(emailHook());
+    const { container, rerender } = render(ui());
+    await expectNoAxeViolations(container);
+    hook.mockReturnValue(
+      emailHook({
+        state: codeSent(),
+        cooldown: 20,
+        error: { code: "invalid_code", status: 400 },
+      }),
+    );
+    rerender(ui());
+    await expectNoAxeViolations(container);
+    expect(within(container).getByRole("timer")).toBeInTheDocument();
+  });
+});

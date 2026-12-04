@@ -1,0 +1,62 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "inputs": [
+        "app/**",
+        "components/**",
+        "i18n/**",
+        "lib/**",
+        "messages/**",
+        "*.ts",
+        "*.mjs",
+        "package.json",
+        "tsconfig.json"
+      ],
+      "outputs": [".next/**", "!.next/cache/**"]
+    },
+    "typecheck": {
+      "inputs": [
+        "app/**",
+        "components/**",
+        "i18n/**",
+        "lib/**",
+        "messages/**",
+        "test/**",
+        "e2e/**",
+        "*.ts",
+        "package.json",
+        "tsconfig.json"
+      ]
+    },
+    "lint": {
+      "inputs": [
+        "app/**",
+        "components/**",
+        "i18n/**",
+        "lib/**",
+        "test/**",
+        "e2e/**",
+        "scripts/**",
+        "*.ts",
+        "package.json",
+        "tsconfig.json",
+        ".oxlintrc.json"
+      ]
+    },
+    "test": {
+      "inputs": [
+        "app/**",
+        "components/**",
+        "i18n/**",
+        "lib/**",
+        "messages/**",
+        "test/**",
+        "*.ts",
+        "package.json",
+        "tsconfig.json"
+      ]
+    }
+  }
+}

@@ -1,0 +1,56 @@
+import { AxeBuilder } from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+
+// One screenshot per screen, locale and viewport, each with an axe check. The screenshots go
+// to test-results as an artifact of the CI job; they are not compared against a baseline.
+
+const LOCALES = {
+  de: { email: "E-Mail-Adresse", sendCode: "Code senden", code: "Code", confirm: "Anmelden" },
+  en: { email: "E-mail address", sendCode: "Send code", code: "Code", confirm: "Sign in" },
+} as const;
+
+async function check(page: Page, name: string) {
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  expect(violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+  await page.screenshot({ path: test.info().outputPath(`${name}.png`), fullPage: true });
+}
+
+for (const [locale, t] of Object.entries(LOCALES)) {
+  test.describe(locale, () => {
+    test("email code sign-in", async ({ page }) => {
+      await page.goto(`/${locale}/sign-in`);
+      await expect(page.locator("html")).toHaveAttribute("lang", locale);
+      await check(page, "sign-in-email");
+      await page.getByLabel(t.email).fill("e2e@example.com");
+      await page.getByRole("button", { name: t.sendCode }).click();
+      await expect(page.getByLabel(t.code, { exact: true })).toBeFocused();
+      await check(page, "sign-in-code");
+    });
+
+    test("link landing asks before it signs in", async ({ page }) => {
+      await page.goto(`/${locale}/link?token=not-a-real-token`);
+      await expect(page).toHaveURL(new RegExp(`/${locale}/link$`));
+      await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toBeVisible();
+      await check(page, "link-invalid");
+      await page.goto(`/${locale}/link`);
+      await check(page, "link-request");
+    });
+
+    test("second factor", async ({ page }) => {
+      await page.goto(`/${locale}/second-factor?methods=passkey,totp`);
+      await check(page, "second-factor");
+    });
+
+    test("passkey enrollment", async ({ page }) => {
+      await page.goto(`/${locale}/passkeys`);
+      await check(page, "passkeys");
+    });
+
+    test("step-up dialog", async ({ page }) => {
+      await page.goto(`/${locale}/step-up`);
+      await page.getByRole("main").getByRole("button").first().click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await check(page, "step-up");
+    });
+  });
+}
