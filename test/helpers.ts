@@ -12,6 +12,7 @@ import {
   type JwtOptions,
   type OAuthOptions,
   type OidcOptions,
+  type RecoveryCodeOptions,
   type SecretHasher,
   type SendLimitOptions,
   type SignInPolicy,
@@ -102,6 +103,20 @@ export const testOidcConfig = {
   httpTimeoutSeconds: 10,
 };
 
+/** Example values for the optional recovery code section. Assumptions, like the values above. */
+export const testRecoveryCodeConfig = {
+  count: 10,
+  length: 24,
+  enrollmentTtlSeconds: 600,
+  lockout: {
+    maxFailures: 10,
+    windowSeconds: 900,
+    maxConsecutiveFailures: 100,
+    lockSeconds: 900,
+    maxLockSeconds: 86_400,
+  },
+};
+
 export const emailFirstPolicy: SignInPolicy = {
   signInMethods: ["email_otp", "passkey"],
   secondFactor: "none",
@@ -130,6 +145,7 @@ export interface SetupOptions {
   sendLimits?: SendLimitOptions;
   invitations?: InvitationOptions;
   signInLinks?: SignInLinkOptions;
+  recoveryCodes?: RecoveryCodeOptions;
   /** Give the recording mail sender a `defer` that collects tasks. */
   deferMail?: boolean;
   /** Wraps the hasher, for example to record what it digests. */
@@ -173,6 +189,7 @@ export function setup(options: SetupOptions = {}) {
     sendLimits: { perAddress: null, perAddressClient: null, ...options.sendLimits },
     ...(options.invitations ? { invitations: options.invitations } : {}),
     ...(options.signInLinks ? { signInLinks: options.signInLinks } : {}),
+    ...(options.recoveryCodes ? { recoveryCodes: options.recoveryCodes } : {}),
   });
   const authenticator = createSoftwareAuthenticator({
     origin: ORIGIN,
