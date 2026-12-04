@@ -64,13 +64,13 @@ export interface UseEmailSignIn {
    * Sends a code. The answer is the same for every address. From `idle` or `code_sent`; for
    * the address of the last code only once `cooldown` is 0.
    */
-  requestCode(email: string): Promise<void>;
+  requestCode: (email: string) => Promise<void>;
   /** Sends a new code to the same address. From `code_sent`, once `cooldown` is 0. */
-  resend(): Promise<void>;
+  resend: () => Promise<void>;
   /** Checks the code. From `code_sent`. The code is not kept in state. */
-  verifyCode(code: string): Promise<void>;
+  verifyCode: (code: string) => Promise<void>;
   /** Back to `idle`. Cancels a running action. */
-  reset(): void;
+  reset: () => void;
 }
 
 type Send = (
@@ -268,10 +268,10 @@ export interface UseLinkRequest {
    * Sends a sign-in link. The answer is the same for every address. For the address of the
    * last link only once `cooldown` is 0.
    */
-  requestLink(email: string): Promise<void>;
+  requestLink: (email: string) => Promise<void>;
   /** Sends a new link to the same address. From `link_sent`, once `cooldown` is 0. */
-  resend(): Promise<void>;
-  reset(): void;
+  resend: () => Promise<void>;
+  reset: () => void;
 }
 
 const sendLink: Send = (client, email, signal) => client.linkRequest({ email }, { signal });

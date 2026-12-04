@@ -19,9 +19,9 @@ export interface UseLinkSignIn {
   error: AuthHookError | null;
   retryAfter: number;
   /** Signs in with the link. From `valid`, after the person confirms with a button. */
-  confirm(): Promise<void>;
+  confirm: () => Promise<void>;
   /** Checks the link again, for example after a network error. Not while a limit runs. */
-  inspect(): void;
+  inspect: () => void;
 }
 
 const RETRYABLE: ReadonlySet<string> = new Set([

@@ -17,9 +17,9 @@ export interface UseSecondFactor {
   error: AuthHookError | null;
   retryAfter: number;
   /** Checks a code of the authenticator app. The code is not kept in state. */
-  verifyTotp(code: string): Promise<void>;
+  verifyTotp: (code: string) => Promise<void>;
   /** Asks the browser for a passkey of the account. */
-  verifyPasskey(): Promise<void>;
+  verifyPasskey: () => Promise<void>;
 }
 
 interface Model {
