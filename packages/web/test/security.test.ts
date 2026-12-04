@@ -66,7 +66,7 @@ async function recordedFixture(options: FixtureOptions = {}) {
 }
 
 describe("Origin check", () => {
-  it("refuses every POST route from a foreign or missing Origin, before any identkit call", async () => {
+  it("refuses a foreign or missing Origin on every POST before any identkit call", async () => {
     const { f, recorder } = await recordedFixture();
     const b = await f.signedIn(EMAIL);
     recorder.calls.length = 0;
@@ -128,7 +128,7 @@ describe("cookies", () => {
 });
 
 describe("no secret in a response", () => {
-  it("puts no session token, pending token, flow id or transaction into a body or header", async () => {
+  it("puts no session or pending token, flow id or transaction into a response", async () => {
     const { f, recorder } = await recordedFixture();
     await runEveryFlow(f);
     expect(recorder.secrets.size).toBeGreaterThan(8);
@@ -197,7 +197,7 @@ describe("administrative calls", () => {
 });
 
 describe("body size", () => {
-  it("answers 413 above the cap, with or without Content-Length, before any identkit call", async () => {
+  it("answers 413 above the cap with or without Content-Length, before identkit runs", async () => {
     const { f, recorder } = await recordedFixture({ handler: { maxBodyBytes: 1024 } });
     const big = JSON.stringify({ email: `${"a".repeat(2000)}@example.com` });
 

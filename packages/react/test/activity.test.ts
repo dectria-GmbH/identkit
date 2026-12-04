@@ -90,6 +90,30 @@ describe("a hook hidden by React Activity during an action", () => {
     expect(hook.result.current.state.status).toBe("code_sent");
   });
 
+  it("useEmailSignIn: an aborted request shows no count of an old limit", async () => {
+    let limited = false;
+    const f = await fixture({
+      handler: {
+        rateLimit: ({ route }) =>
+          limited && route === "emailVerify" ? { retryAfterSeconds: 120 } : null,
+      },
+    });
+    const page = f.page();
+    const hook = track(page, useEmailSignIn);
+    await act(() => hook.result.current.requestCode(EMAIL));
+    limited = true;
+    await act(() => hook.result.current.verifyCode(f.codeFor(EMAIL)));
+    limited = false;
+    expect(hook.result.current.retryAfter).toBe(120);
+
+    await hideDuring(page.browser.hold(AUTH_ROUTES.emailRequest), hook, () =>
+      hook.result.current.requestCode(OTHER),
+    );
+    expect(hook.result.current.state).toEqual({ status: "idle" });
+    expect(hook.result.current.error).toBeNull();
+    expect(hook.result.current.retryAfter).toBe(0);
+  });
+
   it("useEmailSignIn: verifyCode goes back to code_sent and works again", async () => {
     const f = await fixture();
     const page = f.page();

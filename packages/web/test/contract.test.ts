@@ -9,7 +9,7 @@ import type {
   StepUpGrantedResponse,
 } from "../src/index.js";
 import { DEFAULT_COOKIE_NAMES } from "../src/index.js";
-import { type Browser, fixture, type Seen } from "./fixture.js";
+import { type Browser, type Fixture, fixture, type Seen } from "./fixture.js";
 
 const COOKIES = DEFAULT_COOKIE_NAMES;
 const EMAIL = "person@example.com";
@@ -19,6 +19,27 @@ const body = <T>(seen: Seen): T => seen.body as T;
 
 function cookieNamed(seen: Seen, name: string): string | undefined {
   return seen.setCookies.find((cookie) => cookie.startsWith(`${name}=`));
+}
+
+/** Enrols TOTP for the session of `b` and gives its secret. */
+async function enrolTotp(f: Fixture, b: Browser): Promise<string> {
+  const sessionToken = b.jar.get(COOKIES.session) ?? "";
+  const started = await f.identkit.totp.startEnrolment(sessionToken);
+  if (started.status !== "ok") throw new Error(`enrolment: ${started.status}`);
+  await f.identkit.totp.confirmEnrolment(sessionToken, {
+    factorId: started.factorId,
+    code: f.totpCode(started.secret),
+  });
+  return started.secret;
+}
+
+/** Posts wrong TOTP codes until the check answers something other than invalid_code. */
+async function lockTotp(b: Browser, path: string): Promise<Seen> {
+  for (let attempt = 1; attempt < 12; attempt += 1) {
+    const answer = await b.post(path, { code: "000000" });
+    if (answer.status !== 400) return answer;
+  }
+  throw new Error(`${path} did not lock`);
 }
 
 async function sessionOf(b: Browser): Promise<SessionResponse> {
@@ -305,6 +326,20 @@ describe("second factor", () => {
     expect(b.jar.has(COOKIES.pending)).toBe(false);
   });
 
+  it("locks TOTP with a plain 429 that ends no flow and sets no cookie", async () => {
+    const f = await fixture();
+    await enrolTotp(f, await f.signedIn(EMAIL));
+    f.clock.advanceSeconds(60);
+    const b = f.browser();
+    await b.post("/email/request", { email: EMAIL });
+    await b.post("/email/verify", { code: f.codeFor(EMAIL) });
+
+    const locked = await lockTotp(b, "/second-factor/totp");
+    expect(locked.status).toBe(429);
+    expect(locked.text).toBe('{"error":"rate_limited","retryAfter":300}');
+    expect(locked.setCookies).toEqual([]);
+  });
+
   it("answers expired without a pending cookie", async () => {
     const f = await fixture();
     const options = await f.browser().post("/second-factor/passkey/options", {});
@@ -400,6 +435,18 @@ describe("step-up", () => {
     const verified = await b.post("/step-up/totp", { code: f.totpCode(started.secret) });
     expect(verified.status).toBe(200);
     expect(body<StepUpGrantedResponse>(verified).session.stepUp?.method).toBe("totp");
+  });
+
+  it("locks the step-up TOTP check with a plain 429 that sets no cookie", async () => {
+    const f = await fixture();
+    const b = await f.signedIn(EMAIL);
+    await enrolTotp(f, b);
+    f.clock.advanceSeconds(60);
+
+    const locked = await lockTotp(b, "/step-up/totp");
+    expect(locked.status).toBe(429);
+    expect(locked.text).toBe('{"error":"rate_limited","retryAfter":300}');
+    expect(locked.setCookies).toEqual([]);
   });
 
   it("answers no_session without a session cookie", async () => {

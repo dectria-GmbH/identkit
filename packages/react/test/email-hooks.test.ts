@@ -176,7 +176,7 @@ describe("useEmailSignIn", () => {
     expect(hook.result.current.retryAfter).toBe(0);
   });
 
-  it("lets a lock that ended the flow hold back neither a new code nor another address", async () => {
+  it("lets a lock that ended the flow hold back no new code and no other address", async () => {
     const f = await fixture({
       tamper: async (response, request) =>
         new URL(request.url).pathname.endsWith(AUTH_ROUTES.emailVerify)
@@ -199,6 +199,51 @@ describe("useEmailSignIn", () => {
     const sent = page.browser.requests.length;
     await act(() => hook.result.current.verifyCode(f.codeFor(OTHER)));
     expect(page.browser.requests.length).toBe(sent + 1);
+  });
+
+  it.each(["true", 1])("keeps the flow on a 429 with flowEnded %j", async (flowEnded) => {
+    const f = await fixture({
+      tamper: async (response, request) =>
+        new URL(request.url).pathname.endsWith(AUTH_ROUTES.emailVerify)
+          ? Response.json({ error: "rate_limited", retryAfter: 300, flowEnded }, { status: 429 })
+          : response,
+    });
+    const hook = track(f.page(), useEmailSignIn);
+    await act(() => hook.result.current.requestCode(EMAIL));
+    await act(() => hook.result.current.verifyCode(f.codeFor(EMAIL)));
+    expect(hook.result.current.state).toMatchObject({ status: "code_sent", email: EMAIL });
+    expect(hook.result.current.error).toEqual({
+      code: "rate_limited",
+      status: 429,
+      retryAfter: 300,
+    });
+  });
+
+  it("shows no count of an old limit while the next action runs", async () => {
+    let limited = false;
+    const f = await fixture({
+      handler: {
+        rateLimit: ({ route }) =>
+          limited && route === "emailVerify" ? { retryAfterSeconds: 120 } : null,
+      },
+    });
+    const page = f.page();
+    const hook = track(page, useEmailSignIn);
+    await act(() => hook.result.current.requestCode(EMAIL));
+    limited = true;
+    await act(() => hook.result.current.verifyCode(f.codeFor(EMAIL)));
+    limited = false;
+    expect(hook.result.current.retryAfter).toBe(120);
+
+    const held = page.browser.hold(AUTH_ROUTES.emailRequest);
+    const requesting = start(() => hook.result.current.requestCode(OTHER));
+    await held.reached;
+    expect(hook.result.current.state).toEqual({ status: "requesting", email: OTHER });
+    expect(hook.result.current.error).toBeNull();
+    expect(hook.result.current.retryAfter).toBe(0);
+    held.release();
+    await act(() => requesting);
+    expect(hook.result.current.state).toMatchObject({ status: "code_sent", email: OTHER });
   });
 
   it("keeps the flow on a host limit of the code check and holds a new code too", async () => {
