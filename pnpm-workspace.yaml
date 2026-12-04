@@ -16,9 +16,8 @@ allowBuilds:
   "@parcel/watcher": false
   "@swc/core": false
 
-# miniflare (dev only, runtime smoke test and local D1 tests) pins undici, ws and sharp versions
-# with known advisories. undici and ws move to patched releases; sharp serves only the Images
-# binding, which the tests do not use, so it is removed.
+# Newest releases that are younger than the minimum release age, used by the registry build and
+# the example app (dev only).
 minimumReleaseAgeExclude:
   - "@shadcn/registry@0.3.0"
   - lucide-react@1.87.0
@@ -26,6 +25,9 @@ minimumReleaseAgeExclude:
   - "@eloqnt/format-json@0.1.2"
   - next-intl@4.16.3
 
+# miniflare (dev only, runtime smoke test and local D1 tests) pins undici, ws and sharp versions
+# with known advisories. undici and ws move to patched releases; sharp serves only the Images
+# binding, which the tests do not use, so it is removed.
 overrides:
   miniflare>undici: 7.30.2
   miniflare>ws: 8.23.1
