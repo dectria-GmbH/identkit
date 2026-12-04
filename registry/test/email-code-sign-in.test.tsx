@@ -94,18 +94,23 @@ describe("EmailCodeSignIn", () => {
     expect(screen.getByLabelText(en.common.emailLabel)).toHaveFocus();
   });
 
-  it("holds the resend button during the cooldown and shows the countdown as a timer", () => {
-    hook.mockReturnValue(emailHook({ state: codeSent(), cooldown: 28 }));
+  it("holds the resend button during the cooldown and shows the countdown as a timer", async () => {
+    const waiting = emailHook({ state: codeSent(), cooldown: 28 });
+    hook.mockReturnValue(waiting);
     const { rerender } = render(ui());
     const resend = screen.getByRole("button", { name: en.emailCode.resend });
-    expect(resend).toBeDisabled();
+    // It stays focusable while it waits, so a pressed button keeps the focus.
+    expect(resend).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(resend);
+    expect(resend).toHaveFocus();
+    expect(waiting.resend).not.toHaveBeenCalled();
     expect(screen.getByRole("timer")).toHaveTextContent("0:28");
     hook.mockReturnValue(emailHook({ state: codeSent(), cooldown: 1 }));
     rerender(ui());
     expect(screen.getByRole("timer")).toHaveTextContent("0:01");
     hook.mockReturnValue(emailHook({ state: codeSent(), cooldown: 0 }));
     rerender(ui());
-    expect(resend).toBeEnabled();
+    expect(resend).not.toHaveAttribute("aria-disabled");
     expect(screen.queryByRole("timer")).toBeNull();
   });
 

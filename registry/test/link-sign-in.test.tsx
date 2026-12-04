@@ -77,7 +77,10 @@ describe("LinkSignIn", () => {
       }),
     );
     rerender(ui());
-    expect(screen.getByRole("button", { name: en.link.retry })).toBeDisabled();
+    expect(screen.getByRole("button", { name: en.link.retry })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   });
 
   it.each([["invalid_request"], ["not_found"], ["invalid_origin"]] as const)(
@@ -157,6 +160,38 @@ describe("LinkSignIn", () => {
     expect(alert).toHaveTextContent(en.common.rateLimited);
     expect(alert).not.toHaveTextContent("15:00");
     expect(timer).toHaveTextContent("14:59");
+  });
+
+  it("keeps the new check focused through a limit, and runs it once the limit ends", async () => {
+    const error = { code: "rate_limited", status: 429, retryAfter: 30 } as const;
+    const limited = (retryAfter: number) =>
+      linkHook({ state: { status: "idle" }, error, retryAfter });
+    const first = linkHook({ state: { status: "idle" }, error: { code: "network_error" } });
+    hook.mockReturnValue(first);
+    const { rerender } = render(ui());
+    await userEvent.click(screen.getByRole("button", { name: en.link.retry }));
+    expect(first.inspect).toHaveBeenCalledTimes(1);
+    hook.mockReturnValue(linkHook({ state: { status: "inspecting" } }));
+    rerender(ui());
+
+    const waiting = limited(30);
+    hook.mockReturnValue(waiting);
+    rerender(ui());
+    const retry = screen.getByRole("button", { name: en.link.retry });
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(retry);
+    await userEvent.keyboard("{Enter}");
+    expect(waiting.inspect).not.toHaveBeenCalled();
+
+    const ended = limited(0);
+    hook.mockReturnValue(ended);
+    rerender(ui());
+    expect(retry).toHaveFocus();
+    expect(retry).not.toHaveAttribute("aria-disabled");
+    expect(retry).toBeEnabled();
+    await userEvent.keyboard("{Enter}");
+    expect(ended.inspect).toHaveBeenCalledTimes(1);
   });
 
   it("focuses the new check again when a second check fails", async () => {

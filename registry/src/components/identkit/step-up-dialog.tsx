@@ -57,6 +57,8 @@ function StepUpForm({
   const { state, error, retryAfter, cooldown } = step;
   const id = useId();
   const busy = state.status === "requesting" || state.status === "verifying";
+  // Resend only looks disabled while it waits, so a pressed button keeps the focus.
+  const resendHeld = busy || cooldown > 0;
   const codeSent = state.status === "code_sent" || state.status === "verifying";
   // The code field of the last check: a wrong code focuses that field again.
   const [checked, setChecked] = useState<"email_otp" | "totp" | null>(null);
@@ -168,8 +170,10 @@ function StepUpForm({
         <Button
           type="button"
           variant="ghost"
-          disabled={busy || cooldown > 0}
-          onClick={() => void step.requestEmailCode()}
+          aria-disabled={resendHeld || undefined}
+          onClick={() => {
+            if (!resendHeld) void step.requestEmailCode();
+          }}
         >
           {m.resend}
         </Button>

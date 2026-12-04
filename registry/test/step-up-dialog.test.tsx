@@ -54,14 +54,18 @@ describe("StepUpDialog", () => {
     const { rerender } = render(ui());
     await userEvent.click(screen.getByRole("button", { name: en.stepUp.emailButton }));
     expect(result.requestEmailCode).toHaveBeenCalledTimes(1);
-    hook.mockReturnValue(stepUpHook({ state: SENT, cooldown: 30 }));
+    const sent = stepUpHook({ state: SENT, cooldown: 30 });
+    hook.mockReturnValue(sent);
     rerender(ui());
     expect(screen.getByText(en.stepUp.emailSent)).toBeInTheDocument();
     const field = screen.getByLabelText(en.common.codeLabel);
     expect(field).toHaveFocus();
     expect(field).toHaveAttribute("autocomplete", "one-time-code");
     expect(field).toHaveAccessibleDescription(expect.stringContaining(en.stepUp.emailSent));
-    expect(screen.getByRole("button", { name: en.stepUp.resend })).toBeDisabled();
+    const resend = screen.getByRole("button", { name: en.stepUp.resend });
+    expect(resend).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(resend);
+    expect(sent.requestEmailCode).not.toHaveBeenCalled();
     expect(screen.getByRole("timer")).toHaveTextContent("0:30");
   });
 

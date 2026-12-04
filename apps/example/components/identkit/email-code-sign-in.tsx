@@ -55,6 +55,8 @@ export function EmailCodeSignIn({
         ? "code"
         : "done";
   const busy = state.status === "requesting" || state.status === "verifying";
+  // Resend only looks disabled while it waits, so a pressed button keeps the focus.
+  const resendHeld = busy || cooldown > 0;
   // Focus follows the step; a wrong code focuses the code field again.
   const emailRef = useFocusOnChange<HTMLInputElement>(phase === "email" ? "email" : null);
   const codeRef = useFocusOnChange<HTMLInputElement>(phase === "code" ? (error ?? "code") : null);
@@ -158,8 +160,10 @@ export function EmailCodeSignIn({
               <Button
                 type="button"
                 variant="outline"
-                disabled={busy || cooldown > 0}
-                onClick={() => void resend()}
+                aria-disabled={resendHeld || undefined}
+                onClick={() => {
+                  if (!resendHeld) void resend();
+                }}
               >
                 {m.resend}
               </Button>

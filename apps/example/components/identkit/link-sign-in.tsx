@@ -82,7 +82,10 @@ export function LinkSignIn({
         : null,
   );
   // "Check again" goes away while the check runs. Each failure that brings it back focuses it.
+  // During a limit it stays focusable and only looks disabled, so the focus does not fall to the
+  // page and the button works once the countdown ends.
   const retryRef = useFocusOnChange<HTMLButtonElement>(canRetry ? error : null);
+  const retryHeld = retryAfter > 0;
 
   return (
     <Card className={className}>
@@ -112,8 +115,10 @@ export function LinkSignIn({
             ref={retryRef}
             type="button"
             variant="outline"
-            disabled={retryAfter > 0}
-            onClick={() => inspect()}
+            aria-disabled={retryHeld || undefined}
+            onClick={() => {
+              if (!retryHeld) inspect();
+            }}
           >
             {m.retry}
           </Button>
