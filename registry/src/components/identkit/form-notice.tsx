@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { cn } from "cn";
-import { formatCountdown, type IdentkitMessages } from "@/lib/identkit/messages";
+import { format, formatCountdown, type IdentkitMessages } from "@/lib/identkit/messages";
 import type { Notice } from "@/lib/identkit/notice";
 
 /**
@@ -43,28 +43,35 @@ interface ErrorNoticeProps {
 
 /**
  * An assertive live region for errors. A rate limit shows one generic text and a countdown,
- * never which limit fired. Once the countdown ends, the notice goes away.
+ * never which limit fired. The alert also holds the starting wait once, for screen readers,
+ * because the ticking timer stays silent. Once the countdown ends, the notice goes away.
  */
 export function ErrorNotice({ notice, retryAfter, common }: ErrorNoticeProps) {
-  const limit = notice?.kind === "limit";
+  // The wait the handler named when the limit fired: it does not tick.
+  const start = notice?.kind === "limit" ? notice.seconds : null;
+  const waiting = start !== null && retryAfter > 0;
   const text =
     notice === null
       ? null
       : notice.kind === "text"
         ? notice.text
-        : !notice.until
+        : notice.seconds === null
           ? common.rateLimitedLater
-          : retryAfter > 0
+          : waiting
             ? common.rateLimited
             : null;
   return (
     <div className="grid gap-1">
       <p role="alert" className="text-sm text-destructive empty:sr-only">
         {text}
+        {waiting ? (
+          <span className="sr-only">
+            {" "}
+            {format(common.retryIn, { time: formatCountdown(start) })}
+          </span>
+        ) : null}
       </p>
-      {limit && notice.until && retryAfter > 0 ? (
-        <Countdown template={common.retryIn} seconds={retryAfter} />
-      ) : null}
+      {waiting ? <Countdown template={common.retryIn} seconds={retryAfter} /> : null}
     </div>
   );
 }

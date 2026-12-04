@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, type ReactNode } from "react";
-import { useLinkSignIn, type LinkSignInState } from "@identkit/react";
+import { retryableLinkErrors, useLinkSignIn, type LinkSignInState } from "@identkit/react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ErrorNotice, StatusText } from "@/components/identkit/form-notice";
@@ -12,17 +12,6 @@ import { useFocusOnChange } from "@/lib/identkit/use-focus-on-change";
 type SignedIn = Extract<LinkSignInState, { status: "signed_in" }>;
 type SecondFactor = Extract<LinkSignInState, { status: "second_factor_required" }>;
 type Unavailable = Extract<LinkSignInState, { status: "second_factor_unavailable" }>;
-
-/**
- * Failures of the link check that can pass on a second try: the retryable codes of
- * `useLinkSignIn` without `aborted`, which the hook never leaves in `error` after a check.
- */
-const PASSING: ReadonlySet<string> = new Set([
-  "network_error",
-  "internal_error",
-  "unexpected_response",
-  "rate_limited",
-]);
 
 export interface LinkSignInProps {
   /**
@@ -81,15 +70,25 @@ export function LinkSignIn({
         : noticeFor(error, common, { invalid_link: m.invalid });
   // A failed check offers a second try if the reason can pass, and a new link otherwise.
   const checkFailed = state.status === "idle" && error !== null && typeof token === "string";
-  const canRetry = checkFailed && PASSING.has(error.code);
+  const canRetry = checkFailed && retryableLinkErrors.has(error.code);
   const offerNewLink = state.status === "invalid" || (checkFailed && !canRetry);
   const pending = state.status === "valid" || state.status === "redeeming" ? state : null;
+  // A final answer removes the focused button, so focus moves to the heading above its text.
+  const headingRef = useFocusOnChange<HTMLHeadingElement>(
+    state.status === "invalid" || state.status === "second_factor_unavailable"
+      ? state.status
+      : checkFailed && !canRetry
+        ? error
+        : null,
+  );
 
   return (
     <Card className={className}>
       <CardHeader>
         <CardTitle>
-          <h2>{m.title}</h2>
+          <h2 ref={headingRef} tabIndex={-1} className="outline-none">
+            {m.title}
+          </h2>
         </CardTitle>
       </CardHeader>
       <CardContent className="grid gap-4">

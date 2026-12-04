@@ -61,7 +61,10 @@ locale of your i18n library, for example `useLocale()` of next-intl.
   `common.secondFactorUnavailable`.
 - `LinkSignIn`: `token` from `useLinkToken()`, which reads `?token=` once and removes it from the
   address bar. `requestNewLink` is the link or button for an expired link. If the check fails
-  on the network or a limit, the screen offers to check the link again.
+  on the network or a limit, the screen offers to check the link again. Serve the link page
+  with the header `Referrer-Policy: no-referrer`, and link to it with its final path, so that no
+  redirect carries the token. Start no analytics or other third-party script on that page
+  before `useLinkToken()` removed the token from the address bar.
 - `PasskeySignIn`: put it on the same page as `EmailCodeSignIn`. Its autofill listens on the
   e-mail field (`autocomplete="username webauthn"`).
 - `SecondFactor`: `methods` from the `second_factor_required` answer. After an OpenID Connect

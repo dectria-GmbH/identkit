@@ -67,6 +67,12 @@ describe("EmailCodeSignIn", () => {
     rerender(ui());
     const field = screen.getByLabelText(en.common.codeLabel);
     expect(field).toHaveFocus();
+    // The description also names the error region, which is empty here.
+    expect(field).toHaveAccessibleDescription(
+      expect.stringContaining(
+        `${en.emailCode.codeSent.replace("{email}", "person@example.com")} ${en.emailCode.codeHint}`,
+      ),
+    );
 
     field.blur();
     hook.mockReturnValue(

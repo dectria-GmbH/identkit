@@ -143,7 +143,9 @@ function StepUpForm({
     // The last method, "email_otp": a button, then the code form once the code went out.
     return codeSent ? (
       <div key={method} className="grid gap-2">
-        <p className="text-sm">{m.emailSent}</p>
+        <p id={`${id}-email-sent`} className="text-sm">
+          {m.emailSent}
+        </p>
         <form className="grid gap-2" onSubmit={submitEmailCode} aria-busy={busy}>
           <Label htmlFor={`${id}-email-code`}>{common.codeLabel}</Label>
           <Input
@@ -157,7 +159,7 @@ function StepUpForm({
             spellCheck={false}
             onFocus={(event) => event.currentTarget.select()}
             aria-invalid={checked === "email_otp" && codeError !== null ? true : undefined}
-            aria-describedby={`${id}-error`}
+            aria-describedby={`${id}-email-sent ${id}-error`}
           />
           <Button type="submit" disabled={busy}>
             {m.emailCodeSubmit}

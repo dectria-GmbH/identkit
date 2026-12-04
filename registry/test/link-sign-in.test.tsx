@@ -147,9 +147,33 @@ describe("LinkSignIn", () => {
       }),
     );
     render(ui());
-    expect(screen.getByRole("alert")).toHaveTextContent(en.common.rateLimited);
-    expect(screen.getByRole("timer")).toHaveTextContent("14:59");
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(en.common.rateLimited);
+    // The alert names the starting wait once; the timer ticks outside it, without a live region.
+    expect(alert).toHaveTextContent("You can try again in 15:00.");
+    const timer = screen.getByRole("timer");
+    expect(timer).toHaveTextContent("14:59");
+    expect(alert).not.toContainElement(timer);
+    expect(timer).not.toHaveAttribute("aria-live");
     expect(screen.getByRole("button", { name: en.link.confirm })).toBeEnabled();
+  });
+
+  it.each([
+    ["a used link", linkHook({ state: { status: "invalid" } })],
+    [
+      "an account that cannot finish here",
+      linkHook({ state: { status: "second_factor_unavailable", reason: "method_not_allowed" } }),
+    ],
+    [
+      "a check that cannot pass",
+      linkHook({ state: { status: "idle" }, error: { code: "invalid_request", status: 400 } }),
+    ],
+  ])("moves focus from the removed button to the heading after %s", (_, after) => {
+    hook.mockReturnValue(linkHook({ state: VALID }));
+    const { rerender } = render(ui());
+    hook.mockReturnValue(after);
+    rerender(ui());
+    expect(screen.getByRole("heading", { name: en.link.title })).toHaveFocus();
   });
 
   it("calls onSignedIn after the confirmed sign-in", () => {

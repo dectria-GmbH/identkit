@@ -3,6 +3,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { StepUpDialog } from "@/components/identkit/step-up-dialog";
+import { de } from "@/lib/identkit/messages/de";
 import { en } from "@/lib/identkit/messages/en";
 import { expectNoAxeViolations } from "./axe";
 import { SESSION, stepUpHook } from "./hooks";
@@ -59,6 +60,7 @@ describe("StepUpDialog", () => {
     const field = screen.getByLabelText(en.common.codeLabel);
     expect(field).toHaveFocus();
     expect(field).toHaveAttribute("autocomplete", "one-time-code");
+    expect(field).toHaveAccessibleDescription(expect.stringContaining(en.stepUp.emailSent));
     expect(screen.getByRole("button", { name: en.stepUp.resend })).toBeDisabled();
     expect(screen.getByRole("timer")).toHaveTextContent("0:30");
   });
@@ -69,13 +71,26 @@ describe("StepUpDialog", () => {
     const { rerender } = render(ui());
     const totp = screen.getByLabelText(en.stepUp.totpLabel);
     await userEvent.type(totp, "000 000");
-    await userEvent.click(screen.getAllByRole("button", { name: en.stepUp.totpSubmit })[0]!);
+    await userEvent.click(screen.getByRole("button", { name: en.stepUp.totpSubmit }));
     expect(result.verifyTotp).toHaveBeenCalledWith("000000");
     totp.blur();
     hook.mockReturnValue(stepUpHook({ state: SENT, error: { code: "invalid_code", status: 400 } }));
     rerender(ui());
     expect(totp).toHaveFocus();
     expect(screen.getByRole("alert")).toHaveTextContent(en.stepUp.wrongCode);
+  });
+
+  it("gives each code form a submit button with its own name", () => {
+    hook.mockReturnValue(stepUpHook({ state: SENT }));
+    render(ui());
+    const names = screen
+      .getAllByRole("button")
+      .filter((button) => button.getAttribute("type") === "submit")
+      .map((button) => button.textContent);
+    expect(names).toEqual([en.stepUp.totpSubmit, en.stepUp.emailCodeSubmit]);
+    for (const messages of [de, en]) {
+      expect(messages.stepUp.totpSubmit).not.toBe(messages.stepUp.emailCodeSubmit);
+    }
   });
 
   it("shows one passkey text for every passkey failure", () => {

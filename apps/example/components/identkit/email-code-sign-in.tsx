@@ -125,8 +125,12 @@ export function EmailCodeSignIn({
         {phase === "code" && (state.status === "code_sent" || state.status === "verifying") ? (
           <>
             <div className="grid gap-1">
-              <p className="text-sm">{format(m.codeSent, { email: state.email })}</p>
-              <p className="text-sm text-muted-foreground">{m.codeHint}</p>
+              <p id={`${id}-sent`} className="text-sm">
+                {format(m.codeSent, { email: state.email })}
+              </p>
+              <p id={`${id}-hint`} className="text-sm text-muted-foreground">
+                {m.codeHint}
+              </p>
             </div>
             <form className="grid gap-4" onSubmit={submitCode} aria-busy={busy}>
               <div className="grid gap-2">
@@ -143,7 +147,7 @@ export function EmailCodeSignIn({
                   spellCheck={false}
                   onFocus={(event) => event.currentTarget.select()}
                   aria-invalid={error?.code === "invalid_code" ? true : undefined}
-                  aria-describedby={`${id}-error`}
+                  aria-describedby={`${id}-sent ${id}-hint ${id}-error`}
                 />
               </div>
               <Button type="submit" disabled={busy}>

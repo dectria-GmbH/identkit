@@ -4,11 +4,12 @@ import type { IdentkitMessages } from "@/lib/identkit/messages";
 /**
  * What a screen shows for the error of its hook:
  * - `limit`: a rate limit. The screen shows the generic limit text and a countdown, never which
- *   limit fired. `until` is false if the handler named no end.
+ *   limit fired. `seconds` is the wait the handler named, or null if it named no end.
  * - `text`: one sentence.
  * - null: nothing to show, for example after an aborted request.
  */
-export type Notice = { kind: "limit"; until: boolean } | { kind: "text"; text: string } | null;
+export type Notice =
+  { kind: "limit"; seconds: number | null } | { kind: "text"; text: string } | null;
 
 /** Texts that a screen sets for single error codes. Every other code gets a common text. */
 export type ErrorTexts = Partial<Record<AuthHookError["code"], string>>;
@@ -25,7 +26,7 @@ export function noticeFor(
   fallback?: string,
 ): Notice {
   if (error === null || error.code === "aborted") return null;
-  if (error.code === "rate_limited") return { kind: "limit", until: error.retryAfter !== null };
+  if (error.code === "rate_limited") return { kind: "limit", seconds: error.retryAfter };
   const own = texts[error.code];
   if (own !== undefined) return { kind: "text", text: own };
   if (fallback !== undefined) return { kind: "text", text: fallback };
