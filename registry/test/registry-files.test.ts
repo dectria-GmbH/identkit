@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -37,6 +37,11 @@ describe("registry.json", () => {
 });
 
 describe("built items", () => {
+  it("holds one file per item, plus registry.json, and no orphan", () => {
+    const expected = [...source.items.map((item) => `${item.name}.json`), "registry.json"];
+    expect(readdirSync(join(REGISTRY, "r")).sort()).toEqual(expected.sort());
+  });
+
   it.each(source.items.map((item) => [item.name] as const))(
     "%s is built and matches its sources",
     (name) => {
