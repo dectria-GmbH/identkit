@@ -68,10 +68,9 @@ describe("EmailCodeSignIn", () => {
     const field = screen.getByLabelText(en.common.codeLabel);
     expect(field).toHaveFocus();
     // The description also names the error region, which is empty here.
+    const sent = en.emailCode.codeSent.replace("{email}", "person@example.com");
     expect(field).toHaveAccessibleDescription(
-      expect.stringContaining(
-        `${en.emailCode.codeSent.replace("{email}", "person@example.com")} ${en.emailCode.codeHint}`,
-      ),
+      expect.stringContaining(`${sent} ${en.emailCode.codeHint}`),
     );
 
     field.blur();
@@ -123,6 +122,20 @@ describe("EmailCodeSignIn", () => {
     rerender(ui());
     expect(screen.getByRole("alert")).toBeEmptyDOMElement();
     expect(screen.queryByRole("timer")).toBeNull();
+  });
+
+  it("names one wait in the code field's description once the countdown ticks", () => {
+    const error = { code: "rate_limited", status: 429, retryAfter: 900 } as const;
+    hook.mockReturnValue(emailHook({ state: codeSent(), error, retryAfter: 900 }));
+    const { rerender } = render(ui());
+    hook.mockReturnValue(emailHook({ state: codeSent(), error, retryAfter: 899 }));
+    rerender(ui());
+    const description = screen.getByLabelText(en.common.codeLabel).getAttribute("aria-describedby");
+    const text = (description ?? "")
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent ?? "")
+      .join(" ");
+    expect(text.match(/\d+:\d\d/g)).toEqual(["14:59"]);
   });
 
   it("shows a rate limit without an end as a text without a countdown", () => {

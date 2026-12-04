@@ -43,13 +43,16 @@ interface ErrorNoticeProps {
 
 /**
  * An assertive live region for errors. A rate limit shows one generic text and a countdown,
- * never which limit fired. The alert also holds the starting wait once, for screen readers,
- * because the ticking timer stays silent. Once the countdown ends, the notice goes away.
+ * never which limit fired. Until the first tick, the alert also holds the starting wait, so a
+ * screen reader announces it once: the ticking timer stays silent. The text then goes, and a
+ * field that names the region in `aria-describedby` reads only the timer. Removing text from
+ * the alert is not announced. Once the countdown ends, the notice goes away.
  */
 export function ErrorNotice({ notice, retryAfter, common }: ErrorNoticeProps) {
   // The wait the handler named when the limit fired: it does not tick.
   const start = notice?.kind === "limit" ? notice.seconds : null;
   const waiting = start !== null && retryAfter > 0;
+  const firstSecond = start !== null && retryAfter >= Math.ceil(start);
   const text =
     notice === null
       ? null
@@ -64,7 +67,7 @@ export function ErrorNotice({ notice, retryAfter, common }: ErrorNoticeProps) {
     <div className="grid gap-1">
       <p role="alert" className="text-sm text-destructive empty:sr-only">
         {text}
-        {waiting ? (
+        {waiting && firstSecond ? (
           <span className="sr-only">
             {" "}
             {format(common.retryIn, { time: formatCountdown(start) })}

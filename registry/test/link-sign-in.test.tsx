@@ -139,23 +139,37 @@ describe("LinkSignIn", () => {
   });
 
   it("keeps the button after a limit and shows the countdown", () => {
-    hook.mockReturnValue(
-      linkHook({
-        state: VALID,
-        error: { code: "rate_limited", status: 429, retryAfter: 900 },
-        retryAfter: 899,
-      }),
-    );
-    render(ui());
+    const error = { code: "rate_limited", status: 429, retryAfter: 900 } as const;
+    hook.mockReturnValue(linkHook({ state: VALID, error, retryAfter: 900 }));
+    const { rerender } = render(ui());
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent(en.common.rateLimited);
-    // The alert names the starting wait once; the timer ticks outside it, without a live region.
+    // The alert names the starting wait until the first tick; the timer ticks outside it,
+    // without a live region.
     expect(alert).toHaveTextContent("You can try again in 15:00.");
     const timer = screen.getByRole("timer");
-    expect(timer).toHaveTextContent("14:59");
     expect(alert).not.toContainElement(timer);
     expect(timer).not.toHaveAttribute("aria-live");
     expect(screen.getByRole("button", { name: en.link.confirm })).toBeEnabled();
+
+    hook.mockReturnValue(linkHook({ state: VALID, error, retryAfter: 899 }));
+    rerender(ui());
+    expect(alert).toHaveTextContent(en.common.rateLimited);
+    expect(alert).not.toHaveTextContent("15:00");
+    expect(timer).toHaveTextContent("14:59");
+  });
+
+  it("focuses the new check again when a second check fails", async () => {
+    const failed = () => linkHook({ state: { status: "idle" }, error: { code: "network_error" } });
+    hook.mockReturnValue(failed());
+    const { rerender } = render(ui());
+    await userEvent.click(screen.getByRole("button", { name: en.link.retry }));
+    hook.mockReturnValue(linkHook({ state: { status: "inspecting" } }));
+    rerender(ui());
+    expect(screen.queryByRole("button", { name: en.link.retry })).toBeNull();
+    hook.mockReturnValue(failed());
+    rerender(ui());
+    expect(screen.getByRole("button", { name: en.link.retry })).toHaveFocus();
   });
 
   it.each([
