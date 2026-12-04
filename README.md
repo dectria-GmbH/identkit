@@ -12,6 +12,10 @@ verification port and storage. See "Not built" for what comes later.
 identkit is a library, not a server. The core has no HTTP framework dependency: you call it from
 your own routes and set cookies yourself.
 
+For a ready Fetch handler with the cookies and the browser routes of the sign-in flows, see
+[`@identkit/web`](packages/web/README.md) in this repository. For headless React hooks and a
+typed browser client for those routes, see [`@identkit/react`](packages/react/README.md).
+
 ## Install
 
 ```sh
@@ -3070,6 +3074,7 @@ networks. It breaks configuration, results, the store contract and the audit typ
 ```sh
 pnpm install
 pnpm check          # typecheck, lint, format check, tests, build
+pnpm check:packages # build, typecheck, lint, tests of the packages under packages/
 ```
 
 The PostgreSQL tests run only with a throwaway database. Each run creates and drops its own

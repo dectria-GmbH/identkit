@@ -59,6 +59,46 @@ jobs:
       # Runs the built entries in workerd without nodejs_compat (a few seconds).
       - run: pnpm check:workerd
 
+  packages:
+    # The packages under packages/ (today @identkit/web) against the identkit of this commit.
+    # Turborepo skips a task whose hashed inputs did not change since a cached run, so a change
+    # to the core alone still runs every package test that depends on it.
+    name: packages (node ${{ matrix.node }})
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [24, 26]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TURBO_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      # .turbo/cache is Turborepo's default local cache directory. A cache entry never changes
+      # once saved, so a key per commit would save a new copy of the whole directory on every
+      # run and push older caches out of the repository's quota. The key changes with the branch
+      # and the lockfile only. A branch starts from the newest cache of its own branch, then of
+      # main. A run that hits its exact key saves nothing, so entries that Turborepo adds later
+      # on the same lockfile are not kept; the next lockfile change saves them.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-node${{ matrix.node }}-${{ github.ref_name }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            turbo-node${{ matrix.node }}-${{ github.ref_name }}-
+            turbo-node${{ matrix.node }}-main-
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check:packages
+      # Runs the built handler in workerd without nodejs_compat (a few seconds).
+      - run: pnpm check:workerd:web
+
   style:
     # Warn mode: annotations on added lines over 100 characters and on review ids in test names
     # and comments. The script always exits 0, and the step may not fail the build either.
@@ -133,4 +173,4 @@ jobs:
         with:
           persist-credentials: false
       - run: pipx install semgrep==1.187.0
-      - run: semgrep scan --error --metrics=off --config p/typescript --config p/nodejs --config p/secrets src
+      - run: semgrep scan --error --metrics=off --config p/typescript --config p/nodejs --config p/secrets src packages/*/src

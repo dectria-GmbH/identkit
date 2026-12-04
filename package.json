@@ -59,7 +59,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "oxlint --type-aware --deny-warnings",
+    "lint": "oxlint --type-aware --deny-warnings src test scripts vitest.config.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run --maxWorkers=2",
@@ -67,10 +67,12 @@
     "test:d1": "vitest run --maxWorkers=2 test/d1",
     "check:runtime": "node scripts/check-runtime-imports.mjs",
     "check:workerd": "node scripts/check-workerd.mjs",
+    "check:workerd:web": "node scripts/check-workerd-web.mjs",
     "warn:style": "node scripts/warn-style.mjs",
     "generate:d1-migrations": "node scripts/generate-d1-migrations.mjs",
     "prepublishOnly": "pnpm build",
-    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm build && pnpm check:runtime && pnpm check:workerd"
+    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm build && pnpm check:runtime && pnpm check:workerd",
+    "check:packages": "turbo run build typecheck lint test --filter='./packages/*'"
   },
   "peerDependencies": {
     "kysely": ">=0.29.0 <0.30.0"
@@ -95,6 +97,7 @@
     "pg": "8.23.1",
     "prettier": "3.10.1",
     "rolldown": "1.3.4",
+    "turbo": "2.11.13",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   }
