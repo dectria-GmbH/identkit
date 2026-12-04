@@ -132,7 +132,7 @@ export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskey
             : {
                 state: { status: "idle" },
                 error: result.error,
-                limitedUntil: limitedUntil(result.error, client.now) ?? m.limitedUntil,
+                limitedUntil: limitedUntil(result.error, client.now),
               },
       );
     },
@@ -297,11 +297,11 @@ export function usePasskeyEnrollment(options: PasskeyEnrollmentOptions = {}): Us
         const grant = tokenRef.current === undefined ? {} : { enrollmentToken: tokenRef.current };
         const fail = (error: AuthHookError) => {
           limit(REGISTER, error);
-          setModel((m) => ({
+          setModel({
             state: { status: "idle" },
             error,
-            limitedUntil: limitedUntil(error, client.now) ?? m.limitedUntil,
-          }));
+            limitedUntil: limitedUntil(error, client.now),
+          });
         };
         step.enter({ status: "waiting" });
         const started = await client.passkeyRegisterOptions(grant, { signal });

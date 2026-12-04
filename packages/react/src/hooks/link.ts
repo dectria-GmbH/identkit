@@ -1,7 +1,7 @@
 import type { SignInResponse } from "@identkit/web/contract";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuthClient } from "../context.js";
-import { limitedUntil, useSecondsUntil, useTask } from "../task.js";
+import { heldLimit, limitedUntil, useSecondsUntil, useTask } from "../task.js";
 import type { AuthHookError } from "../types.js";
 
 export type LinkSignInState =
@@ -75,35 +75,52 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
     error: null,
     limitedUntil: null,
   });
-  const { run, limit, refuse, heldFor } = useTask(client.now, setModel);
+  const { run, limit, heldFor } = useTask(client.now, setModel);
   const retryAfter = useSecondsUntil(model.limitedUntil, client.now);
   const current = token !== null && model.key === inspectKey;
 
+  /** Shows the limit on the check as the result of the check `key`, so it never waits. */
+  const showHeld = useCallback(
+    (key: object, left: number) => {
+      setModel({
+        key,
+        confirmed: false,
+        state: { status: "idle" },
+        ...heldLimit(left, client.now),
+      });
+    },
+    [client],
+  );
+
   useEffect(() => {
-    // A hide and show by React Activity runs this again: a held check must not go out.
-    if (token === null || bound.current || heldFor(INSPECT) > 0) return undefined;
+    if (token === null || bound.current) return undefined;
     const key = inspectKey;
     const controller = new AbortController();
     const { signal } = controller;
-    void client.linkInspect({ token }, { signal }).then((result) => {
+    // A new token or a hide and show by React Activity runs this again. A held check does not
+    // go out: the hook answers it with the limit, on the same path as an answer.
+    const left = heldFor(INSPECT);
+    const check = left > 0 ? Promise.resolve(null) : client.linkInspect({ token }, { signal });
+    void check.then((result) => {
       // A hide and show by React Activity starts this check again while confirm() runs: its
       // late answer must not replace the result of confirm().
       if (signal.aborted || bound.current) return;
+      if (result === null) return showHeld(key, left);
       if (!result.ok) limit(INSPECT, result.error);
       setModel((m) =>
         result.ok
-          ? { ...m, key, state: result.data, error: null }
+          ? { ...m, key, state: result.data, error: null, limitedUntil: null }
           : {
               key,
               confirmed: false,
               state: { status: "idle" },
               error: result.error,
-              limitedUntil: limitedUntil(result.error, client.now) ?? m.limitedUntil,
+              limitedUntil: limitedUntil(result.error, client.now),
             },
       );
     });
     return () => controller.abort();
-  }, [client, token, inspectKey, limit, heldFor]);
+  }, [client, token, inspectKey, limit, heldFor, showHeld]);
 
   const state: LinkSignInState = model.confirmed
     ? model.state
@@ -115,8 +132,11 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
   const error = model.confirmed || current ? model.error : null;
 
   const inspect = useCallback(() => {
-    if (!bound.current && !refuse(INSPECT)) setInspectRun((count) => count + 1);
-  }, [refuse]);
+    if (bound.current) return;
+    const left = heldFor(INSPECT);
+    if (left > 0) showHeld(inspectKey, left);
+    else setInspectRun((count) => count + 1);
+  }, [heldFor, showHeld, inspectKey]);
 
   const confirm = useCallback(async () => {
     if (model.state.status !== "valid" || !(model.confirmed || current)) return;
@@ -132,6 +152,7 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
           confirmed: true,
           state: { status: "redeeming", ...link },
           error: null,
+          limitedUntil: null,
         }));
         const result = await client.linkRedeem({ token: linkToken }, { signal });
         if (signal.aborted) {
@@ -155,7 +176,7 @@ export function useLinkSignIn(token: string | null): UseLinkSignIn {
           ...m,
           state: retry ? { status: "valid", ...link } : { status: "invalid" },
           error: failure,
-          limitedUntil: limitedUntil(failure, client.now) ?? m.limitedUntil,
+          limitedUntil: limitedUntil(failure, client.now),
         }));
       },
       { hold: REDEEM },

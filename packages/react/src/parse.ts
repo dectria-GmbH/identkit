@@ -311,6 +311,11 @@ export function readErrorCode(json: unknown): AuthErrorCode | null {
   return isRecord(json) ? oneOf(json.error, ERROR_CODES) : null;
 }
 
+/** True if a `rate_limited` body says that the lock ended the flow of a code check. */
+export function readFlowEnded(json: unknown): boolean {
+  return isRecord(json) && json.flowEnded === true;
+}
+
 /** Seconds from the body, else from the `Retry-After` header, else null. */
 export function readRetryAfter(json: unknown, header: string | null): number | null {
   const fromBody = isRecord(json) ? readNumber(json.retryAfter) : undefined;

@@ -1,7 +1,7 @@
 import type { SessionInfo, StepUpGrantedResponse } from "@identkit/web/contract";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useAuthClient } from "../context.js";
-import { limitedUntil, steps, useSecondsUntil, useTask } from "../task.js";
+import { endsFlow, limitedUntil, steps, useSecondsUntil, useTask } from "../task.js";
 import type { AuthHookError, AuthResult } from "../types.js";
 import { getAssertion } from "../webauthn.js";
 
@@ -45,13 +45,6 @@ const HOLD = {
   totp: "stepUpTotp",
 } as const;
 
-/** Errors after which the e-mail flow has no cookie any more, or no session to confirm. */
-const FLOW_GONE: ReadonlySet<AuthHookError["code"]> = new Set([
-  "expired",
-  "rate_limited",
-  "no_session",
-]);
-
 /**
  * Confirms the person again before a sensitive operation. A `step_up_required` error of
  * another call is the cue to show it.
@@ -60,6 +53,8 @@ export function useStepUp(): UseStepUp {
   const client = useAuthClient();
   const [model, setModel] = useState<Model>({ state: IDLE, error: null, limitedUntil: null });
   const { run, cancel, limit, release, heldUntil } = useTask(client.now, setModel);
+  // True while the hold on the code check comes from a lock with `flowEnded`.
+  const flowLocked = useRef(false);
   const retryAfter = useSecondsUntil(model.limitedUntil, client.now);
   const sent = model.state.status === "code_sent" ? model.state : null;
   const resendAt = sent === null ? null : client.clientTime(sent.resendAfter);
@@ -74,11 +69,10 @@ export function useStepUp(): UseStepUp {
   const fail = useCallback(
     (error: AuthHookError, back: StepUpState, hold: string) => {
       limit(hold, error);
-      setModel((m) => ({
-        state: back,
-        error,
-        limitedUntil: limitedUntil(error, client.now) ?? m.limitedUntil,
-      }));
+      if (hold === HOLD.emailVerify && error.code === "rate_limited") {
+        flowLocked.current = error.flowEnded === true;
+      }
+      setModel({ state: back, error, limitedUntil: limitedUntil(error, client.now) });
     },
     [client, limit],
   );
@@ -104,8 +98,12 @@ export function useStepUp(): UseStepUp {
         const result = await client.stepUpEmailRequest({ signal });
         if (signal.aborted) return;
         if (result.ok) {
-          // A new code starts a new flow: a lock on the old code does not hold it.
-          release(HOLD.emailVerify);
+          // A new code starts a new flow: a lock that ended the old flow does not hold it. A
+          // host limit holds the route, so it stays.
+          if (flowLocked.current) {
+            flowLocked.current = false;
+            release(HOLD.emailVerify);
+          }
           const { expiresAt, resendAfter } = result.data;
           setModel({
             state: { status: "code_sent", expiresAt, resendAfter },
@@ -130,8 +128,9 @@ export function useStepUp(): UseStepUp {
           step.enter({ status: "verifying", method: "email_otp" });
           const result = await client.stepUpEmailVerify({ code }, { signal });
           if (signal.aborted) return;
-          // A wrong code or a failed request keeps the flow: the same code can work again.
-          const gone = !result.ok && FLOW_GONE.has(result.error.code);
+          // A wrong code, a host limit or a failed request keeps the flow: the same code can
+          // work again. An ended flow or a lost session starts again.
+          const gone = !result.ok && (result.error.code === "no_session" || endsFlow(result.error));
           finish(result, gone ? IDLE : state, HOLD.emailVerify);
         },
         { undo: step.undo, hold: HOLD.emailVerify },

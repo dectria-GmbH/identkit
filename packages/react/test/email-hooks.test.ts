@@ -128,9 +128,10 @@ describe("useEmailSignIn", () => {
     await act(() => hook.result.current.verifyCode(right === "000000" ? "111111" : "000000"));
     expect(page.browser.requests.length).toBe(sent + 1);
     expect(hook.result.current.error?.code).toBe("invalid_code");
+    // The count belongs to the limit in `error`, which the new error replaced.
+    expect(hook.result.current.retryAfter).toBe(0);
 
     f.clock.advanceSeconds(100);
-    await waitFor(() => expect(hook.result.current.retryAfter).toBe(200), { timeout: 3000 });
     await act(() => hook.result.current.requestCode(THIRD));
     expect(page.browser.requests.length).toBe(sent + 2);
     expect(hook.result.current.state).toMatchObject({ status: "code_sent", email: THIRD });
@@ -147,11 +148,42 @@ describe("useEmailSignIn", () => {
     expect(hook.result.current.state).toMatchObject({ status: "code_sent", email: OTHER });
   });
 
-  it("lets a locked code check hold back neither a new code nor another address", async () => {
+  it("counts down no limit after a later call fails for another reason", async () => {
+    let limited = false;
+    let failing = false;
+    const f = await fixture({
+      handler: {
+        rateLimit: ({ route }) =>
+          limited && route === "emailRequest" ? { retryAfterSeconds: 60 } : null,
+      },
+      tamper: async (response, request) => {
+        if (!failing || !new URL(request.url).pathname.endsWith(AUTH_ROUTES.emailRequest)) {
+          return response;
+        }
+        await response.body?.cancel();
+        return Response.json({ error: "internal_error" }, { status: 500 });
+      },
+    });
+    const hook = track(f.page(), useEmailSignIn);
+    limited = true;
+    await act(() => hook.result.current.requestCode(EMAIL));
+    limited = false;
+    expect(hook.result.current.retryAfter).toBe(60);
+
+    failing = true;
+    await act(() => hook.result.current.requestCode(OTHER));
+    expect(hook.result.current.error).toEqual({ code: "internal_error", status: 500 });
+    expect(hook.result.current.retryAfter).toBe(0);
+  });
+
+  it("lets a lock that ended the flow hold back neither a new code nor another address", async () => {
     const f = await fixture({
       tamper: async (response, request) =>
         new URL(request.url).pathname.endsWith(AUTH_ROUTES.emailVerify)
-          ? Response.json({ error: "rate_limited", retryAfter: 900 }, { status: 429 })
+          ? Response.json(
+              { error: "rate_limited", retryAfter: 900, flowEnded: true },
+              { status: 429 },
+            )
           : response,
     });
     const page = f.page();
@@ -167,6 +199,44 @@ describe("useEmailSignIn", () => {
     const sent = page.browser.requests.length;
     await act(() => hook.result.current.verifyCode(f.codeFor(OTHER)));
     expect(page.browser.requests.length).toBe(sent + 1);
+  });
+
+  it("keeps the flow on a host limit of the code check and holds a new code too", async () => {
+    let limited = false;
+    const f = await fixture({
+      handler: {
+        rateLimit: ({ route }) =>
+          limited && route === "emailVerify" ? { retryAfterSeconds: 120 } : null,
+      },
+    });
+    const page = f.page();
+    const hook = track(page, useEmailSignIn);
+    await act(() => hook.result.current.requestCode(EMAIL));
+    limited = true;
+    await act(() => hook.result.current.verifyCode(f.codeFor(EMAIL)));
+    limited = false;
+    expect(hook.result.current.state).toMatchObject({ status: "code_sent", email: EMAIL });
+    expect(hook.result.current.error).toEqual({
+      code: "rate_limited",
+      status: 429,
+      retryAfter: 120,
+    });
+
+    f.clock.advanceSeconds(31);
+    // Renders the cooldown of the new clock time, so the new code goes out.
+    act(() => hook.rerender());
+    await act(() => hook.result.current.requestCode(EMAIL));
+    expect(f.mail.sent).toHaveLength(2);
+    expect(hook.result.current.state.status).toBe("code_sent");
+    const sent = page.browser.requests.length;
+    await act(() => hook.result.current.verifyCode(f.codeFor(EMAIL)));
+    expect(page.browser.requests.length).toBe(sent);
+    expect(hook.result.current.state.status).toBe("code_sent");
+    expect(hook.result.current.error).toMatchObject({ code: "rate_limited", retryAfter: 89 });
+
+    f.clock.advanceSeconds(89);
+    await act(() => hook.result.current.verifyCode(f.codeFor(EMAIL)));
+    expect(hook.result.current.state.status).toBe("signed_in");
   });
 
   it("checks a new code after five wrong codes locked the old one", async () => {
@@ -472,6 +542,47 @@ describe("useLinkRequest and useLinkSignIn", () => {
     f.clock.advanceSeconds(60);
     act(() => hook.result.current.inspect());
     await waitFor(() => expect(hook.result.current.state.status).toBe("valid"));
+    expect(inspects()).toBe(2);
+  });
+
+  it("shows a new token during a limit on the check as held and checks it after", async () => {
+    let limited = true;
+    const f = await fixture({
+      handler: {
+        rateLimit: ({ route }) =>
+          limited && route === "linkInspect" ? { retryAfterSeconds: 60 } : null,
+      },
+    });
+    await f.page().client.linkRequest({ email: EMAIL });
+    let token = f.mail.links.at(-1)?.token ?? null;
+    await f.page().client.linkRequest({ email: OTHER });
+    const second = f.mail.links.at(-1)?.token ?? null;
+    const page = f.page();
+    const hook = track(page, () => useLinkSignIn(token));
+    await waitFor(() => expect(hook.result.current.error?.code).toBe("rate_limited"));
+    const inspects = () =>
+      page.browser.requests.filter((r) => r.url.includes("/link/inspect")).length;
+    expect(inspects()).toBe(1);
+
+    limited = false;
+    token = second;
+    act(() => hook.rerender());
+    await waitFor(() => expect(hook.result.current.state).toEqual({ status: "idle" }));
+    expect(hook.result.current.error).toEqual({
+      code: "rate_limited",
+      status: 429,
+      retryAfter: 60,
+    });
+    expect(hook.result.current.retryAfter).toBe(60);
+    act(() => hook.result.current.inspect());
+    expect(hook.result.current.state).toEqual({ status: "idle" });
+    expect(inspects()).toBe(1);
+
+    f.clock.advanceSeconds(60);
+    act(() => hook.result.current.inspect());
+    await waitFor(() =>
+      expect(hook.result.current.state).toMatchObject({ status: "valid", email: OTHER }),
+    );
     expect(inspects()).toBe(2);
   });
 

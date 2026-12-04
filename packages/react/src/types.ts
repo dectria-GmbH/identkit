@@ -17,13 +17,14 @@ export type RegistrationJSON = PasskeyRegistrationBody["response"];
 /**
  * Why a call did not succeed. It never holds a token, a flow id or the text of the response:
  * - an error code of the handler, with the HTTP status;
- * - `rate_limited` with `retryAfter` in seconds, or null if the answer named no time;
+ * - `rate_limited` with `retryAfter` in seconds, or null if the answer named no time, and
+ *   `flowEnded` if a lock on a code check ended its flow: a new code starts a new one;
  * - `network_error`: the request did not reach the handler;
  * - `unexpected_response`: the answer is not the JSON that the route promises;
  * - `aborted`: the caller aborted the request.
  */
 export type AuthClientError =
-  | { code: "rate_limited"; status: 429; retryAfter: number | null }
+  | { code: "rate_limited"; status: 429; retryAfter: number | null; flowEnded?: true }
   | { code: Exclude<AuthErrorCode, "rate_limited">; status: number }
   | { code: "network_error" }
   | { code: "unexpected_response"; status: number }

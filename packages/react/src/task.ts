@@ -20,7 +20,7 @@ export interface RunOptions {
 }
 
 /** The part of a hook's model that shows a rate limit. */
-interface Limited {
+export interface Limited {
   error: AuthHookError | null;
   limitedUntil: number | null;
 }
@@ -112,13 +112,8 @@ export function useTask<M extends Limited = Limited>(
     (key: string): boolean => {
       const left = heldFor(key);
       if (left === 0) return false;
-      const until = now() + left;
-      const retryAfter = Math.ceil(left / 1000);
-      setModel?.((m) => ({
-        ...m,
-        error: { code: "rate_limited", status: 429, retryAfter },
-        limitedUntil: until,
-      }));
+      const held = heldLimit(left, now);
+      setModel?.((m) => ({ ...m, ...held }));
       return true;
     },
     [heldFor, now, setModel],
@@ -134,6 +129,8 @@ export function useTask<M extends Limited = Limited>(
       options: RunOptions = {},
     ): Promise<void> => {
       const { hold, undo } = options;
+      // A running action owns the error: a held call then shows nothing.
+      if (running.current !== null) return;
       if (hold !== undefined && refuse(hold)) return;
       const signal = start();
       if (signal === null) return;
@@ -173,11 +170,11 @@ export function useSecondsUntil(until: number | null, now: () => number): number
 }
 
 /**
- * The transient states of one action. `enter` shows one and clears the error; `undo` brings
- * back `before` if the hook still shows a state that this action entered. Pass `undo` to
- * `run`, so an aborted action does not leave the hook busy.
+ * The transient states of one action. `enter` shows one and clears the error and its limit;
+ * `undo` brings back `before` if the hook still shows a state that this action entered. Pass
+ * `undo` to `run`, so an aborted action does not leave the hook busy.
  */
-export function steps<M extends { state: object; error: AuthHookError | null }>(
+export function steps<M extends Limited & { state: object }>(
   setModel: Dispatch<SetStateAction<M>>,
   before: M["state"],
 ) {
@@ -185,12 +182,28 @@ export function steps<M extends { state: object; error: AuthHookError | null }>(
   return {
     enter: (state: M["state"]): void => {
       entered.add(state);
-      setModel((m) => ({ ...m, state, error: null }));
+      setModel((m) => ({ ...m, state, error: null, limitedUntil: null }));
     },
     undo: (): void => {
       setModel((m) => (entered.has(m.state) ? { ...m, state: before } : m));
     },
   };
+}
+
+/** The `rate_limited` error that a held call shows, with `left` milliseconds to wait. */
+export function heldLimit(left: number, now: () => number): Limited {
+  return {
+    error: { code: "rate_limited", status: 429, retryAfter: Math.ceil(left / 1000) },
+    limitedUntil: now() + left,
+  };
+}
+
+/**
+ * True if the handler ended the flow of a code check, so its cookie is gone: the code
+ * expired, or a lock answered with `flowEnded`. A host rate limit keeps the flow.
+ */
+export function endsFlow(error: AuthHookError): boolean {
+  return error.code === "expired" || (error.code === "rate_limited" && error.flowEnded === true);
 }
 
 /** The time until which a `rate_limited` error asks to wait, or null. */

@@ -21,6 +21,7 @@ import {
 import {
   readCreationOptionsResponse,
   readErrorCode,
+  readFlowEnded,
   readLinkInspect,
   readMailSent,
   readOidcBegin,
@@ -212,7 +213,8 @@ export function createAuthClient(options: AuthClientOptions = {}): AuthClient {
     const code = readErrorCode(json);
     if (code === "rate_limited" || (code === null && status === 429)) {
       const retryAfter = readRetryAfter(json, response.headers.get("retry-after"));
-      return { ok: false, error: { code: "rate_limited", status: 429, retryAfter } };
+      const limited = { code: "rate_limited", status: 429, retryAfter } as const;
+      return { ok: false, error: readFlowEnded(json) ? { ...limited, flowEnded: true } : limited };
     }
     return code === null
       ? { ok: false, error: { code: "unexpected_response", status } }

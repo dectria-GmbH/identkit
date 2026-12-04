@@ -39,7 +39,7 @@ answers `{ ok: true, data }` or `{ ok: false, error }`, and `error.code` is one 
 - An error code of the handler (`invalid_code`, `expired`, `no_session`, `step_up_required` and
   the others in `@identkit/web/contract`), with the HTTP status.
 - `rate_limited`, with `retryAfter` in seconds from the body or the `Retry-After` header, else
-  `null`.
+  `null`. `flowEnded: true` if a lock on a code check ended the flow and cleared its cookie.
 - `network_error`: the request did not reach the handler.
 - `unexpected_response`: the answer is not part of the contract, for example an HTML error page.
 - `aborted`: the `signal` of the call aborted.
@@ -102,15 +102,17 @@ Each hook returns its state as a union on `state.status`, plus these fields:
   code can go, the larger of a limit on that address and the time until the handler's
   `resendAfter`.
 
-A hook runs one action at a time: a second call while one runs does nothing. The handler limits
-each route, and each address on a mail route. After a `rate_limited` error, the hook sends
-nothing to that route (for a mail, to that address) until the limit ends. A call in that time
-sends nothing and sets `error` to `rate_limited` with the time left, also after `reset()`. The
-hook compares addresses as the handler does: trimmed, Unicode NFC, lowercase. Its other actions
-still send: a limit on the mail route does not hold back a code check or a passkey. This also
-holds for `inspect()` of `useLinkSignIn` and for the passkey autofill. A new code starts a new
-flow, so a lock on the check of the old code does not hold the check of the new one. Unmount
-aborts the running request and every browser passkey request of the hook.
+A hook runs one action at a time: a second call while one runs does nothing, and shows nothing.
+The handler limits each route, and each address on a mail route. After a `rate_limited` error,
+the hook sends nothing to that route (for a mail, to that address) until the limit ends. A call
+in that time sends nothing and sets `error` to `rate_limited` with the time left, also after
+`reset()`. The hook compares addresses as the handler does: trimmed, Unicode NFC, lowercase. Its
+other actions still send: a limit on the mail route does not hold back a code check or a
+passkey. This also holds for `inspect()` of `useLinkSignIn` and for the passkey autofill. A lock
+that ended the flow of a code check (`flowEnded`) sends the hook back to `idle`, and the next
+code starts a new flow that the lock does not hold. Any other limit on a code check keeps
+`code_sent`: the same code works once the limit ends, and the limit holds the check of a new
+code too. Unmount aborts the running request and every browser passkey request of the hook.
 
 ### useSession
 

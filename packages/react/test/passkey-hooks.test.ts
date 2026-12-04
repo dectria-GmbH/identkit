@@ -479,6 +479,65 @@ describe("useStepUp", () => {
     expect(hook.result.current.state.status).toBe("granted");
   });
 
+  it("keeps the flow on a host limit of the code check and holds a new code too", async () => {
+    let limited = false;
+    const f = await fixture({
+      handler: {
+        rateLimit: ({ route }) =>
+          limited && route === "stepUpEmailVerify" ? { retryAfterSeconds: 120 } : null,
+      },
+    });
+    const page = await f.signedInPage(EMAIL);
+    f.clock.advanceSeconds(31);
+    const hook = track(page, useStepUp);
+    await act(() => hook.result.current.requestEmailCode());
+    limited = true;
+    await act(() => hook.result.current.verifyEmailCode(f.codeFor(EMAIL)));
+    limited = false;
+    expect(hook.result.current.state.status).toBe("code_sent");
+    expect(hook.result.current.error).toMatchObject({ code: "rate_limited", retryAfter: 120 });
+
+    f.clock.advanceSeconds(31);
+    // Renders the cooldown of the new clock time, so the new code goes out.
+    act(() => hook.rerender());
+    const mails = f.mail.sent.length;
+    await act(() => hook.result.current.requestEmailCode());
+    expect(f.mail.sent).toHaveLength(mails + 1);
+    expect(hook.result.current.state.status).toBe("code_sent");
+    const sent = page.browser.requests.length;
+    await act(() => hook.result.current.verifyEmailCode(f.codeFor(EMAIL)));
+    expect(page.browser.requests.length).toBe(sent);
+    expect(hook.result.current.error).toMatchObject({ code: "rate_limited", retryAfter: 89 });
+
+    f.clock.advanceSeconds(89);
+    await act(() => hook.result.current.verifyEmailCode(f.codeFor(EMAIL)));
+    expect(hook.result.current.state.status).toBe("granted");
+  });
+
+  it("shows no limit of another route while an action runs", async () => {
+    const f = await fixture({
+      handler: {
+        rateLimit: ({ route }) => (route === "stepUpTotp" ? { retryAfterSeconds: 120 } : null),
+      },
+    });
+    const page = await f.signedInPage(EMAIL);
+    f.clock.advanceSeconds(31);
+    const hook = track(page, useStepUp);
+    await act(() => hook.result.current.verifyTotp("123456"));
+    expect(hook.result.current.error).toMatchObject({ code: "rate_limited", retryAfter: 120 });
+    await act(() => hook.result.current.requestEmailCode());
+
+    const held = page.browser.hold(AUTH_ROUTES.stepUpEmailVerify);
+    const verifying = start(() => hook.result.current.verifyEmailCode(f.codeFor(EMAIL)));
+    await held.reached;
+    await act(() => hook.result.current.verifyTotp("123456"));
+    expect(hook.result.current.state).toEqual({ status: "verifying", method: "email_otp" });
+    expect(hook.result.current.error).toBeNull();
+    held.release();
+    await act(() => verifying);
+    expect(hook.result.current.state.status).toBe("granted");
+  });
+
   it("keeps code_sent after a failed request and takes the same code again", async () => {
     const f = await fixture();
     const page = await f.signedInPage(EMAIL);

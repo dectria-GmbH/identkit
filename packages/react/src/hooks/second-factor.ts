@@ -51,11 +51,11 @@ export function useSecondFactor(): UseSecondFactor {
   const fail = useCallback(
     (error: AuthHookError, hold: string) => {
       limit(hold, error);
-      setModel((m) => ({
+      setModel({
         state: error.code === "expired" ? { status: "expired" } : { status: "idle" },
         error,
-        limitedUntil: limitedUntil(error, client.now) ?? m.limitedUntil,
-      }));
+        limitedUntil: limitedUntil(error, client.now),
+      });
     },
     [client, limit],
   );

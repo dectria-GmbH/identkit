@@ -60,11 +60,11 @@ export function useOidcSignIn(options: OidcSignInOptions = {}): UseOidcSignIn {
               ? { code: "unexpected_response", status: 200 }
               : result.error;
             limit("oidcBegin", error);
-            setModel((m) => ({
+            setModel({
               state: { status: "idle" },
               error,
-              limitedUntil: limitedUntil(error, client.now) ?? m.limitedUntil,
-            }));
+              limitedUntil: limitedUntil(error, client.now),
+            });
             return;
           }
           setModel((m) => ({ ...m, state: { status: "redirecting" } }));
