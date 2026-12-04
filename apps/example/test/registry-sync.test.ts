@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 // build. If they drift apart, the example no longer shows what a consumer gets.
 
 const APP = join(import.meta.dirname, "..");
-const BUILT = join(APP, "..", "..", "registry", "dist", "r");
+const BUILT = join(APP, "..", "..", "registry", "r");
 
 interface BuiltItem {
   name: string;

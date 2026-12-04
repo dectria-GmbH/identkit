@@ -11,37 +11,37 @@
       "dependencies": ["@identkit/react@^0.1.0", "cn@^0.5.2"],
       "files": [
         {
-          "path": "src/lib/identkit/messages.ts",
+          "path": "registry/src/lib/identkit/messages.ts",
           "type": "registry:lib",
           "target": "@lib/identkit/messages.ts"
         },
         {
-          "path": "src/lib/identkit/messages/de.ts",
+          "path": "registry/src/lib/identkit/messages/de.ts",
           "type": "registry:lib",
           "target": "@lib/identkit/messages/de.ts"
         },
         {
-          "path": "src/lib/identkit/messages/en.ts",
+          "path": "registry/src/lib/identkit/messages/en.ts",
           "type": "registry:lib",
           "target": "@lib/identkit/messages/en.ts"
         },
         {
-          "path": "src/lib/identkit/notice.ts",
+          "path": "registry/src/lib/identkit/notice.ts",
           "type": "registry:lib",
           "target": "@lib/identkit/notice.ts"
         },
         {
-          "path": "src/lib/identkit/use-focus-on-change.ts",
+          "path": "registry/src/lib/identkit/use-focus-on-change.ts",
           "type": "registry:lib",
           "target": "@lib/identkit/use-focus-on-change.ts"
         },
         {
-          "path": "src/lib/identkit/use-link-token.ts",
+          "path": "registry/src/lib/identkit/use-link-token.ts",
           "type": "registry:lib",
           "target": "@lib/identkit/use-link-token.ts"
         },
         {
-          "path": "src/components/identkit/form-notice.tsx",
+          "path": "registry/src/components/identkit/form-notice.tsx",
           "type": "registry:component",
           "target": "@components/identkit/form-notice.tsx"
         }
@@ -56,7 +56,7 @@
       "registryDependencies": ["button", "card", "input", "label", "@identkit/identkit-core"],
       "files": [
         {
-          "path": "src/components/identkit/email-code-sign-in.tsx",
+          "path": "registry/src/components/identkit/email-code-sign-in.tsx",
           "type": "registry:component",
           "target": "@components/identkit/email-code-sign-in.tsx"
         }
@@ -71,7 +71,7 @@
       "registryDependencies": ["button", "card", "@identkit/identkit-core"],
       "files": [
         {
-          "path": "src/components/identkit/link-sign-in.tsx",
+          "path": "registry/src/components/identkit/link-sign-in.tsx",
           "type": "registry:component",
           "target": "@components/identkit/link-sign-in.tsx"
         }
@@ -86,7 +86,7 @@
       "registryDependencies": ["button", "@identkit/identkit-core"],
       "files": [
         {
-          "path": "src/components/identkit/passkey-sign-in.tsx",
+          "path": "registry/src/components/identkit/passkey-sign-in.tsx",
           "type": "registry:component",
           "target": "@components/identkit/passkey-sign-in.tsx"
         }
@@ -101,7 +101,7 @@
       "registryDependencies": ["button", "card", "input", "label", "@identkit/identkit-core"],
       "files": [
         {
-          "path": "src/components/identkit/second-factor.tsx",
+          "path": "registry/src/components/identkit/second-factor.tsx",
           "type": "registry:component",
           "target": "@components/identkit/second-factor.tsx"
         }
@@ -116,7 +116,7 @@
       "registryDependencies": ["button", "card", "@identkit/identkit-core"],
       "files": [
         {
-          "path": "src/components/identkit/passkey-enrollment.tsx",
+          "path": "registry/src/components/identkit/passkey-enrollment.tsx",
           "type": "registry:component",
           "target": "@components/identkit/passkey-enrollment.tsx"
         }
@@ -131,7 +131,7 @@
       "registryDependencies": ["button", "dialog", "input", "label", "@identkit/identkit-core"],
       "files": [
         {
-          "path": "src/components/identkit/step-up-dialog.tsx",
+          "path": "registry/src/components/identkit/step-up-dialog.tsx",
           "type": "registry:component",
           "target": "@components/identkit/step-up-dialog.tsx"
         }

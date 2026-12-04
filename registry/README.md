@@ -5,8 +5,8 @@ Sign-in screens for [`@identkit/react`](../packages/react/README.md) as
 into your app, so you own the markup and can change it. The hooks of `@identkit/react` hold the
 logic; the screens only render their states.
 
-Status: early development. The registry is not hosted yet, and `@identkit/react` is not on npm
-yet. Until both exist, install the items from a local build as `apps/example` does.
+Status: early development. `@identkit/react` is not on npm yet, so the items install only
+after it is published.
 
 ## Items
 
@@ -25,12 +25,14 @@ Every screen pulls in `identkit-core` and the shadcn primitives it uses (`button
 
 ## Install
 
-Add the namespace to `components.json`. The URL is where the built JSON files are served:
+The source of the registry is [`registry.json`](../registry.json) at the repo root. The built
+items are committed in [`registry/r`](./r), so GitHub serves them at each tag. Add the namespace
+to `components.json` and replace `<tag>` with a release tag:
 
 ```json
 {
   "registries": {
-    "@identkit": "https://registry.example/r/{name}.json"
+    "@identkit": "https://raw.githubusercontent.com/dectria-GmbH/identkit/<tag>/registry/r/{name}.json"
   }
 }
 ```
@@ -95,10 +97,13 @@ file of the registry.
 ## Develop
 
 ```sh
-pnpm --filter @identkit/registry build   # shadcn build to dist/r
+pnpm --filter @identkit/registry build   # shadcn build of ../registry.json to registry/r
 pnpm --filter @identkit/registry test    # Testing Library and axe-core, hooks mocked
 pnpm --filter @identkit/example registry:add   # install the build into apps/example
 ```
+
+Run the build and commit `registry/r` after each change to `registry/src` or `registry.json`.
+`test/registry-files.test.ts` fails if a built item differs from its source file.
 
 The primitives in `src/components/ui/` are the shadcn `radix-nova` versions without their dark
 classes. They exist for the tests and the type check; the CLI installs the consumer's own.

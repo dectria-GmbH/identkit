@@ -1,5 +1,5 @@
 // Installs the identkit registry items into this app with the shadcn CLI, from the local build
-// in registry/dist/r, as a consumer would from a hosted registry.
+// in registry/r, as a consumer would from a hosted registry.
 //
 // Usage: pnpm --filter @identkit/registry build && node scripts/add-registry-items.mjs
 //
@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 
 const app = fileURLToPath(new URL("..", import.meta.url));
 const root = join(app, "..", "..");
-const built = join(root, "registry", "dist", "r");
+const built = join(root, "registry", "r");
 const items = [
   "email-code-sign-in",
   "link-sign-in",
@@ -28,7 +28,7 @@ const items = [
 ];
 
 if (!existsSync(join(built, "registry.json"))) {
-  console.error("registry/dist/r is missing. Run: pnpm --filter @identkit/registry build");
+  console.error("registry/r is missing. Run: pnpm --filter @identkit/registry build");
   process.exit(1);
 }
 

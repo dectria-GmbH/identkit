@@ -7,7 +7,7 @@
   "author": "dectria GmbH",
   "type": "module",
   "scripts": {
-    "build": "shadcn build registry.json --output dist/r",
+    "build": "shadcn build registry.json --cwd .. --output registry/r",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "oxlint --type-aware --deny-warnings",
     "test": "vitest run --maxWorkers=2"

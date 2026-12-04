@@ -3,8 +3,8 @@
   "extends": ["//"],
   "tasks": {
     "build": {
-      "inputs": ["src/**", "registry.json", "package.json"],
-      "outputs": ["dist/r/**"]
+      "inputs": ["src/**", "$TURBO_ROOT$/registry.json", "package.json"],
+      "outputs": ["r/**"]
     }
   }
 }

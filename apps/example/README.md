@@ -88,7 +88,7 @@ pnpm --filter @identkit/registry build
 pnpm --filter @identkit/example registry:add
 ```
 
-`scripts/add-registry-items.mjs` serves `registry/dist/r` on a local port and runs
+`scripts/add-registry-items.mjs` serves `registry/r` on a local port and runs
 `shadcn add @identkit/...` with that URL. The CLI also runs `pnpm add` for the npm dependencies;
 the script links the workspace packages and restores `package.json` and the lockfile after it.
 `test/registry-sync.test.ts` fails if an installed file differs from the build.
