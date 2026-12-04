@@ -155,9 +155,11 @@ jobs:
       # system libraries that Chromium needs.
       - id: playwright
         if: steps.changes.outputs.run == 'true'
-        run: >-
-          echo "version=$(node -p "require('./apps/example/package.json').devDependencies['@playwright/test']")"
-          >> "$GITHUB_OUTPUT"
+        env:
+          MANIFEST: ./apps/example/package.json
+        run: |
+          version=$(node -p "require(process.env.MANIFEST).devDependencies['@playwright/test']")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - id: browsers
         if: steps.changes.outputs.run == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -255,4 +257,6 @@ jobs:
         with:
           persist-credentials: false
       - run: pipx install semgrep==1.187.0
-      - run: semgrep scan --error --metrics=off --config p/typescript --config p/nodejs --config p/secrets src packages/*/src registry/src
+      - run: >-
+          semgrep scan --error --metrics=off --config p/typescript --config p/nodejs
+          --config p/secrets src packages/*/src registry/src

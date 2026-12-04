@@ -40,6 +40,9 @@ for (const [locale, t] of Object.entries(LOCALES)) {
       await page.getByLabel(t.email).fill(address);
       await page.getByRole("button", { name: t.sendCode }).click();
       await expect(page.getByLabel(t.code, { exact: true })).toBeFocused();
+      // The code request sets the `__Host-` flow cookie, over plain http on localhost.
+      const cookies = await page.context().cookies();
+      expect(cookies.map((cookie) => cookie.name)).toContain("__Host-identkit-flow");
       await check(page, "sign-in-code");
     });
 

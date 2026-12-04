@@ -18,10 +18,13 @@ Open <http://localhost:3000>. The app redirects to `/de`; the language link swit
 The handler sets `__Host-` cookies, and a `__Host-` cookie must be `Secure`. Browsers differ on
 `Secure` cookies over plain `http://localhost`:
 
-- Chromium keeps them (tested with Chrome for Testing 156 on 2026-12-04, the browser of the
-  e2e job), and so does Firefox
-  ([httpwg/http-extensions#2605](https://github.com/httpwg/http-extensions/issues/2605)).
-  `pnpm dev` works there.
+- Chromium keeps them. It was tested locally with Chrome for Testing 156 on 2026-12-04. The e2e
+  job checks on every run, with the Chromium 159 of Playwright 1.65.2, that the code request
+  leaves the `__Host-` flow cookie over http. `pnpm dev` works there. Older Chrome versions
+  rejected `__Host-` cookies on `http://localhost`
+  ([httpwg/http-extensions#2605](https://github.com/httpwg/http-extensions/issues/2605), closed
+  in March 2024).
+- Firefox keeps them, according to the same issue. This repo does not test it.
 - Safari drops them, so every sign-in ends signed out
   ([WebKit bug 232088](https://bugs.webkit.org/show_bug.cgi?id=232088), still open on
   2026-12-04).
@@ -32,10 +35,19 @@ For Safari, run the app over https:
 pnpm --filter @identkit/example dev:https
 ```
 
-It runs `next dev --experimental-https` with `EXAMPLE_ORIGIN=https://localhost:3000`. On the
-first start, Next.js uses [mkcert](https://github.com/FiloSottile/mkcert) to create a local
-certificate authority and adds it to the system trust store. That is why `pnpm dev` stays on
-http and https is opt-in.
+It runs `next dev --experimental-https` with `EXAMPLE_ORIGIN=https://localhost:3000`. That is
+why `pnpm dev` stays on http and https is opt-in:
+
+- On the first start, Next.js downloads [mkcert](https://github.com/FiloSottile/mkcert). It
+  creates a local certificate authority, adds it to the system trust store, and may ask for your
+  password. The certificate goes to `certificates/`, which git ignores.
+- To use your own certificate without that install, pass it to `next dev` instead:
+  `--experimental-https-key <key.pem> --experimental-https-cert <cert.pem>`.
+- If mkcert fails, Next.js logs "Falling back to http" and serves http, while `EXAMPLE_ORIGIN`
+  still says https. Sign-in then fails on the origin check. Stop the server and fix the
+  certificate first.
+- On Windows `cmd`, the env prefix of the script does not work. Set `EXAMPLE_ORIGIN` by hand and
+  run `next dev --experimental-https`.
 
 The server keeps every account in memory and loses it on a restart. It sends no mail: codes and
 sign-in links appear in the server log. There is no database, no Docker and no external service.
