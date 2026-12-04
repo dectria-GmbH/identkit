@@ -21,7 +21,8 @@ for (const [locale, t] of Object.entries(LOCALES)) {
       await page.goto(`/${locale}/sign-in`);
       await expect(page.locator("html")).toHaveAttribute("lang", locale);
       await check(page, "sign-in-email");
-      await page.getByLabel(t.email).fill("e2e@example.com");
+      // One address per test: identkit limits mails per address, and the tests share a server.
+      await page.getByLabel(t.email).fill(`${locale}-${test.info().project.name}@example.com`);
       await page.getByRole("button", { name: t.sendCode }).click();
       await expect(page.getByLabel(t.code, { exact: true })).toBeFocused();
       await check(page, "sign-in-code");
