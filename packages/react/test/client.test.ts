@@ -91,6 +91,25 @@ describe("client contract", () => {
     });
   });
 
+  it("reads flowEnded only as true in the rate_limited body of a 429", async () => {
+    const answer = (body: object, status: number) =>
+      createAuthClient({ fetch: () => Promise.resolve(Response.json(body, { status })) });
+    const limited = { code: "rate_limited", status: 429, retryAfter: 300 };
+    const ended = { error: "rate_limited", retryAfter: 300, flowEnded: true };
+    expect(await answer(ended, 429).session()).toEqual({
+      ok: false,
+      error: { ...limited, flowEnded: true },
+    });
+    for (const [body, status] of [
+      [ended, 400],
+      [{ retryAfter: 300, flowEnded: true }, 429],
+      [{ ...ended, flowEnded: "true" }, 429],
+      [{ ...ended, flowEnded: 1 }, 429],
+    ] as const) {
+      expect(await answer(body, status).session()).toEqual({ ok: false, error: limited });
+    }
+  });
+
   it("answers the same for a known and an unknown address", async () => {
     const f = await fixture({ policy: { ...basePolicy, signInMailRecipients: "known" } });
     await f.identkit.accounts.create({ email: "known@example.com" });

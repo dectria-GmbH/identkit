@@ -214,7 +214,8 @@ export function createAuthClient(options: AuthClientOptions = {}): AuthClient {
     if (code === "rate_limited" || (code === null && status === 429)) {
       const retryAfter = readRetryAfter(json, response.headers.get("retry-after"));
       const limited = { code: "rate_limited", status: 429, retryAfter } as const;
-      return { ok: false, error: readFlowEnded(json) ? { ...limited, flowEnded: true } : limited };
+      const ended = status === 429 && code === "rate_limited" && readFlowEnded(json);
+      return { ok: false, error: ended ? { ...limited, flowEnded: true } : limited };
     }
     return code === null
       ? { ok: false, error: { code: "unexpected_response", status } }
