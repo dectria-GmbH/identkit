@@ -209,6 +209,7 @@ function checkCommits(base, head) {
   let count = 0;
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const sha = fields[i].replace(/^\n/, "");
+    if (!/^[0-9a-f]+$/.test(sha)) continue;
     for (const { line, message } of messageFindings(fields[i + 1])) {
       warnCommit(sha, line, message);
       count += 1;

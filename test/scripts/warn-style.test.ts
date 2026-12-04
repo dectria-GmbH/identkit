@@ -100,4 +100,42 @@ describe("warn-style commit messages", () => {
     expect(status).toBe(0);
     expect(lines).toContain("::warning::commit message warnings skipped: git exited 128");
   });
+
+  it("reports an unknown base in raw mode and exits 0", () => {
+    const { status, lines } = run(["--raw", "no-such-ref"]);
+    expect(status).toBe(0);
+    expect(lines.some((line) => line.startsWith("commit message warnings skipped:"))).toBe(true);
+  });
+
+  it("does not report a commit after head", () => {
+    git("tag", "head-base");
+    commit("fix: inside the range");
+    const head = git("rev-parse", "HEAD");
+    const later = commit("Later commit that is not in the range");
+    const { lines } = run(["--raw", "head-base", head]);
+    expect(lines.some((line) => line.startsWith(later))).toBe(false);
+    expect(lines).toEqual(["style warnings: 0 on lines and commit messages added since head-base"]);
+  });
+
+  it("prints only fixed text for a hostile commit message in CI", () => {
+    git("tag", "hostile-base");
+    commit("::error::boom %0A ##[error] \x1b[31mred");
+    commit(
+      `fix: tidy\n\n::error::boom\n%0A::error::again\n##[error]x\n\x1b[31m${"z".repeat(120)}\x1b[0m`,
+    );
+    const { status, lines } = run(["hostile-base"], { GITHUB_ACTIONS: "true" });
+    expect(status).toBe(0);
+    expect(lines.length).toBeGreaterThan(2);
+    for (const line of lines) {
+      expect(line).toMatch(/^(::warning title=[0-9a-f]+::line \d+: |style warnings:)/);
+      expect(line).not.toContain("::error::");
+      expect(line).not.toContain("\x1b");
+    }
+  });
+
+  it("skips with a note when head looks like an option", () => {
+    const { status, lines } = run(["main", "--x"], { GITHUB_ACTIONS: "true" });
+    expect(status).toBe(0);
+    expect(lines).toEqual(["::warning::style warnings skipped: the base looks like an option"]);
+  });
 });
