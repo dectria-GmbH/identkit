@@ -10,17 +10,21 @@ export function SignInDemo() {
   const t = useTranslations("signIn");
   const messages = useIdentkitMessages();
   const router = useRouter();
+  const toSecondFactor = (methods: readonly string[]) =>
+    router.push({ pathname: "/second-factor", query: { methods: methods.join(",") } });
   return (
     <div className="grid gap-4">
       <EmailCodeSignIn
         messages={messages}
         onSignedIn={() => router.push("/")}
-        onSecondFactor={(methods) =>
-          router.push({ pathname: "/second-factor", query: { methods: methods.join(",") } })
-        }
+        onSecondFactor={toSecondFactor}
       />
       <p className="text-center text-sm text-muted-foreground">{t("or")}</p>
-      <PasskeySignIn messages={messages} onSignedIn={() => router.push("/")} />
+      <PasskeySignIn
+        messages={messages}
+        onSignedIn={() => router.push("/")}
+        onSecondFactor={toSecondFactor}
+      />
       <Link href="/link" className="text-center text-sm underline underline-offset-4">
         {t("linkInstead")}
       </Link>

@@ -5,8 +5,18 @@ import { expect, test, type Page } from "@playwright/test";
 // to test-results as an artifact of the CI job; they are not compared against a baseline.
 
 const LOCALES = {
-  de: { email: "E-Mail-Adresse", sendCode: "Code senden", code: "Code", confirm: "Anmelden" },
-  en: { email: "E-mail address", sendCode: "Send code", code: "Code", confirm: "Sign in" },
+  de: {
+    email: "E-Mail-Adresse",
+    sendCode: "Code senden",
+    code: "Code",
+    requestNew: "Neuen Link anfordern",
+  },
+  en: {
+    email: "E-mail address",
+    sendCode: "Send code",
+    code: "Code",
+    requestNew: "Request a new link",
+  },
 } as const;
 
 async function check(page: Page, name: string) {
@@ -33,7 +43,8 @@ for (const [locale, t] of Object.entries(LOCALES)) {
       await expect(page).toHaveURL(new RegExp(`/${locale}/link$`));
       await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toBeVisible();
       await check(page, "link-invalid");
-      await page.goto(`/${locale}/link`);
+      await page.getByRole("button", { name: t.requestNew }).click();
+      await expect(page.getByLabel(t.email)).toBeVisible();
       await check(page, "link-request");
     });
 

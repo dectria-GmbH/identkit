@@ -2,25 +2,29 @@
 
 import { useLinkRequest } from "@identkit/react";
 import { useTranslations } from "next-intl";
-import { useId, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { ErrorNotice, StatusText } from "@/components/identkit/form-notice";
 import { LinkSignIn } from "@/components/identkit/link-sign-in";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Link, useRouter } from "@/i18n/navigation";
+import { useRouter } from "@/i18n/navigation";
 import { noticeFor } from "@/lib/identkit/notice";
 import { useLinkToken } from "@/lib/identkit/use-link-token";
 import { useIdentkitMessages } from "@/lib/identkit-messages";
 
-/** The link page: it asks for a link, or signs in with the link that opened it. */
+/**
+ * The link page: it asks for a link, or signs in with the link that opened it. The token is
+ * gone from the address bar by then, so "request a new link" switches to the form in place.
+ */
 export function LinkDemo() {
   const token = useLinkToken();
+  const [requesting, setRequesting] = useState(false);
   const t = useTranslations("link");
   const messages = useIdentkitMessages();
   const router = useRouter();
-  if (token === null) return <LinkRequestForm />;
+  if (token === null || requesting) return <LinkRequestForm />;
   return (
     <LinkSignIn
       token={token}
@@ -30,9 +34,9 @@ export function LinkDemo() {
         router.push({ pathname: "/second-factor", query: { methods: methods.join(",") } })
       }
       requestNewLink={
-        <Link href="/link" className="text-sm underline underline-offset-4">
+        <Button type="button" variant="link" onClick={() => setRequesting(true)}>
           {t("requestNew")}
-        </Link>
+        </Button>
       }
     />
   );

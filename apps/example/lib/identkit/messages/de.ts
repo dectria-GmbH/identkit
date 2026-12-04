@@ -13,6 +13,8 @@ export const de = {
     notAllowed: "Diese Anmeldeart ist nicht verfügbar.",
     failed: "Das hat nicht geklappt. Bitte versuchen Sie es noch einmal.",
     signedIn: "Sie sind angemeldet.",
+    secondFactorUnavailable:
+      "Die Anmeldung lässt sich auf diesem Weg nicht abschließen. Bitte wenden Sie sich an den Support dieses Dienstes.",
   },
   emailCode: {
     title: "Anmelden",
@@ -37,13 +39,14 @@ export const de = {
     missing: "Dieser Link ist unvollständig. Öffnen Sie ihn noch einmal aus der E-Mail.",
     invalid: "Dieser Link funktioniert nicht mehr. Er wurde schon verwendet oder ist abgelaufen.",
     requestNew: "Neuen Link anfordern",
+    retry: "Link erneut prüfen",
   },
   passkey: {
     button: "Mit Passkey anmelden",
     waiting: "Folgen Sie den Schritten Ihres Browsers.",
     autofillHint: "Ihre Passkeys erscheinen auch im Feld für die E-Mail-Adresse.",
     failed:
-      "Die Anmeldung mit Passkey hat nicht geklappt. Versuchen Sie es noch einmal oder wählen Sie eine andere Art.",
+      "Die Anmeldung mit Passkey hat nicht geklappt. Versuchen Sie es noch einmal oder wählen Sie eine andere Methode.",
   },
   secondFactor: {
     title: "Anmeldung bestätigen",

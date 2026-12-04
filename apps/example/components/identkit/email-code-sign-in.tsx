@@ -13,6 +13,7 @@ import { useFocusOnChange } from "@/lib/identkit/use-focus-on-change";
 
 type SignedIn = Extract<EmailSignInState, { status: "signed_in" }>;
 type SecondFactor = Extract<EmailSignInState, { status: "second_factor_required" }>;
+type Unavailable = Extract<EmailSignInState, { status: "second_factor_unavailable" }>;
 
 export interface EmailCodeSignInProps {
   messages: Pick<IdentkitMessages, "common" | "emailCode">;
@@ -20,6 +21,11 @@ export interface EmailCodeSignInProps {
   onSignedIn?: (session: SignedIn["session"]) => void;
   /** Called once if the account needs a second factor. Show the second-factor screen then. */
   onSecondFactor?: (methods: SecondFactor["methods"]) => void;
+  /**
+   * Called once if the policy needs a second method that the account cannot use here. The
+   * screen shows `common.secondFactorUnavailable`.
+   */
+  onSecondFactorUnavailable?: (reason: Unavailable["reason"]) => void;
   /** `digits` opens the number keyboard on phones. Use `text` for a code with letters. */
   codeAlphabet?: "digits" | "text";
   className?: string;
@@ -34,6 +40,7 @@ export function EmailCodeSignIn({
   messages,
   onSignedIn,
   onSecondFactor,
+  onSecondFactorUnavailable,
   codeAlphabet = "digits",
   className,
 }: EmailCodeSignInProps) {
@@ -55,16 +62,20 @@ export function EmailCodeSignIn({
   const finished = useEffectEvent((done: EmailSignInState) => {
     if (done.status === "signed_in") onSignedIn?.(done.session);
     if (done.status === "second_factor_required") onSecondFactor?.(done.methods);
+    if (done.status === "second_factor_unavailable") onSecondFactorUnavailable?.(done.reason);
   });
   useEffect(() => {
     finished(state);
   }, [state]);
 
-  const notice = noticeFor(error, common, {
-    invalid_code: m.wrongCode,
-    expired: m.codeExpired,
-    invalid_request: phase === "email" ? m.invalidEmail : common.failed,
-  });
+  const notice =
+    state.status === "second_factor_unavailable"
+      ? ({ kind: "text", text: common.secondFactorUnavailable } as const)
+      : noticeFor(error, common, {
+          invalid_code: m.wrongCode,
+          expired: m.codeExpired,
+          invalid_request: phase === "email" ? m.invalidEmail : common.failed,
+        });
 
   const submitEmail = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -151,6 +162,11 @@ export function EmailCodeSignIn({
               </Button>
             </div>
           </>
+        ) : null}
+        {state.status === "second_factor_unavailable" ? (
+          <Button type="button" variant="ghost" onClick={reset}>
+            {m.otherAddress}
+          </Button>
         ) : null}
         <div id={`${id}-error`}>
           <ErrorNotice notice={notice} retryAfter={retryAfter} common={common} />
