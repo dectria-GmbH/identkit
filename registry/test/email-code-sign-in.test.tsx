@@ -169,7 +169,7 @@ describe("EmailCodeSignIn", () => {
     expect(submit).toHaveAttribute("aria-busy", "true");
   });
 
-  it("keeps the focus on a pressed submit button through the request and after a failure", async () => {
+  it("keeps the focus on a pressed submit button through a failed request", async () => {
     const idle = emailHook();
     hook.mockReturnValue(idle);
     const { rerender } = render(ui());
