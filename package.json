@@ -72,7 +72,7 @@
     "generate:d1-migrations": "node scripts/generate-d1-migrations.mjs",
     "prepublishOnly": "pnpm build",
     "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm build && pnpm check:runtime && pnpm check:workerd",
-    "check:packages": "turbo run build typecheck lint test --filter='./packages/*'"
+    "check:packages": "turbo run build typecheck lint test --filter='./packages/*' --filter=./registry --filter='./apps/*'"
   },
   "peerDependencies": {
     "kysely": ">=0.29.0 <0.30.0"

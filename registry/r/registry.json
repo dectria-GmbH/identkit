@@ -1,0 +1,141 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry.json",
+  "name": "identkit",
+  "homepage": "https://github.com/dectria-GmbH/identkit/tree/main/registry#readme",
+  "items": [
+    {
+      "name": "identkit-core",
+      "type": "registry:lib",
+      "title": "identkit core",
+      "description": "Messages (de, en), error notices, live regions and focus helpers of the identkit screens.",
+      "dependencies": ["@identkit/react@^0.1.0", "cn@^0.5.2"],
+      "files": [
+        {
+          "path": "registry/src/lib/identkit/messages.ts",
+          "type": "registry:lib",
+          "target": "@lib/identkit/messages.ts"
+        },
+        {
+          "path": "registry/src/lib/identkit/messages/de.ts",
+          "type": "registry:lib",
+          "target": "@lib/identkit/messages/de.ts"
+        },
+        {
+          "path": "registry/src/lib/identkit/messages/en.ts",
+          "type": "registry:lib",
+          "target": "@lib/identkit/messages/en.ts"
+        },
+        {
+          "path": "registry/src/lib/identkit/notice.ts",
+          "type": "registry:lib",
+          "target": "@lib/identkit/notice.ts"
+        },
+        {
+          "path": "registry/src/lib/identkit/use-focus-on-change.ts",
+          "type": "registry:lib",
+          "target": "@lib/identkit/use-focus-on-change.ts"
+        },
+        {
+          "path": "registry/src/lib/identkit/use-link-token.ts",
+          "type": "registry:lib",
+          "target": "@lib/identkit/use-link-token.ts"
+        },
+        {
+          "path": "registry/src/components/identkit/form-notice.tsx",
+          "type": "registry:component",
+          "target": "@components/identkit/form-notice.tsx"
+        }
+      ]
+    },
+    {
+      "name": "email-code-sign-in",
+      "type": "registry:component",
+      "title": "E-mail code sign-in",
+      "description": "Request a code, check it, send a new one after the cooldown.",
+      "dependencies": ["@identkit/react@^0.1.0"],
+      "registryDependencies": ["button", "card", "input", "label", "@identkit/identkit-core"],
+      "files": [
+        {
+          "path": "registry/src/components/identkit/email-code-sign-in.tsx",
+          "type": "registry:component",
+          "target": "@components/identkit/email-code-sign-in.tsx"
+        }
+      ]
+    },
+    {
+      "name": "link-sign-in",
+      "type": "registry:component",
+      "title": "Sign-in link landing",
+      "description": "Checks a sign-in link and signs in only after the person confirms.",
+      "dependencies": ["@identkit/react@^0.1.0"],
+      "registryDependencies": ["button", "card", "@identkit/identkit-core"],
+      "files": [
+        {
+          "path": "registry/src/components/identkit/link-sign-in.tsx",
+          "type": "registry:component",
+          "target": "@components/identkit/link-sign-in.tsx"
+        }
+      ]
+    },
+    {
+      "name": "passkey-sign-in",
+      "type": "registry:component",
+      "title": "Passkey sign-in",
+      "description": "A passkey button plus passkey autofill in the e-mail field of the page.",
+      "dependencies": ["@identkit/react@^0.1.0", "cn@^0.5.2"],
+      "registryDependencies": ["button", "@identkit/identkit-core"],
+      "files": [
+        {
+          "path": "registry/src/components/identkit/passkey-sign-in.tsx",
+          "type": "registry:component",
+          "target": "@components/identkit/passkey-sign-in.tsx"
+        }
+      ]
+    },
+    {
+      "name": "second-factor",
+      "type": "registry:component",
+      "title": "Second factor",
+      "description": "The second step of a sign-in: a passkey or an authenticator app code.",
+      "dependencies": ["@identkit/react@^0.1.0"],
+      "registryDependencies": ["button", "card", "input", "label", "@identkit/identkit-core"],
+      "files": [
+        {
+          "path": "registry/src/components/identkit/second-factor.tsx",
+          "type": "registry:component",
+          "target": "@components/identkit/second-factor.tsx"
+        }
+      ]
+    },
+    {
+      "name": "passkey-enrollment",
+      "type": "registry:component",
+      "title": "Passkey enrollment",
+      "description": "Adds a passkey to the signed-in account or to the account of an enrollment token.",
+      "dependencies": ["@identkit/react@^0.1.0"],
+      "registryDependencies": ["button", "card", "@identkit/identkit-core"],
+      "files": [
+        {
+          "path": "registry/src/components/identkit/passkey-enrollment.tsx",
+          "type": "registry:component",
+          "target": "@components/identkit/passkey-enrollment.tsx"
+        }
+      ]
+    },
+    {
+      "name": "step-up-dialog",
+      "type": "registry:component",
+      "title": "Step-up dialog",
+      "description": "Confirms the person again with a passkey, an app code or an e-mail code.",
+      "dependencies": ["@identkit/react@^0.1.0"],
+      "registryDependencies": ["button", "dialog", "input", "label", "@identkit/identkit-core"],
+      "files": [
+        {
+          "path": "registry/src/components/identkit/step-up-dialog.tsx",
+          "type": "registry:component",
+          "target": "@components/identkit/step-up-dialog.tsx"
+        }
+      ]
+    }
+  ]
+}

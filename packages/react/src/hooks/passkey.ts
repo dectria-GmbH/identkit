@@ -28,7 +28,7 @@ export interface UsePasskeySignIn {
   error: AuthHookError | null;
   retryAfter: number;
   /** The button flow. It ends a running autofill request first, as the browser requires. */
-  signIn(): Promise<void>;
+  signIn: () => Promise<void>;
 }
 
 export interface PasskeySignInOptions {
@@ -254,9 +254,9 @@ export interface UsePasskeyEnrollment {
   error: AuthHookError | null;
   retryAfter: number;
   /** Creates a passkey and registers it. From `idle`. */
-  register(): Promise<void>;
+  register: () => Promise<void>;
   /** Back to `idle`, for example to add one more passkey. Cancels a running registration. */
-  reset(): void;
+  reset: () => void;
 }
 
 export interface PasskeyEnrollmentOptions {

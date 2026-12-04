@@ -246,6 +246,26 @@ describe("useEmailSignIn", () => {
     expect(hook.result.current.state).toMatchObject({ status: "code_sent", email: OTHER });
   });
 
+  it("sends one code check when the code is sent again while the first check runs", async () => {
+    const f = await fixture();
+    const page = f.page();
+    const hook = track(page, useEmailSignIn);
+    await act(() => hook.result.current.requestCode(EMAIL));
+    const code = f.codeFor(EMAIL);
+    const sentBefore = page.browser.requests.length;
+
+    // Two submits of one render: both calls see the state before the check started.
+    const { verifyCode } = hook.result.current;
+    const held = page.browser.hold(AUTH_ROUTES.emailVerify);
+    const first = start(() => verifyCode(code));
+    await held.reached;
+    const second = start(() => verifyCode(code));
+    held.release();
+    await act(() => Promise.all([first, second]));
+    expect(page.browser.requests.length).toBe(sentBefore + 1);
+    expect(hook.result.current.state.status).toBe("signed_in");
+  });
+
   it("keeps the flow on a host limit of the code check and holds a new code too", async () => {
     let limited = false;
     const f = await fixture({

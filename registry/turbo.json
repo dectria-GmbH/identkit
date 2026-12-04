@@ -1,0 +1,22 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "inputs": ["src/**", "$TURBO_ROOT$/registry.json", "package.json"],
+      "outputs": ["r/**"]
+    },
+    "test": {
+      "dependsOn": ["//#build", "^build", "build"],
+      "inputs": [
+        "src/**",
+        "test/**",
+        "r/**",
+        "$TURBO_ROOT$/registry.json",
+        "package.json",
+        "tsconfig.json",
+        "vitest.config.ts"
+      ]
+    }
+  }
+}

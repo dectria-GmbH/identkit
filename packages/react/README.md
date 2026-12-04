@@ -182,7 +182,10 @@ on `confirm()`, a POST that the person starts. A mail scanner that opens the lin
 anyone in. The token stays out of the state. From `confirm()` on, the hook is bound to that
 token: it keeps the result of `confirm()` and checks no other token. After a limit, a network
 error or a server error, the state is `valid` with the error, and `confirm()` tries the same
-token again. Every other error is final: `invalid` with the error.
+token again. Every other error is final: `invalid` with the error. `isRetryableLinkError(code)`
+says whether an error can pass on a second try, so a screen can offer `inspect()` after a failed
+check. Serve the link page with `Referrer-Policy: no-referrer`, and start no analytics before the
+token is out of the address bar.
 
 ### usePasskeySignIn
 
