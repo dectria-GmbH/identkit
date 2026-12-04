@@ -13,6 +13,30 @@ pnpm --filter @identkit/example dev
 
 Open <http://localhost:3000>. The app redirects to `/de`; the language link switches to `/en`.
 
+### Cookies on http://localhost
+
+The handler sets `__Host-` cookies, and a `__Host-` cookie must be `Secure`. Browsers differ on
+`Secure` cookies over plain `http://localhost`:
+
+- Chromium keeps them (tested with Chrome for Testing 156 on 2026-12-04, the browser of the
+  e2e job), and so does Firefox
+  ([httpwg/http-extensions#2605](https://github.com/httpwg/http-extensions/issues/2605)).
+  `pnpm dev` works there.
+- Safari drops them, so every sign-in ends signed out
+  ([WebKit bug 232088](https://bugs.webkit.org/show_bug.cgi?id=232088), still open on
+  2026-12-04).
+
+For Safari, run the app over https:
+
+```sh
+pnpm --filter @identkit/example dev:https
+```
+
+It runs `next dev --experimental-https` with `EXAMPLE_ORIGIN=https://localhost:3000`. On the
+first start, Next.js uses [mkcert](https://github.com/FiloSottile/mkcert) to create a local
+certificate authority and adds it to the system trust store. That is why `pnpm dev` stays on
+http and https is opt-in.
+
 The server keeps every account in memory and loses it on a restart. It sends no mail: codes and
 sign-in links appear in the server log. There is no database, no Docker and no external service.
 
@@ -22,7 +46,11 @@ sign-in links appear in the server log. There is no database, no Docker and no e
 - `lib/server/identkit.ts`: identkit with the memory store, a log mail sender and random keys.
   Set `EXAMPLE_ORIGIN` if the app does not run on `http://localhost:3000`. Passkeys need that
   origin to match the address bar.
-- `proxy.ts`, `i18n/`, `messages/`: next-intl, default locale `de`, also `en`.
+- `proxy.ts`, `i18n/`, `messages/`: next-intl, default locale `de`, also `en`. `global.d.ts`
+  types the app texts from `messages/de.json`.
+- `next.config.ts`: every page sends `Referrer-Policy: no-referrer`, because the link page
+  holds the token in its address until the page removes it. The mailed link points at
+  `/de/link`, so no locale redirect repeats the token.
 - `components/identkit/`, `lib/identkit/`: the registry items, installed by the shadcn CLI.
 - `components/demo/`: one page component per screen. It picks the identkit messages by locale
   (`lib/identkit-messages.ts`) and wires the callbacks to the router.

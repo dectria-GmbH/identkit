@@ -12,7 +12,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { join, normalize } from "node:path";
+import { join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const app = fileURLToPath(new URL("..", import.meta.url));
@@ -35,7 +35,7 @@ if (!existsSync(join(built, "registry.json"))) {
 const server = createServer((request, response) => {
   const name = normalize(decodeURIComponent(new URL(request.url ?? "/", "http://x").pathname));
   const file = join(built, name);
-  if (!file.startsWith(built) || !existsSync(file)) {
+  if (!file.startsWith(built + sep) || !existsSync(file)) {
     response.writeHead(404).end();
     return;
   }

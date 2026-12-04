@@ -1,4 +1,5 @@
 import { getTranslations, setRequestLocale } from "next-intl/server";
+import { pageLocale } from "@/i18n/routing";
 import { SessionPanel } from "@/components/demo/session-panel";
 import { Link } from "@/i18n/navigation";
 
@@ -12,7 +13,7 @@ const SCREENS = [
 
 export default async function Home({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
-  setRequestLocale(locale);
+  setRequestLocale(pageLocale(locale));
   const t = await getTranslations("home");
   const nav = await getTranslations("nav");
   return (

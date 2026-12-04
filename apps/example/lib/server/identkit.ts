@@ -9,6 +9,7 @@ import {
   type AuditSink,
   type MailSender,
 } from "identkit";
+import { routing } from "@/i18n/routing";
 
 // The whole server side of the example: identkit with an in-memory store, mounted as one
 // route handler. Everything lives in this process and is gone after a restart. A real app
@@ -31,7 +32,9 @@ function createLogMail(outbox: OutboxMail[]): MailSender {
       console.info(`[identkit example] code for ${to}: ${code}`);
     },
     async sendSignInLink({ to, token }) {
-      const link = `${ORIGIN}/link?token=${encodeURIComponent(token)}`;
+      // The final path of the page: a locale redirect would carry the token a second time.
+      const path = `/${routing.defaultLocale}/link`;
+      const link = `${ORIGIN}${path}?token=${encodeURIComponent(token)}`;
       outbox.push({ to, link });
       console.info(`[identkit example] sign-in link for ${to}: ${link}`);
     },

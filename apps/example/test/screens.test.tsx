@@ -50,6 +50,8 @@ describe("installed screens with the route handler", () => {
     const tab = createTab();
     await tab.client.linkRequest({ email: "link@example.com" });
     const link = new URL(lastMail("link@example.com")?.link ?? "http://x/");
+    // The final path of the page, so that no locale redirect repeats the token.
+    expect(link.pathname).toBe("/de/link");
     const token = link.searchParams.get("token");
     const onSignedIn = vi.fn();
     render(<LinkSignIn token={token} messages={en} onSignedIn={onSignedIn} />, {

@@ -44,8 +44,13 @@ for (const [locale, t] of Object.entries(LOCALES)) {
     });
 
     test("link landing asks before it signs in", async ({ page }) => {
-      await page.goto(`/${locale}/link?token=not-a-real-token`);
+      const response = await page.goto(`/${locale}/link?token=not-a-real-token`);
+      // The page holds the token in its address until it removes it: no redirect may repeat
+      // it, and no request may send it on as a referrer.
+      expect(response?.request().redirectedFrom()).toBeNull();
+      expect(response?.headers()["referrer-policy"]).toBe("no-referrer");
       await expect(page).toHaveURL(new RegExp(`/${locale}/link$`));
+      await expect(page.getByRole("heading", { level: 2 }).first()).toBeFocused();
       await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toBeVisible();
       await check(page, "link-invalid");
       await page.getByRole("button", { name: t.requestNew }).click();
