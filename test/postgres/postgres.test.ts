@@ -274,6 +274,7 @@ describe.skipIf(!url)("postgresql", () => {
       "0010_invitations_and_sign_in_links.sql",
       "0011_validate_otp_purpose.sql",
       "0012_otp_client.sql",
+      "0013_recovery_codes.sql",
     ]);
     expect(await migrateIdentkit(db)).toEqual([]);
     store = createPostgresStore(db);
@@ -318,7 +319,10 @@ describe.skipIf(!url)("postgresql", () => {
           code_digest, created_at, expires_at, attempts, max_attempts)
         VALUES ('old-flow', 'sign_in', 'old@example.org', 'old-addr', NULL, 'digest',
           ${createdAt}, ${expiresAt}, 0, 5)`.execute(upgradeDb);
-      expect(await migrateIdentkit(upgradeDb)).toEqual(["0012_otp_client.sql"]);
+      expect(await migrateIdentkit(upgradeDb)).toEqual([
+        "0012_otp_client.sql",
+        "0013_recovery_codes.sql",
+      ]);
       const upgraded = createPostgresStore(upgradeDb);
       expect(await upgraded.otp.findById("old-flow")).toMatchObject({
         id: "old-flow",
@@ -475,6 +479,105 @@ describe.skipIf(!url)("postgresql", () => {
     expect(await devices.findByAnyDigest(`${id}-digest-3`)).toBeNull();
     expect(await devices.findByAnyDigest(`${id}-digest`)).toBeNull();
     expect(await retiredRows()).toBe(0);
+  });
+
+  it("deleting an account row removes its recovery codes", async () => {
+    if (!db) throw new Error("database not initialised");
+    const codes = requireStore().recoveryCodes;
+    if (!codes) throw new Error("store has no recoveryCodes");
+    const at = new Date("2030-01-01T00:00:00.000Z");
+    const id = `recovery-${randomBytes(6).toString("hex")}`;
+    await requireStore().accounts.insert({
+      id,
+      email: `${id}@example.org`,
+      webauthnUserId: `${id}-wu`,
+      status: "active",
+      createdAt: at,
+      personKeyDigest: null,
+      assuranceLevel: null,
+      identityVerifiedAt: null,
+    });
+    await codes.replaceSet(id, [
+      {
+        id: `${id}-1`,
+        accountId: id,
+        setId: `${id}-set`,
+        codeDigest: `${id}-d1`,
+        createdAt: at,
+        usedAt: null,
+      },
+    ]);
+    // The control: the row exists before the delete.
+    expect((await codes.summary(id))?.total).toBe(1);
+    await db.deleteFrom("identkit_accounts").where("id", "=", id).execute();
+    expect(await codes.summary(id)).toBeNull();
+  });
+
+  it("recovery codes: replaceSet waits for the account row lock", async () => {
+    const database = db;
+    if (!database) throw new Error("database not initialised");
+    const codes = requireStore().recoveryCodes;
+    if (!codes) throw new Error("store has no recoveryCodes");
+    const t = setup({ store: requireStore() });
+    const created = await t.ik.accounts.create({ email: "pg-recovery-lock@example.org" });
+    if (created.status !== "created") throw new Error("not created");
+    const accountId = created.account.id;
+    const at = t.clock.now();
+    const row = (suffix: string) => ({
+      id: `${accountId}-${suffix}`,
+      accountId,
+      setId: `${accountId}-set-${suffix}`,
+      codeDigest: `${accountId}-digest-${suffix}`,
+      createdAt: at,
+      usedAt: null,
+    });
+
+    // A transaction that holds the account row lock, as a running `replaceSet` does, and inserts
+    // its set only after the second call started.
+    let lockTaken!: () => void;
+    const locked = new Promise<void>((resolve) => (lockTaken = resolve));
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const holder = database.transaction().execute(async (trx) => {
+      await trx
+        .selectFrom("identkit_accounts")
+        .select("id")
+        .where("id", "=", accountId)
+        .forUpdate()
+        .executeTakeFirst();
+      lockTaken();
+      await released;
+      const held = row("held");
+      await trx
+        .insertInto("identkit_recovery_codes")
+        .values({
+          id: held.id,
+          account_id: accountId,
+          set_id: held.setId,
+          code_digest: held.codeDigest,
+          created_at: at,
+          used_at: null,
+        })
+        .execute();
+    });
+    await locked;
+
+    let settled = false;
+    const replacing = codes.replaceSet(accountId, [row("next")]).then((deleted) => {
+      settled = true;
+      return deleted;
+    });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      // Without the row lock the delete would finish now and miss the set inserted below.
+      expect(settled).toBe(false);
+    } finally {
+      // Never leave the transaction open: it would block the schema drop.
+      release();
+      await holder;
+    }
+    expect(await replacing).toBe(1);
+    expect(await codes.summary(accountId)).toMatchObject({ setId: row("next").setId, total: 1 });
   });
 
   it("oauth: deleting an account row removes its grants, access tokens and codes", async () => {

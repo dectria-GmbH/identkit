@@ -1,5 +1,6 @@
 import { addSeconds } from "../clock.js";
 import { knownAuthMethods } from "../storage/auth-methods.js";
+import { summarizeRecoveryCodes } from "../storage/recovery-code-summary.js";
 import { applyThrottle, type ThrottleState } from "../storage/throttle-logic.js";
 import type {
   AccountRecord,
@@ -1431,6 +1432,76 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
            RETURNING token_digest`,
           accountId,
           ms(at),
+        );
+        return rows.length;
+      },
+    },
+
+    recoveryCodes: {
+      async replaceSet(accountId, codes) {
+        // Atomic: one batch, which D1 runs as one transaction with no other statement in
+        // between. It deletes the earlier set and inserts the new one, so of two concurrent
+        // calls one set stays. A `consume` is one statement and runs wholly before or after it.
+        const [deleted] = await db.batch([
+          db
+            .prepare("DELETE FROM identkit_recovery_codes WHERE account_id = ?1 RETURNING id")
+            .bind(accountId),
+          ...codes.map((code) =>
+            db
+              .prepare(
+                `INSERT INTO identkit_recovery_codes (id, account_id, set_id, code_digest,
+                   created_at, used_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
+              )
+              .bind(
+                code.id,
+                code.accountId,
+                code.setId,
+                code.codeDigest,
+                ms(code.createdAt),
+                msOrNull(code.usedAt),
+              ),
+          ),
+        ]);
+        return batchRows(deleted).length;
+      },
+      async consume(accountId, codeDigest, at) {
+        // Atomic: one UPDATE that matches only an unused code of the account.
+        const r = await one(
+          `UPDATE identkit_recovery_codes SET used_at = ?3
+           WHERE account_id = ?1 AND code_digest = ?2 AND used_at IS NULL
+           RETURNING id, set_id`,
+          accountId,
+          codeDigest,
+          ms(at),
+        );
+        return r ? { id: text(r["id"]), setId: text(r["set_id"]) } : null;
+      },
+      async summary(accountId) {
+        const rows = await all(
+          "SELECT set_id, created_at, used_at FROM identkit_recovery_codes WHERE account_id = ?1",
+          accountId,
+        );
+        return summarizeRecoveryCodes(
+          rows.map((r) => ({
+            setId: text(r["set_id"]),
+            createdAt: date(r["created_at"]),
+            usedAt: dateOrNull(r["used_at"]),
+          })),
+        );
+      },
+      async deleteAllForAccount(accountId) {
+        const rows = await all(
+          "DELETE FROM identkit_recovery_codes WHERE account_id = ?1 RETURNING id",
+          accountId,
+        );
+        return rows.length;
+      },
+      async deleteSet(accountId, setId) {
+        const rows = await all(
+          "DELETE FROM identkit_recovery_codes WHERE account_id = ?1 AND set_id = ?2 RETURNING id",
+          accountId,
+          setId,
         );
         return rows.length;
       },

@@ -7,7 +7,11 @@ import { normalizeEmail } from "./email.js";
 import { AllSessionsRevokedHookError } from "./errors.js";
 import { createAddressBudget } from "./address-budget.js";
 import { clientLockoutPrefix, lockoutKey } from "./otp-keys.js";
-import { totpEnrolmentThrottleKey, totpThrottleKey } from "./throttle-keys.js";
+import {
+  recoveryCodeThrottleKey,
+  totpEnrolmentThrottleKey,
+  totpThrottleKey,
+} from "./throttle-keys.js";
 import { emitOAuthGrantsEnded, endAllOAuthGrants } from "./oauth/grant-end.js";
 import { finishThenRunHook, type Revocation } from "./sessions.js";
 import type { AccountRecord, OAuthGrantRecord } from "./storage/types.js";
@@ -44,9 +48,9 @@ export interface Accounts {
    */
   disable(accountId: string): Promise<void>;
   /**
-   * Lifts the failure locks of the account: e-mail codes of its address (sign-in and step-up)
-   * and TOTP (checks and enrolment confirmation). Clears the lock, the lock length and both
-   * failure counts, as a success would. Returns false if the account does not exist.
+   * Lifts the failure locks of the account: e-mail codes of its address (sign-in and step-up),
+   * TOTP (checks and enrolment confirmation) and recovery codes. Clears the lock, the lock length
+   * and both failure counts, as a success would. Returns false if the account does not exist.
    * Operator only: a caller who can unlock can guess without limit. The audit event
    * `lockout.released` is written before the resets: if a reset throws, call again.
    */
@@ -139,6 +143,7 @@ export function createAccounts(
       await releaseAddress(addressDigest);
       await store.throttle.reset(totpThrottleKey(accountId));
       await store.throttle.reset(totpEnrolmentThrottleKey(accountId));
+      await store.throttle.reset(recoveryCodeThrottleKey(accountId));
       return true;
     },
     async unlockAddress(email) {

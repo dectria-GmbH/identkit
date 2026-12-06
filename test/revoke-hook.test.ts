@@ -1115,6 +1115,72 @@ describe("the error class tells whether an operation took effect", () => {
   });
 });
 
+/** Makes the audit sink throw once on each of `types`, with the message "sink down: <type>". */
+function failSinkOnEach(audit: RecordingAuditSink, types: AuditEventType[]) {
+  const emit = audit.emit.bind(audit);
+  const pending = new Set<AuditEventType>(types);
+  audit.emit = (event) => {
+    if (!pending.delete(event.type)) return emit(event);
+    throw new Error(`sink down: ${event.type}`);
+  };
+}
+
+describe("the first sink error goes up, as in 0.7.0", () => {
+  it("rule: confirmEnrolment - the refused session.revoked wins over the reset error", async () => {
+    const { state, hook } = toggledHook();
+    const { store, hooks } = hookedTotpStore();
+    const t = setup({ store, onAllSessionsRevoked: hook });
+    await t.signIn("person@example.org");
+    const b = await signInAgain(t, "person@example.org");
+    const start = await t.ik.totp.startEnrolment(b.token);
+    if (start.status !== "ok") throw new Error(start.reason);
+    hooks.failThrottleReset = 1;
+    failSinkOnEach(t.audit, ["session.revoked"]);
+    const error = await caught(
+      t.ik.totp.confirmEnrolment(b.token, {
+        factorId: start.factorId,
+        code: t.totpCode(start.secret),
+      }),
+    );
+    expect(error).toEqual(new Error("sink down: session.revoked"));
+    expect(error).not.toBeInstanceOf(AggregateError);
+    expect(hooks.failThrottleReset).toBe(0);
+    expect(state.calls).toHaveLength(1);
+  });
+
+  it("rule: confirmEnrolment - auditError is the first sink error, not an aggregate", async () => {
+    const { state, hook } = toggledHook();
+    const { store, hooks } = hookedTotpStore();
+    const t = setup({ store, onAllSessionsRevoked: hook });
+    await t.signIn("person@example.org");
+    const b = await signInAgain(t, "person@example.org");
+    const start = await t.ik.totp.startEnrolment(b.token);
+    if (start.status !== "ok") throw new Error(start.reason);
+    hooks.failThrottleReset = 1;
+    state.failing = true;
+    failSinkOnEach(t.audit, ["session.revoked"]);
+    const error = await caught(
+      t.ik.totp.confirmEnrolment(b.token, {
+        factorId: start.factorId,
+        code: t.totpCode(start.secret),
+      }),
+    );
+    expect(error).toBeInstanceOf(AllSessionsRevokedHookError);
+    expect((error as AllSessionsRevokedHookError).auditError).toEqual(
+      new Error("sink down: session.revoked"),
+    );
+  });
+
+  it("rule: accounts.disable - a sink that refuses two events raises the first error", async () => {
+    const t = setup({});
+    const a = await t.signIn("person@example.org");
+    failSinkOnEach(t.audit, ["session.revoked", "account.disabled"]);
+    const error = await caught(t.ik.accounts.disable(a.account.id));
+    expect(error).toEqual(new Error("sink down: session.revoked"));
+    expect(error).not.toBeInstanceOf(AggregateError);
+  });
+});
+
 describe("a retried accounts.disable", () => {
   it("rule: no duplicate event - a retry after a session.revoked sink error does not record account.disabled again", async () => {
     const { state, hook } = toggledHook();

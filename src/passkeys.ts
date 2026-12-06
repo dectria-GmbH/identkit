@@ -5,6 +5,8 @@ import { isTokenShaped, randomToken } from "./crypto.js";
 import { assertMethodAllowed } from "./email-otp.js";
 import { PasskeyCleanupError } from "./errors.js";
 import type { PasskeyCore } from "./passkey-core.js";
+import { runAll } from "./first-error.js";
+import type { SecondFactorHooks } from "./recovery-codes.js";
 import { toAccountView, type AccountView } from "./accounts.js";
 import { emitAgentsRevoked, revokeAllAgents } from "./agents.js";
 import { emitApiTokensRevoked, revokeAllApiTokens } from "./api-tokens.js";
@@ -135,6 +137,7 @@ export function createPasskeys(
   core: PasskeyCore,
   sessions: Sessions,
   internals: SessionInternals,
+  factorHooks: SecondFactorHooks,
 ): Passkeys {
   const { config, store, hasher, clock } = ctx;
 
@@ -460,6 +463,9 @@ export function createPasskeys(
       let activated = false;
       let outcome: true | RegistrationDenied;
       try {
+        // Codes of an account without a factor are stale: they go before this passkey is active.
+        // This also covers the rollback deletes above, which do not clean up codes themselves.
+        await factorHooks.activating(account.id);
         activated = await store.credentials.activate(
           verified.credentialId,
           account.id,
@@ -643,9 +649,15 @@ export function createPasskeys(
         removed ? removedEvent : null,
       );
       // Hook last: a throwing hook must not skip the audit event, nor a throwing sink the hook.
-      await finishThenRunHook(revoked, async () => {
-        if (removed) await ctx.emit(removedEvent);
-      });
+      // The recovery code cleanup runs also on a retry, and also when the sink throws.
+      await finishThenRunHook(revoked, () =>
+        runAll(
+          async () => {
+            if (removed) await ctx.emit(removedEvent);
+          },
+          () => factorHooks.removedStep(loaded.record.accountId),
+        ),
+      );
       return removed ? { status: "removed" } : { status: "denied", reason: "not_found" };
     },
 
@@ -663,8 +675,11 @@ export function createPasskeys(
         reason: "administrative",
       } as const;
       // A retry finds no open token and cannot record the token revocation any more.
+      let tokensRecorded = false;
       const recordTokensBestEffort = async () => {
-        if (tokensEvent) await ctx.emit(tokensEvent).catch(() => undefined);
+        if (!tokensEvent || tokensRecorded) return;
+        tokensRecorded = true;
+        await ctx.emit(tokensEvent).catch(() => undefined);
       };
       let removed: boolean;
       let revoked: Revocation;
@@ -682,13 +697,19 @@ export function createPasskeys(
       }
       // Hook last: a throwing hook must not skip the audit events, nor a throwing sink the hook.
       await finishThenRunHook(revoked, async () => {
-        try {
-          // The removal first: a retry finds no passkey and cannot record it any more.
-          if (removed) await ctx.emit(removedEvent);
-        } catch (error) {
+        // Each step runs also when the other throws; one error goes up as it is. An
+        // `AggregateError` comes only when a cleanup store step fails (see `runAll`). The
+        // removal event first: a retry finds no passkey and cannot record it any more. The
+        // recovery code cleanup also runs on a retry.
+        await runAll(
+          async () => {
+            if (removed) await ctx.emit(removedEvent);
+          },
+          () => factorHooks.removedStep(accountId),
+        ).catch(async (error: unknown) => {
           await recordTokensBestEffort();
           throw error;
-        }
+        });
         if (tokensEvent) await ctx.emit(tokensEvent);
       });
       return removed;

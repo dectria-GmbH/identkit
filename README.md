@@ -115,6 +115,9 @@ const session = await identkit.sessions.validate(tokenFromCookie);
 - `totp`: `startEnrolment(sessionToken)`, `confirmEnrolment(sessionToken, { factorId, code })`,
   `verifySecondFactor(pendingToken, { code })`, `get(accountId)`, `remove(sessionToken)`,
   `revoke(accountId)` (also deletes pending enrolments), `reseal(accountId)`.
+- `recoveryCodes`: `generate(sessionToken)`, `remaining(sessionToken)`, `redeem(grant, { code })`,
+  `status(accountId)`, `revoke(accountId)`. Only with the option `recoveryCodes`; see "Recovery
+  codes" under "How the rules work".
 - `stepUp`: `requestEmailCode(sessionToken, { context? })`,
   `verifyEmailCode(sessionToken, { flowId, code })`, `startPasskey(sessionToken)`,
   `finishPasskey(sessionToken, response)`, `verifyTotp(sessionToken, { code })`.
@@ -157,7 +160,8 @@ const session = await identkit.sessions.validate(tokenFromCookie);
 Administrative calls take bare ids and trust their caller. Expose them only to privileged code, or
 check ownership yourself before you pass client input: all of `accounts`, `passkeys.list`,
 `passkeys.revoke`, `passkeys.issueEnrollmentToken`, `passkeys.revokeEnrollmentTokens`, `totp.get`,
-`totp.revoke`, `totp.reseal`, `sessions.revokeById`, `sessions.revokeAll`,
+`totp.revoke`, `totp.reseal`, `recoveryCodes.status`, `recoveryCodes.revoke`,
+`sessions.revokeById`, `sessions.revokeAll`,
 `identityVerification.start`, `identityVerification.refresh`, `identityVerification.get`,
 `oidc.importLink`, `oidc.listLinks`, `oidc.removeLink`, every `apiTokens` call except `verify`, and
 `oauth.listGrants`, `oauth.revokeGrant`, `oauth.revokeAll`, `oauth.getClient`, `oauth.deleteClient`,
@@ -175,7 +179,7 @@ Standalone functions: `checkApprovalEvidence({ evidence, verifier | hasher })`, 
 (see "Cookies"), `apiTokenOptionsSchema`, `oauthOptionsSchema`,
 `createWebCryptoJwtSigner(options)`, `jwtOptionsSchema`, `deviceOptionsSchema`,
 `agentOptionsSchema`, `sendLimitOptionsSchema`, `signInLinkOptionsSchema`,
-`invitationOptionsSchema`,
+`invitationOptionsSchema`, `recoveryCodeOptionsSchema`,
 `deviceProofInput(sessionId, challenge)` and the constants `DEVICE_PROOF_CONTEXT`,
 `MICROSOFT_CONSUMER_TENANT_ID`, `JWT_ALGORITHMS` and `RESERVED_JWT_CLAIMS`. Constant `TOTP_INTEROPERABLE_PARAMETERS`
 (`{ algorithm: "SHA1", digits: 6 }`).
@@ -224,19 +228,20 @@ Passkey options and responses use the WebAuthn JSON forms, so a browser can pass
 The operator chooses the methods. identkit enforces the policy on every call; it does not store
 the policy or decide who may change it. Pass a function to apply policy changes at once.
 
-Every field is required, except `signInMailRecipients`, whose default is `any`, and
-`privilegedSecondFactor`, whose default is `required`.
+Every field is required, except `signInMailRecipients`, whose default is `any`,
+`privilegedSecondFactor`, whose default is `required`, and `recoveryCodes`, whose default is `all`.
 
-| Field                        | Values                                         | Effect                                                                                                                                                                                     |
-| ---------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `signInMethods`              | `email_otp`, `passkey`, `oidc`                 | Methods that may start a session. TOTP never starts a session on its own. `oidc` is sign-in through an external provider (`identkit.oidc`).                                                |
-| `secondFactor`               | `none`, `if_enrolled`                          | After an e-mail code: full session, or a pending state that needs a second factor if the account has one (passkey or TOTP).                                                                |
-| `secondFactorMethods`        | `passkey`, `totp` (one or both)                | Methods that may complete the pending state.                                                                                                                                               |
-| `stepUpMethods`              | `email_otp`, `passkey`, `totp`                 | Methods that may satisfy a step-up. `requireStepUp` can narrow the list, never widen it.                                                                                                   |
-| `approvalEvidenceLevels`     | `signature`, `code-confirmation` (one or both) | Approval evidence levels accepted, exactly as listed. `["signature"]` refuses code confirmations; a code-only list refuses signatures. A call can narrow it with `levels`, never widen it. |
-| `createAccountOnFirstSignIn` | `true`, `false`                                | If false, an e-mail sign-in for an address without an account fails like a wrong code, unless the address has an open invitation.                                                          |
-| `signInMailRecipients`       | `any`, `known`                                 | `any` (default): a sign-in code or link goes to every valid address. `known`: only to an active account or to an invited address without one. The answer is the same.                      |
-| `privilegedSecondFactor`     | `required`, `as_policy`                        | `required` (default): a privileged account always needs a second factor. `as_policy`: a privileged account follows `secondFactor` and `secondFactorMethods` like any other account.        |
+| Field                        | Values                                         | Effect                                                                                                                                                                                          |
+| ---------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `signInMethods`              | `email_otp`, `passkey`, `oidc`                 | Methods that may start a session. TOTP never starts a session on its own. `oidc` is sign-in through an external provider (`identkit.oidc`).                                                     |
+| `secondFactor`               | `none`, `if_enrolled`                          | After an e-mail code: full session, or a pending state that needs a second factor if the account has one (passkey or TOTP).                                                                     |
+| `secondFactorMethods`        | `passkey`, `totp` (one or both)                | Methods that may complete the pending state.                                                                                                                                                    |
+| `stepUpMethods`              | `email_otp`, `passkey`, `totp`                 | Methods that may satisfy a step-up. `requireStepUp` can narrow the list, never widen it.                                                                                                        |
+| `approvalEvidenceLevels`     | `signature`, `code-confirmation` (one or both) | Approval evidence levels accepted, exactly as listed. `["signature"]` refuses code confirmations; a code-only list refuses signatures. A call can narrow it with `levels`, never widen it.      |
+| `createAccountOnFirstSignIn` | `true`, `false`                                | If false, an e-mail sign-in for an address without an account fails like a wrong code, unless the address has an open invitation.                                                               |
+| `signInMailRecipients`       | `any`, `known`                                 | `any` (default): a sign-in code or link goes to every valid address. `known`: only to an active account or to an invited address without one. The answer is the same.                           |
+| `privilegedSecondFactor`     | `required`, `as_policy`                        | `required` (default): a privileged account always needs a second factor. `as_policy`: a privileged account follows `secondFactor` and `secondFactorMethods` like any other account.             |
+| `recoveryCodes`              | `all`, `non_privileged`, `off`                 | Who may generate and redeem recovery codes (option `recoveryCodes`). `all` (default): every account. `non_privileged`: accounts that `isPrivilegedAccount` calls not privileged. `off`: nobody. |
 
 Recipients of sign-in codes and links:
 
@@ -329,6 +334,10 @@ confirmed by a standard or an owner decision; choose your own from your risk ana
 | `totp.lockout.windowSeconds`              | 900                                 | 60 to 86400                                                                   | Assumption                                                                                                                                                                |
 | `totp.lockout.lockSeconds`                | 900                                 | 60 to 86400                                                                   | Assumption                                                                                                                                                                |
 | `totp.lockout.maxLockSeconds`             | 86400                               | 60 to 30 days, at least `lockSeconds`                                         | Assumption                                                                                                                                                                |
+| `recoveryCodes.count`                     | 10                                  | 1 to 20                                                                       | Codes per set. Assumption.                                                                                                                                                |
+| `recoveryCodes.length`                    | 24                                  | 23 to 32 Crockford base32 characters (5 bits each)                            | Lower bound: 115 bits. OWASP ASVS 5.0.0 6.5.2 allows a standard hash for a lookup secret of 112 bits or more. Value: assumption (6 groups of 4).                          |
+| `recoveryCodes.enrollmentTtlSeconds`      | 600                                 | 60 to 3600                                                                    | Lifetime of the enrollment token that a code yields. Assumption.                                                                                                          |
+| `recoveryCodes.lockout.*`                 | as `totp.lockout`                   | as `totp.lockout`                                                             | Failed codes per account. Assumption.                                                                                                                                     |
 | `oidc.transactionTtlSeconds`              | 600                                 | 60 to 1800                                                                    | Time between `begin` and `finish`. Assumption.                                                                                                                            |
 | `oidc.clockSkewSeconds`                   | 60                                  | 0 to 300                                                                      | Tolerance for `exp`, `nbf` and `iat`. Assumption.                                                                                                                         |
 | `oidc.jwksCacheSeconds`                   | 3600                                | 60 to 86400                                                                   | How long provider keys are used before a new fetch. Assumption.                                                                                                           |
@@ -347,7 +356,8 @@ Fixed values:
 | Code attempts per pending approval | 1                                                                       | Design choice: a wrong code ends the pending approval |
 
 The section `oidc` is optional; every value inside it is required. It is needed only with the
-option `oidc` (see "External sign-in (OpenID Connect)").
+option `oidc` (see "External sign-in (OpenID Connect)"). The same holds for the section
+`recoveryCodes` and the option `recoveryCodes` (see "Recovery codes").
 
 Options that are not configuration but are required: `isPrivilegedAccount` (see "Sign-in
 policy"), and `sealer` whenever the policy names TOTP or the option `oidc` is set (`secondFactorMethods`, `stepUpMethods`,
@@ -565,11 +575,12 @@ Sessions:
   operation's own events, so a failing sink cannot leave your application's sessions live.
   identkit still offers every other event of the operation to the sink (a refused
   `session.revoked` does not skip `account.disabled`, `totp.removed` or `passkey.registered`).
-  Then the first sink error goes up after the hook ran. If the hook throws as well,
-  `AllSessionsRevokedHookError` goes up, because only the hook needs a re-run, and its
-  `auditError` holds that first sink error: the refused event is missing, and later events may
-  be missing too if the sink stayed down. In `totp.confirmEnrolment`, `auditError` can also hold
-  the throttle store's error from the reset after a successful enrolment. Without such a
+  Then the first sink error goes up after the hook ran. (With the option `recoveryCodes`, a
+  failing store step of the cleanup joins it in an `AggregateError`; see "TOTP".) If the hook
+  throws as well, `AllSessionsRevokedHookError` goes up, because only the hook needs a re-run,
+  and its `auditError` holds that first sink error: the refused event is missing, and later
+  events may be missing too if the sink stayed down. In `totp.confirmEnrolment`, `auditError` can
+  also hold the throttle store's error from the reset after a successful enrolment. Without such a
   failure, `auditError` is undefined. In short: sink fails only, the sink's error goes up; hook
   fails only, `AllSessionsRevokedHookError` without `auditError`; both fail,
   `AllSessionsRevokedHookError` with `auditError`. After a rollback, each of these goes up as
@@ -628,13 +639,15 @@ Passkeys:
   identkit accepts only the `none` attestation format.
 - The first passkey needs a full session with a fresh step-up. A further passkey needs a fresh
   passkey step-up. An enrollment token (single use, for onboarding or recovery) also allows
-  registration. Adding or removing a passkey revokes the other sessions of the account.
+  registration. `recoveryCodes.redeem` issues one too (see "Recovery codes"). Adding or
+  removing a passkey revokes the other sessions of the account.
 - Enrollment tokens can be revoked. A new token revokes every earlier token of the account, and
-  so do `passkeys.revoke` and `passkeys.revokeEnrollmentTokens`. A registration that is using a
-  token at that moment fails its next check after the insert and its passkey goes. A
-  registration that passed its last check before the revocation keeps its passkey, so list the
-  account's passkeys after a revocation. For a recovery, revoke the lost passkey first and issue
-  the token after it.
+  so do `passkeys.revoke`, `passkeys.revokeEnrollmentTokens`, `totp.revoke`,
+  `recoveryCodes.revoke`, and, only with the option `recoveryCodes`, the removal of the account's
+  last second factor. A registration that is using a token at that moment fails its next check
+  after the insert and its passkey goes. A registration that passed its last check before the
+  revocation keeps its passkey, so list the account's passkeys after a revocation. For a
+  recovery, revoke the lost factor first, then issue the token.
 - Every challenge is single use, bound to its purpose, and expires. The challenges of
   registration, second factor, step-up and approval are also bound to a session. The challenge
   of the discoverable sign-in (`startSignIn`) has no session: any client can complete it with a
@@ -734,13 +747,108 @@ TOTP:
   of them for `revoke`). If that revocation fails, enrolment removes the factor again and ends
   every session; `revoke` ends all sessions also when it finds no factor, so a retry after an
   error completes it. Removal retries once. If the retry fails too, the factor stays removed and
-  `remove` throws `SessionsNotRevokedError`: a retried `remove` answers `not_found`, so finish
+  `remove` throws `SessionsNotRevokedError`: a retried `remove` answers `not_found` (within the
+  step-up window; after it, `step_up_required`), so finish
   with `sessions.revokeAll(error.accountId, error.revokeAllOptions)`, which also runs the hook.
+  With recovery codes on, the cleanup of the codes still runs. If it fails too, the `cause` of
+  `SessionsNotRevokedError` is an `AggregateError` of the revocation error and the cleanup error,
+  in this order; otherwise the cause is the revocation error. This cause aggregates any failure of
+  the cleanup, also a sink error on the cleanup's own events: it follows a different rule than the
+  thrown error. Errors of the audit sink keep the
+  rule of "Audit events": the first sink error goes up, also from a sink that is down, and also
+  if the sink refuses the cleanup's own events (`recovery_codes.revoked` and `enrollment.revoked`).
+  With the option `recoveryCodes`, the call throws an `AggregateError` only when a store step of
+  the cleanup fails and another step fails too. The store steps are the deletion of the codes, both
+  passes that end enrollment tokens and the read of the account's factors. The calls are
+  `passkeys.remove`, `passkeys.revoke`, `totp.remove`, `totp.revoke` and `recoveryCodes.revoke`.
+  The `errors` of the `AggregateError` hold the errors in step order, the first failure first,
+  and `auditError` of an `AllSessionsRevokedHookError` then holds it. It can nest in another one:
+  read `errors` recursively. A cleanup step that throws a value that is no object goes up as
+  `Error(String(value), { cause: value })`. Without the option, no error changes shape.
   If the first attempt committed and lost its reply, the retry finds no live session: the hook
   gets an empty `revokedSessionIds`, and no `session.revoked` event is recorded for the sessions
   that the first attempt revoked.
 - A TOTP second factor or step-up checks after its write that the same factor is still the
   account's active factor. A removal that raced with the check yields no session and no step-up.
+
+Recovery codes:
+
+- Off unless you pass the option `recoveryCodes: { notify }` and the configuration section
+  `recoveryCodes`, and apply the migration (PostgreSQL `0013_recovery_codes.sql`, D1
+  `0010_recovery_codes.sql`). Without the option, every `recoveryCodes` call throws
+  `NotConfiguredError`. With the option and no section, or a store without the member
+  `recoveryCodes`, `createIdentkit` throws `NotConfiguredError`.
+- `generate(sessionToken)` needs a full session, a second factor (passkey or TOTP) and a fresh
+  step-up with the strongest factor of the account, as for a factor change (see "TOTP"). It
+  returns `count` new codes and deletes the earlier set of the account. This is the only time the
+  codes are visible. Each code has `length` Crockford base32 characters, drawn by rejection
+  sampling over Web Crypto `getRandomValues`, shown in groups of four joined by `-`. `redeem`
+  accepts lower case, spaces and hyphens, and reads O as 0 and I and L as 1. identkit stores only
+  the keyed HMAC digest of each code, bound to the account.
+- `redeem(grant, { code })` takes a pending sign-in (`{ pendingToken }`, after the first factor) or
+  a full session (`{ sessionToken }`). The account must still have a second factor. A success
+  spends the code and returns a single-use enrollment token that expires after
+  `enrollmentTtlSeconds`, and `remaining`, the unused codes of the set. It revokes the pending
+  sign-in and every earlier enrollment token of the account. A code works once: of concurrent
+  redemptions of one code, exactly one succeeds. Every failure answers `invalid` or `locked`; the
+  audit event has the reason.
+- Scope: the enrollment token only registers a passkey (`passkeys.startRegistration` and
+  `finishRegistration` with `{ enrollmentToken }`), which revokes every session of the account. It
+  is no session, no step-up and no approval evidence. A code never removes a factor: revoke the lost
+  one after the new passkey works. The new passkey then gives the passkey step-up for a new set.
+- Failed codes count per account under `recoveryCodes.lockout`, before the comparison, as for TOTP.
+  A malformed input (wrong length or a character outside the alphabet) counts no attempt. A success
+  resets the count, and `accounts.unlock(accountId)` lifts the lock. Anyone with the first factor
+  can lock it: a denial of service traded for brute-force protection.
+- `notify` is required. identkit calls it after each `generate` and each redemption, after the
+  audit events, with `{ accountId, kind, remaining }`, never a code. Tell the owner, for example by
+  mail. If it throws, the call throws `RecoveryCodeNotifyError`: after `generate`, the new set is
+  deleted (only that set, never one that a concurrent `generate` stored) and no code is returned.
+  After a redemption, the code stays spent, and the enrollment token is revoked and not returned.
+- The policy field `recoveryCodes` decides who may use them. `non_privileged`: identkit calls
+  `isPrivilegedAccount`; a privileged account gets `not_allowed` from `generate` and `invalid` from
+  `redeem`, and no code is spent. `off`: `generate` and `redeem` throw `MethodNotAllowedError`;
+  `status`, `remaining` and `revoke` still work.
+- When a passkey or TOTP removal or revocation leaves the account without a second factor, identkit
+  deletes its codes (`recovery_codes.revoked`, reason `last_factor_removed`) and revokes its
+  enrollment tokens (`enrollment.revoked`, reason `last_factor_removed`), so a token that a code
+  produced does not outlive the last factor. `recoveryCodes.revoke` and `totp.revoke` also revoke
+  the account's enrollment tokens, as `passkeys.revoke` does; `totp.revoke` does so also without
+  the option. Before a passkey or TOTP factor
+  becomes active on an account with no other active second factor, identkit deletes codes that an
+  earlier failed cleanup left (`recovery_codes.revoked`, reason `stale_before_first_factor`). So
+  printed codes never come back with a later factor. The rest of this runs only while the
+  option `recoveryCodes` is set (see "Operator duties").
+- After its writes, `generate` checks its grant again (session, factor and step-up) and deletes its
+  own set if the grant is gone. After `notify` it checks that its set is still the stored one. If
+  a concurrent `generate` replaced the set, or a concurrent `revoke` or last-factor removal
+  deleted it, the call answers `denied` with reason `superseded` and shows no code: its codes are
+  dead, and a replacing set stands. `redeem` checks the session, the account, a second factor and
+  the spent code's set again after it issued the token, and revokes the token if one is gone.
+
+Recovery codes and the standards:
+
+- OWASP ASVS 5.0.0 6.5.1 (lookup secrets are usable once), 6.5.2 (a standard hash is allowed from
+  112 bits; the minimum length gives 115 bits) and 6.5.3 (generated with a CSPRNG) hold for these
+  codes.
+- ASVS 5.0.0 6.4.4 (Level 2) asks for identity proofing at the enrolment level when a factor is
+  lost. A recovery code is no identity proofing: it proves that the person holds a secret that the
+  owner saved. If you need 6.4.4, set `non_privileged` or `off`, and recover through
+  `identityVerification` and `passkeys.issueEnrollmentToken`.
+- NIST SP 800-63B-4, section "Recovery at AAL2", allows one saved recovery code together with an
+  authentication by a single-factor authenticator bound to the account. identkit's first factor is
+  an e-mail code, a sign-in link or an external provider. NIST does not accept e-mail as an
+  authenticator (see "Sign-in policy"), so a redemption after an e-mail first factor is not that
+  option.
+- NIST section "Saved Recovery Codes" asks for at least 64 bits, throttling and invalidation after
+  use, and refers to Sec. 3.1.1.2 (salted password hashing) for storage. identkit stores a keyed
+  HMAC bound to the account, not a salted password hash. That meets the look-up secret rule in
+  Sec. 3.1.2.2, which allows an unsalted hash for secrets of at least 112 bits; the minimum code
+  length gives 115 bits. It does not meet Sec. 3.1.1.2 as written. NIST also asks for a new code
+  after each use. identkit does not issue one: `redeem` returns `remaining`, and your UI asks the
+  owner to generate a new set after the new passkey works.
+- NIST section "Account Recovery Notification" asks for a notification after every account
+  recovery. That is why `notify` is required and fails closed.
 
 Secret storage and rotation:
 
@@ -2532,6 +2640,21 @@ and `method`: `invitation_link` or `session`), `invitation.accept_failed` (reaso
 types `AuditEventType` and `HashPurpose` and the reasons grow: an exhaustive `switch` stops
 compiling.
 
+Recovery code events carry `setId`, `count`, `recoveryCodeId` or `remaining`, never a code or its
+digest: `recovery_codes.generated` (with `setId` and `count`), `recovery_codes.revoked` (reason
+`regenerated`, `last_factor_removed`, `stale_before_first_factor`, `administrative` or
+`notify_failed`, with `count`),
+`recovery_code.redeemed` (with `setId`, `recoveryCodeId` and `remaining`),
+`recovery_code.redeem_failed` (reason `no_session`, `not_allowed`, `no_second_factor`, `locked`,
+`malformed`, `wrong_code`, `no_codes` or `factor_removed`) and `recovery_code.locked`. A redemption
+also records `enrollment.issued` with reason `recovery_code`, and revokes a pending sign-in with
+`session.revoked` reason `recovery_code`. A failed `notify` after a redemption records
+`enrollment.revoked` with reason `notify_failed`. A lockdown that ends enrollment tokens records
+`enrollment.revoked` with reason `recovery_codes_revoked` (`recoveryCodes.revoke`), `totp_revoked`
+(`totp.revoke`) or `last_factor_removed`. The types `AuditEventType`, `AuditEvent` (new
+fields `setId`, `recoveryCodeId`, `count` and `remaining`) and the reasons grow: an exhaustive
+`switch` stops compiling.
+
 ## Cookies
 
 identkit returns tokens; your HTTP layer stores them. Recommendations:
@@ -2737,6 +2860,19 @@ every instance runs this release. The sign-in lockout keys of earlier releases
 (`otp:sign_in:<address>`) are no longer read: a lock that runs at the upgrade ends early, and
 `emailSignIn.purge` deletes those rows.
 
+Migration `0013_recovery_codes.sql` (D1: `0010_recovery_codes.sql`) adds the table
+`identkit_recovery_codes`, with a foreign key to the account that deletes the codes with it. It
+changes nothing else, so the previous release runs on the new schema. Apply it before you turn on
+the option `recoveryCodes`.
+
+A custom store needs the member `recoveryCodes` (`replaceSet`, `consume`, `summary`,
+`deleteSet`, `deleteAllForAccount`) to use recovery codes. It is optional in the type, so a
+custom store from an earlier release still compiles. `replaceSet` deletes the account's codes
+and inserts the new set atomically, serialized per account. `consume` marks one unused code as
+used in one conditional write, so of concurrent calls with the same code exactly one gets it. The
+store contract tests check both with concurrent calls. `deleteSet(accountId, setId)` deletes one
+set and returns the count; it leaves a newer set of the account alone.
+
 The e-mail code rules of 0.6.0 change the store contract:
 
 - `OtpFlowRecord.clientDigest` (`string | null`): `otp.insert` stores it and `otp.findById`
@@ -2907,6 +3043,15 @@ identkit leaves these to the consumer:
 
 - Restrict `accounts.unlock` and `accounts.unlockAddress` to an operator role, like every other
   administrative call.
+- Recovery codes: alert on `recovery_code.redeemed` and `recovery_code.locked`. After an
+  unexpected `recovery_code.redeemed`, call `passkeys.revokeEnrollmentTokens(accountId)` (the token
+  that the redemption issued stays live until it expires or is used), and revoke the lost factor.
+  `recoveryCodes.revoke`, `passkeys.revoke`, `totp.revoke` and the removal of the last factor
+  already end the account's enrollment tokens. After a redemption, ask the owner to generate a new
+  set once the new passkey works. Before you remove the
+  option `recoveryCodes`, delete the codes (`recoveryCodes.revoke(accountId)` per account, or
+  `DELETE FROM identkit_recovery_codes`): without the option, identkit does not delete them when
+  the last factor goes, so old codes can work again after you turn the option on later.
 - A custom store (your own `IdentkitStore`) must apply the throttle rules in
   `throttle.reserve`: call `applyThrottle(state, at, rule)` from `identkit` on the stored state
   (`null` for a key without a row) inside one atomic section, store every field of `next`, and
@@ -2994,6 +3139,37 @@ identkit leaves these to the consumer:
   the principal's current rights on every agent request; identkit knows only `allowedScopes`.
   Decide whether a sign-out everywhere ends agents, and call `agents.revokeAll` there if it
   should. Apply the migration (PostgreSQL 0008, D1 0006) before you deploy.
+
+## Upgrade to 0.8.0
+
+0.8.0 adds recovery codes (see "Recovery codes" under "How the rules work"). Without the option
+`recoveryCodes`, only `totp.revoke` and `totp.remove` change at runtime (items 7 and 8). Type
+additions can stop a build:
+
+1. `AuditEventType` gains `recovery_codes.generated`, `recovery_codes.revoked`,
+   `recovery_code.redeemed`, `recovery_code.redeem_failed` and `recovery_code.locked`. An
+   exhaustive `switch` over it stops compiling.
+2. `AuditEvent` gains the optional fields `setId`, `recoveryCodeId`, `count` and `remaining`.
+3. `HashPurpose` gains `recovery-code`. An exhaustive `switch` or a `Record<HashPurpose, ...>`
+   over it stops compiling; a custom `SecretHasher` needs no change.
+4. `Identkit` gains the service `recoveryCodes`. A type that implements `Identkit` by hand needs it.
+5. Optional additions: the configuration section `recoveryCodes`, the policy field `recoveryCodes`
+   (default `all`), the store member `recoveryCodes`, the option `recoveryCodes`, the error
+   `RecoveryCodeNotifyError` and the schema `recoveryCodeOptionsSchema`.
+6. Migrations: PostgreSQL `0013_recovery_codes.sql`, D1 `0010_recovery_codes.sql`. Apply them before
+   you turn on the option. A release without the option does not read the table.
+7. Runtime, also without the option: `totp.revoke` now revokes the account's open enrollment
+   tokens, as `passkeys.revoke` does, and records `enrollment.revoked` with reason `totp_revoked`
+   if it ended any. Issue a token for a recovery after the revoke, not before it.
+8. Runtime, also without the option: `totp.remove` on an account without a TOTP factor answers
+   `step_up_required` to a session without a fresh step-up. 0.7.0 answered `not_found` first.
+9. Error shape, only with the option `recoveryCodes`: `passkeys.remove`, `passkeys.revoke`,
+   `totp.remove`, `totp.revoke` and `recoveryCodes.revoke` throw an `AggregateError` only when a
+   store step of the cleanup fails and another step fails too, and `auditError` can then hold
+   one. A value that is no object, thrown by a cleanup step, goes up as
+   `Error(String(value), { cause: value })`. Without the option, no error changes shape: the
+   first error goes up as in 0.7.0.
+10. Store contract: a custom store adds `recoveryCodes.deleteSet` to use the option.
 
 ## Upgrade to 0.7.0
 
@@ -3116,8 +3292,8 @@ After a change in `migrations-d1/`, run `pnpm generate:d1-migrations`. A test fa
 - For sign-in through an external provider: OpenID Connect discovery, `private_key_jwt` client
   authentication, `form_post` response mode and the `iss` callback parameter (RFC 9207).
 - QR code rendering: identkit returns the provisioning URI as a string.
-- Recovery codes, and TOTP enrolment through an enrollment token (privileged accounts without a
-  factor onboard through a passkey enrollment token).
+- TOTP enrolment through an enrollment token (privileged accounts without a factor onboard
+  through a passkey enrollment token, and a recovery code yields a passkey enrollment token).
 - More than one TOTP factor per account.
 - A built-in job that reseals every TOTP secret after a key change; call `totp.reseal` per
   account.
