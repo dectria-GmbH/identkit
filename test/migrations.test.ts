@@ -187,4 +187,16 @@ describe("migrations", () => {
       "ALTER TABLE identkit_otp_flows ADD COLUMN client_digest text",
     ]);
   });
+
+  it("splits the recovery code migration into its statements, a new table only", () => {
+    const text = readFileSync(join(MIGRATIONS_DIR, "0013_recovery_codes.sql"), "utf8");
+    const statements = splitStatements(text);
+    expect(statements.map((s) => s.split(/\s+/).slice(0, 3).join(" "))).toEqual([
+      "CREATE TABLE identkit_recovery_codes",
+      "CREATE INDEX identkit_recovery_codes_account_idx",
+    ]);
+    expect(statements[0]).toMatch(/code_digest text NOT NULL UNIQUE/);
+    expect(statements[0]).toMatch(/REFERENCES identkit_accounts \(id\) ON DELETE CASCADE/);
+    expect(text).not.toMatch(/\b(DROP|RENAME|ALTER)\b/i);
+  });
 });

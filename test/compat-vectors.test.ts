@@ -70,6 +70,7 @@ describe("compatibility with values stored by identkit 0.1.1", () => {
       "invitation-token": true,
       "sign-in-link-token": true,
       "otp-client-key": true,
+      "recovery-code": true,
     };
     const covered = new Set([...DIGESTS, ...LATER_DIGESTS].map(([purpose]) => purpose));
     expect([...covered].toSorted()).toEqual(Object.keys(purposes).toSorted());

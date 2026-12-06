@@ -48,6 +48,7 @@ import {
   OIDC_TENANT,
   oidcConfig,
   ORIGIN,
+  recoveryCodeConfig,
 } from "./smoke-config.js";
 
 function hex(text) {
@@ -62,7 +63,8 @@ function check(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-function setup(store = createMemoryStore()) {
+/** `options` adds to or overrides the options of `createIdentkit`. */
+function setup(store = createMemoryStore(), options = {}) {
   const clock = createFakeClock();
   const mail = createRecordingMailSender();
   const policy = { current: basePolicy };
@@ -78,6 +80,7 @@ function setup(store = createMemoryStore()) {
     policy: () => policy.current,
     apiTokens: API_TOKENS,
     oauth: OAUTH,
+    ...options,
   });
   async function signIn(email) {
     const requested = await ik.emailSignIn.requestCode({ email, clientKey: "198.51.100.7" });
@@ -279,6 +282,50 @@ const checks = {
     }
     check(refused, "an unconstrained D1 session was accepted");
     createD1Store(env.DB.withSession("first-primary"), { sessionConstraint: "first-primary" });
+  },
+
+  async d1RecoveryCodes(env) {
+    await migrateIdentkitD1(env.DB);
+    const notices = [];
+    const t = setup(createD1Store(env.DB), {
+      config: { ...config, recoveryCodes: recoveryCodeConfig },
+      recoveryCodes: { notify: (notice) => void notices.push(notice.kind) },
+    });
+    const email = "d1-recovery@example.org";
+    const user = await t.signIn(email);
+    check(user.status === "signed_in", `sign-in: ${user.status}`);
+    const start = await t.ik.totp.startEnrolment(user.token);
+    check(start.status === "ok", `enrolment: ${start.reason}`);
+    const totpCode = () => generateTotpCodeAsync({ secret: start.secret, at: t.clock.now() });
+    const confirmed = await t.ik.totp.confirmEnrolment(user.token, {
+      factorId: start.factorId,
+      code: await totpCode(),
+    });
+    check(confirmed.status === "enrolled", `confirm: ${confirmed.status}`);
+    t.clock.advanceSeconds(30);
+    const stepped = await t.ik.stepUp.verifyTotp(user.token, { code: await totpCode() });
+    check(stepped.status === "granted", `step-up: ${stepped.status}`);
+    const generated = await t.ik.recoveryCodes.generate(stepped.token);
+    check(generated.status === "ok", `generate: ${generated.reason}`);
+    check(generated.codes.length === recoveryCodeConfig.count, "code count");
+
+    t.policy.current = { ...basePolicy, secondFactor: "if_enrolled" };
+    const redeem = async (code) => {
+      t.clock.advanceSeconds(config.emailOtp.resendCooldownSeconds);
+      const pending = await t.signIn(email);
+      check(pending.status === "second_factor_required", `pending: ${pending.status}`);
+      return t.ik.recoveryCodes.redeem({ pendingToken: pending.pendingToken }, { code });
+    };
+    const redeemed = await redeem(generated.codes[0]);
+    check(redeemed.status === "enrollment_granted", `redeem: ${redeemed.status}`);
+    check(redeemed.remaining === recoveryCodeConfig.count - 1, "remaining");
+    const again = await redeem(generated.codes[0]);
+    check(again.status === "failed" && again.reason === "invalid", "a code worked twice");
+    check(notices.join() === "generated,redeemed", `notices: ${notices.join()}`);
+    const registration = await t.ik.passkeys.startRegistration({
+      enrollmentToken: redeemed.enrollmentToken,
+    });
+    check(registration.status === "ok", `registration: ${registration.reason}`);
   },
 
   async oidcSignInWithFakeInWorkerd() {
