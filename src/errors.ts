@@ -93,6 +93,28 @@ export class InvitationHookError extends IdentkitError {
 }
 
 /**
+ * The `notify` hook of recovery codes threw. `kind` names the call. After `generated`, no codes
+ * were returned and the new set was deleted (the earlier set is gone too): call `generate` again.
+ * After `redeemed`, the code is spent and no enrollment token was returned. The audit events of
+ * the call are recorded. `cause` holds the error.
+ */
+export class RecoveryCodeNotifyError extends IdentkitError {
+  constructor(
+    readonly accountId: string,
+    readonly kind: "generated" | "redeemed",
+    options: { cause: unknown },
+  ) {
+    super(
+      "recovery_code_notify_failed",
+      kind === "generated"
+        ? "notify failed; no recovery codes were issued, call generate again"
+        : "notify failed; the recovery code is spent and no enrollment token was issued",
+      options,
+    );
+  }
+}
+
+/**
  * `invitations.create` found the open invitation of the address and ref changed twice: each try
  * met an open invitation that ended before it could be read. Nothing was created and no mail
  * went out. Call `create` again.

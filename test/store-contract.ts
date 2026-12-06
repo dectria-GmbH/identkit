@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { addSeconds } from "../src/clock.js";
+import { runRecoveryCodeStoreContract } from "./recovery-code-store-contract.js";
 import type {
   AgentRecord,
   ApiTokenRecord,
@@ -318,6 +319,8 @@ export function runStoreContract(
   }
 
   describe(`store contract: ${name}`, () => {
+    runRecoveryCodeStoreContract(factory);
+
     it("accounts: one account per address, and one person per account", async () => {
       const store = await factory();
       const a = account();

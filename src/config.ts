@@ -184,6 +184,26 @@ export const identkitConfigSchema = z
       })
       .strict()
       .optional(),
+    /**
+     * Recovery codes. Optional: needed only with the `recoveryCodes` option of
+     * `createIdentkit`. Every value inside is required.
+     */
+    recoveryCodes: z
+      .object({
+        /** Codes per set. */
+        count: z.number().int().min(1).max(20),
+        /**
+         * Crockford base32 characters per code, 5 bits each. At least 23 (115 bits): OWASP ASVS
+         * 5.0.0 (6.5.2) allows a keyed hash without a salted password hash from 112 bits.
+         */
+        length: z.number().int().min(23).max(32),
+        /** Lifetime of the enrollment token that a redeemed code yields. */
+        enrollmentTtlSeconds: seconds(60, 3600),
+        /** Failed codes per account. */
+        lockout: lockoutSchema,
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -244,6 +264,12 @@ export const signInPolicySchema = z
      * `secondFactor` and `secondFactorMethods` apply as to any other account.
      */
     privilegedSecondFactor: z.enum(["required", "as_policy"]).optional(),
+    /**
+     * Who may generate and redeem recovery codes, with the `recoveryCodes` option. `all` (the
+     * default): every account. `non_privileged`: accounts for which `isPrivilegedAccount` is
+     * false. `off`: nobody; both calls throw `MethodNotAllowedError`.
+     */
+    recoveryCodes: z.enum(["all", "non_privileged", "off"]).optional(),
   })
   .strict();
 

@@ -79,6 +79,7 @@ export {
   InvalidArgumentError,
   InvitationChangedError,
   InvitationHookError,
+  RecoveryCodeNotifyError,
   MethodNotAllowedError,
   NotConfiguredError,
   OAuthClientRolledBackError,
@@ -110,6 +111,17 @@ export {
   type InvitationView,
 } from "./invitation-records.js";
 export type { AcceptForSessionResult, AcceptInvitationResult } from "./invitation-accept.js";
+export {
+  recoveryCodeOptionsSchema,
+  type GenerateRecoveryCodesResult,
+  type RecoveryCodeNotice,
+  type RecoveryCodeNotifyHook,
+  type RecoveryCodeOptions,
+  type RecoveryCodes,
+  type RecoveryCodeStatus,
+  type RecoveryGrant,
+  type RedeemRecoveryCodeResult,
+} from "./recovery-codes.js";
 export {
   signInLinkOptionsSchema,
   type InspectSignInLinkResult,

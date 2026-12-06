@@ -169,6 +169,14 @@ export interface IdentkitDatabase {
     revoked_at: Date | null;
     revoke_reason: string | null;
   };
+  identkit_recovery_codes: {
+    id: string;
+    account_id: string;
+    set_id: string;
+    code_digest: string;
+    created_at: Date;
+    used_at: Date | null;
+  };
   identkit_oauth_clients: {
     id: string;
     secret_digest: string | null;

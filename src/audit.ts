@@ -16,6 +16,8 @@
  * Agent events never carry a token, its digest, the agent's name or its `ref`.
  *
  * Invitation events never carry a token, its digest, the address, the display name or the `ref`.
+ *
+ * Recovery code events never carry a code or its digest.
  */
 export type AuditEventType =
   | "otp.sent"
@@ -98,7 +100,12 @@ export type AuditEventType =
   | "invitation.send_refused"
   | "invitation.accepted"
   | "invitation.accept_failed"
-  | "invitation.ended";
+  | "invitation.ended"
+  | "recovery_codes.generated"
+  | "recovery_codes.revoked"
+  | "recovery_code.redeemed"
+  | "recovery_code.redeem_failed"
+  | "recovery_code.locked";
 
 export interface AuditEvent {
   type: AuditEventType;
@@ -157,6 +164,14 @@ export interface AuditEvent {
   deviceId?: string;
   /** Invitation events: the invitation's id, never its token or its digest. */
   invitationId?: string;
+  /** Recovery code events: the id of the code set. */
+  setId?: string;
+  /** `recovery_code.redeemed`: the id of the redeemed code, never the code or its digest. */
+  recoveryCodeId?: string;
+  /** `recovery_codes.generated` and `recovery_codes.revoked`: how many codes. */
+  count?: number;
+  /** `recovery_code.redeemed`: the unused codes left in the set. */
+  remaining?: number;
 }
 
 /**
