@@ -14,7 +14,7 @@ export interface UseOidcSignIn {
   error: AuthHookError | null;
   retryAfter: number;
   /** Starts the sign-in with `provider` and sends the browser to it. */
-  begin(provider: string, loginHint?: string): Promise<void>;
+  begin: (provider: string, loginHint?: string) => Promise<void>;
 }
 
 export interface OidcSignInOptions {

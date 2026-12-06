@@ -15,7 +15,7 @@ export interface UseSession {
   state: SessionState;
   error: AuthHookError | null;
   /** Reads the session again. The state keeps its value until the answer arrives. */
-  refresh(): Promise<void>;
+  refresh: () => Promise<void>;
 }
 
 interface Model {
@@ -85,7 +85,7 @@ export interface UseSignOut {
   state: SignOutState;
   error: AuthHookError | null;
   /** Ends the session on the server and clears every cookie of the handler. */
-  signOut(): Promise<void>;
+  signOut: () => Promise<void>;
 }
 
 export function useSignOut(): UseSignOut {

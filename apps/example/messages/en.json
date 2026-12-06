@@ -1,0 +1,48 @@
+{
+  "nav": {
+    "label": "Screens",
+    "home": "Overview",
+    "signIn": "Sign in",
+    "link": "Sign-in link",
+    "secondFactor": "Second factor",
+    "passkeys": "Passkeys",
+    "stepUp": "Step-up",
+    "language": "Deutsch"
+  },
+  "home": {
+    "title": "identkit example",
+    "intro": "Each page shows one screen of the identkit registry. The server keeps every account in memory, and codes and links appear in the server log.",
+    "signIn": "Code by e-mail and passkey sign-in, with passkey autofill in the e-mail field.",
+    "link": "Request a sign-in link. The link page asks before it signs in.",
+    "secondFactor": "A passkey or an authenticator code after the first step.",
+    "passkeys": "Add a passkey to the signed-in account.",
+    "stepUp": "Confirm again before a sensitive action.",
+    "session": "Session",
+    "loading": "Reading the session.",
+    "signedIn": "Signed in with {methods}.",
+    "signedOut": "Not signed in.",
+    "unknown": "The session could not be read.",
+    "signOut": "Sign out"
+  },
+  "signIn": {
+    "or": "or",
+    "linkInstead": "Get a sign-in link instead"
+  },
+  "link": {
+    "title": "Get a sign-in link",
+    "description": "We send a link to your e-mail address. It signs you in on this device.",
+    "submit": "Send link",
+    "sent": "If {email} can sign in, a link is on its way to this address.",
+    "resend": "Send a new link",
+    "requestNew": "Request a new link"
+  },
+  "stepUp": {
+    "title": "Sensitive action",
+    "description": "An action such as changing the bank account asks for a fresh confirmation.",
+    "open": "Change bank account",
+    "granted": "Confirmed. The action can run now."
+  },
+  "passkeys": {
+    "back": "Back to the overview"
+  }
+}

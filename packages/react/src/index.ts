@@ -14,7 +14,12 @@ export {
   type UseEmailSignIn,
   type UseLinkRequest,
 } from "./hooks/email.js";
-export { useLinkSignIn, type LinkSignInState, type UseLinkSignIn } from "./hooks/link.js";
+export {
+  isRetryableLinkError,
+  useLinkSignIn,
+  type LinkSignInState,
+  type UseLinkSignIn,
+} from "./hooks/link.js";
 export {
   useOidcSignIn,
   type OidcSignInOptions,

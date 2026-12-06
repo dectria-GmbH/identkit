@@ -20,13 +20,13 @@ export interface UseStepUp {
   /** Seconds until `requestEmailCode()` can send again, 0 if it can now. */
   cooldown: number;
   /** Mails a code to the address of the account. From `idle` or `code_sent`. */
-  requestEmailCode(): Promise<void>;
+  requestEmailCode: () => Promise<void>;
   /** Checks the mailed code. From `code_sent`. */
-  verifyEmailCode(code: string): Promise<void>;
-  verifyPasskey(): Promise<void>;
-  verifyTotp(code: string): Promise<void>;
+  verifyEmailCode: (code: string) => Promise<void>;
+  verifyPasskey: () => Promise<void>;
+  verifyTotp: (code: string) => Promise<void>;
   /** Back to `idle`. Cancels a running action. */
-  reset(): void;
+  reset: () => void;
 }
 
 interface Model {

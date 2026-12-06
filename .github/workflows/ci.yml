@@ -60,7 +60,8 @@ jobs:
       - run: pnpm check:workerd
 
   packages:
-    # The packages under packages/ (today @identkit/web) against the identkit of this commit.
+    # The packages under packages/, the registry items and the example app against the
+    # identkit of this commit.
     # Turborepo skips a task whose hashed inputs did not change since a cached run, so a change
     # to the core alone still runs every package test that depends on it.
     name: packages (node ${{ matrix.node }})
@@ -96,8 +97,97 @@ jobs:
             turbo-node${{ matrix.node }}-main-
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:packages
+      # The build above rewrites registry/r. A changed or new file there means the committed
+      # items are stale: run `pnpm --filter @identkit/registry build` and commit the result.
+      - name: Committed registry items are current
+        run: |
+          git diff --exit-code -- registry/r
+          test -z "$(git status --porcelain -- registry/r)"
       # Runs the built handler in workerd without nodejs_compat (a few seconds).
       - run: pnpm check:workerd:web
+
+  e2e:
+    # The registry screens in the example app in Chromium, desktop and phone size, in German and
+    # English, with an axe check per screen. The screenshots are an artifact of the run.
+    name: example e2e
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      TURBO_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The job runs only if a change can reach the example: the core, the packages, the
+      # registry, the apps or the build setup. It compares the trees of the base commit and
+      # this commit, so one extra commit is fetched. If the base is unknown or the fetch fails,
+      # the job runs.
+      - id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          run=true
+          if [ -n "$BASE" ] && [ "$BASE" != "0000000000000000000000000000000000000000" ] \
+            && git fetch --quiet --no-tags --depth=1 origin "$BASE" \
+            && git diff --quiet "$BASE" HEAD -- src packages registry apps package.json \
+              pnpm-lock.yaml pnpm-workspace.yaml turbo.json tsconfig.json tsconfig.build.json \
+              .github/workflows/ci.yml; then
+            run=false
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "example e2e runs: $run"
+      - if: steps.changes.outputs.run == 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - if: steps.changes.outputs.run == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: pnpm
+      # Reads the Turborepo cache that the packages job saves for node 26, and saves none of its
+      # own: the example build is part of that cache.
+      - if: steps.changes.outputs.run == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-node26-${{ github.ref_name }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            turbo-node26-${{ github.ref_name }}-
+            turbo-node26-main-
+      - if: steps.changes.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile
+      - if: steps.changes.outputs.run == 'true'
+        run: pnpm turbo run build --filter=@identkit/example
+      # The browser download is keyed on the Playwright version. A cache hit installs only the
+      # system libraries that Chromium needs.
+      - id: playwright
+        if: steps.changes.outputs.run == 'true'
+        env:
+          MANIFEST: ./apps/example/package.json
+        run: |
+          version=$(node -p "require(process.env.MANIFEST).devDependencies['@playwright/test']")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - id: browsers
+        if: steps.changes.outputs.run == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
+      - if: steps.changes.outputs.run == 'true' && steps.browsers.outputs.cache-hit != 'true'
+        run: pnpm --filter @identkit/example exec playwright install --with-deps chromium
+      - if: steps.changes.outputs.run == 'true' && steps.browsers.outputs.cache-hit == 'true'
+        run: pnpm --filter @identkit/example exec playwright install-deps chromium
+      - if: steps.changes.outputs.run == 'true'
+        run: pnpm --filter @identkit/example test:e2e
+        env:
+          CI: true
+      - if: ${{ !cancelled() && steps.changes.outputs.run == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: example-screenshots
+          path: |
+            apps/example/test-results
+            apps/example/playwright-report
+          retention-days: 14
 
   style:
     # Warn mode: annotations on added lines over 100 characters and on review ids in test names
@@ -173,4 +263,6 @@ jobs:
         with:
           persist-credentials: false
       - run: pipx install semgrep==1.187.0
-      - run: semgrep scan --error --metrics=off --config p/typescript --config p/nodejs --config p/secrets src packages/*/src
+      - run: >-
+          semgrep scan --error --metrics=off --config p/typescript --config p/nodejs
+          --config p/secrets src packages/*/src registry/src

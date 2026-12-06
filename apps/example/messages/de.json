@@ -1,0 +1,48 @@
+{
+  "nav": {
+    "label": "Ansichten",
+    "home": "Übersicht",
+    "signIn": "Anmelden",
+    "link": "Anmeldelink",
+    "secondFactor": "Zweiter Faktor",
+    "passkeys": "Passkeys",
+    "stepUp": "Bestätigung",
+    "language": "English"
+  },
+  "home": {
+    "title": "identkit Beispiel",
+    "intro": "Jede Seite zeigt eine Ansicht aus der identkit-Registry. Der Server hält alle Konten im Speicher, Codes und Links stehen im Server-Log.",
+    "signIn": "Code per E-Mail und Anmeldung mit Passkey, mit Passkey-Vorschlag im E-Mail-Feld.",
+    "link": "Einen Anmeldelink anfordern. Die Link-Seite fragt, bevor sie anmeldet.",
+    "secondFactor": "Ein Passkey oder ein Code aus der Authenticator-App nach dem ersten Schritt.",
+    "passkeys": "Einen Passkey zum angemeldeten Konto hinzufügen.",
+    "stepUp": "Vor einer heiklen Aktion noch einmal bestätigen.",
+    "session": "Sitzung",
+    "loading": "Sitzung wird gelesen.",
+    "signedIn": "Angemeldet mit {methods}.",
+    "signedOut": "Nicht angemeldet.",
+    "unknown": "Die Sitzung konnte nicht gelesen werden.",
+    "signOut": "Abmelden"
+  },
+  "signIn": {
+    "or": "oder",
+    "linkInstead": "Stattdessen einen Anmeldelink erhalten"
+  },
+  "link": {
+    "title": "Anmeldelink erhalten",
+    "description": "Wir senden einen Link an Ihre E-Mail-Adresse. Er meldet Sie auf diesem Gerät an.",
+    "submit": "Link senden",
+    "sent": "Wenn {email} sich anmelden kann, ist ein Link an diese Adresse unterwegs.",
+    "resend": "Neuen Link senden",
+    "requestNew": "Neuen Link anfordern"
+  },
+  "stepUp": {
+    "title": "Heikle Aktion",
+    "description": "Eine Aktion wie das Ändern der Bankverbindung verlangt eine frische Bestätigung.",
+    "open": "Bankverbindung ändern",
+    "granted": "Bestätigt. Die Aktion kann jetzt laufen."
+  },
+  "passkeys": {
+    "back": "Zurück zur Übersicht"
+  }
+}
