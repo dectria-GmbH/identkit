@@ -17,8 +17,9 @@
 //   checked as text: no `.` or `..` segment, no `//`, `\`, `%` or `node_modules`.
 // - `import { type X } from "./x.js"` is a runtime import under `verbatimModuleSyntax`, but
 //   oxlint counts it as a type import, so a cycle that closes through it is not reported.
-// - Not seen at all: a dynamic `import(`...`)` with a template literal, `require(...)` and
-//   `vi.mock("...")`. They load a module by a specifier that this rule does not read.
+// - Not seen at all: a dynamic `import(`...`)` with a template literal, `require(...)`,
+//   `vi.mock("...")`, a type query `typeof import("...")` and `/// <reference path="..." />`.
+//   They name a module by a specifier that this rule does not read.
 //
 // Usage: node scripts/check-boundaries.mjs [--strict] [--raw] [--root <dir>]
 // Warn mode, the default, reports each violation and exits 0. With --strict a violation, or a

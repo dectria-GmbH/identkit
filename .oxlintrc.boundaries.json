@@ -46,6 +46,10 @@
                 "message": "core modules reach the memory store only through the store interface"
               },
               {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\..*//",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
@@ -113,6 +117,10 @@
               {
                 "regex": "^(\\.{1,2}/)+(postgres|d1)(/|$)",
                 "message": "core modules must not import a store adapter (src/postgres or src/d1)"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\..*//",
@@ -191,6 +199,10 @@
                 "message": "core modules reach the memory store only through the store interface"
               },
               {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\..*//",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
@@ -249,6 +261,10 @@
               {
                 "regex": "^identkit/",
                 "message": "src must not import its own package by name"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\..*//",
@@ -319,6 +335,10 @@
                 "message": "a store adapter must not import another store adapter"
               },
               {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\..*//",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
@@ -385,6 +405,10 @@
               {
                 "regex": "^(\\.{1,2}/)+postgres(/|$)",
                 "message": "a store adapter must not import another store adapter"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\..*//",
@@ -455,6 +479,10 @@
                 "message": "packages/web must not depend on @identkit/react"
               },
               {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\..*//",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
@@ -517,6 +545,10 @@
               {
                 "regex": "^@identkit/react(/|$)",
                 "message": "packages/web must not depend on @identkit/react"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\..*//",
@@ -591,6 +623,10 @@
                 "message": "import a package only through its public entries, never a deep path"
               },
               {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\..*//",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
@@ -649,6 +685,10 @@
               {
                 "regex": "^@identkit/web/contract/",
                 "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\..*//",
@@ -723,7 +763,7 @@
                 "message": "import a package only through its public entries, never a deep path"
               },
               {
-                "regex": "^@/.*//",
+                "regex": "^@/(.*/)?/",
                 "message": "an @/ import must stay in its alias folder: plain names only"
               },
               {
@@ -737,6 +777,10 @@
               {
                 "regex": "^@/(.*/)?node_modules(/|$)",
                 "message": "an @/ import must stay in its alias folder: plain names only"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\..*//",
@@ -799,7 +843,7 @@
                 "message": "import a package only through its public entries, never a deep path"
               },
               {
-                "regex": "^@/.*//",
+                "regex": "^@/(.*/)?/",
                 "message": "an @/ import must stay in its alias folder: plain names only"
               },
               {
@@ -813,6 +857,10 @@
               {
                 "regex": "^@/(.*/)?node_modules(/|$)",
                 "message": "an @/ import must stay in its alias folder: plain names only"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\..*//",

@@ -17,6 +17,10 @@
                 "message": "a relative import must not leave its package"
               },
               {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\..*//",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
@@ -59,6 +63,10 @@
               {
                 "regex": "^(\\./)?(\\.\\.(/|$)){2,}",
                 "message": "a relative import must not leave its package"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\..*//",
@@ -105,6 +113,10 @@
                 "message": "a relative import must not leave its package"
               },
               {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\..*//",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
@@ -147,6 +159,10 @@
               {
                 "regex": "^(\\./)?(\\.\\.(/|$)){4,}",
                 "message": "a relative import must not leave its package"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\..*//",
@@ -193,6 +209,10 @@
                 "message": "a relative import must not leave its package"
               },
               {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\..*//",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
@@ -235,6 +255,10 @@
               {
                 "regex": "^(\\./)?(\\.\\.(/|$)){6,}",
                 "message": "a relative import must not leave its package"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\..*//",
@@ -281,6 +305,10 @@
                 "message": "a relative import must not leave its package"
               },
               {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\..*//",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
@@ -323,6 +351,10 @@
               {
                 "regex": "^(\\./)?(\\.\\.(/|$)){8,}",
                 "message": "a relative import must not leave its package"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\..*//",
@@ -369,6 +401,10 @@
                 "message": "a relative import must not leave its package"
               },
               {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\..*//",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
@@ -411,6 +447,10 @@
               {
                 "regex": "^(\\./)?(\\.\\.(/|$)){1,}",
                 "message": "a relative import must not leave src"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\..*//",
@@ -457,6 +497,10 @@
                 "message": "a relative import must not leave src"
               },
               {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\..*//",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
@@ -499,6 +543,10 @@
               {
                 "regex": "^(\\./)?(\\.\\.(/|$)){3,}",
                 "message": "a relative import must not leave src"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\..*//",
@@ -545,6 +593,10 @@
                 "message": "a relative import must not leave src"
               },
               {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\..*//",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
@@ -587,6 +639,10 @@
               {
                 "regex": "^(\\./)?(\\.\\.(/|$)){5,}",
                 "message": "a relative import must not leave src"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\..*//",
@@ -633,6 +689,10 @@
                 "message": "a relative import must not leave src"
               },
               {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\..*//",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
@@ -675,6 +735,10 @@
               {
                 "regex": "^(\\./)?(\\.\\.(/|$)){7,}",
                 "message": "a relative import must not leave src"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\..*//",
@@ -721,6 +785,10 @@
                 "message": "a relative import must not leave src"
               },
               {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\..*//",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
@@ -763,6 +831,10 @@
               {
                 "regex": "^(\\./)?(\\.\\.(/|$)){9,}",
                 "message": "a relative import must not leave src"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\..*//",
