@@ -47,7 +47,8 @@ interface Model {
 
 /** A failure says if it came from the check, which runs only after the person picked a passkey. */
 type Ceremony =
-  { ok: true; data: SignInResponse } | { ok: false; error: AuthHookError; checked: boolean };
+  | { ok: true; data: SignInResponse }
+  | { ok: false; error: AuthHookError; checked: boolean };
 
 /**
  * Errors of the check after which autofill is offered again. Each one needs the person to

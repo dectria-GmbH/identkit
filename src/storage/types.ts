@@ -85,7 +85,9 @@ export type InsertInvitedAccountResult =
   | { status: "not_invited" };
 
 export type ReserveAttemptResult =
-  { status: "reserved"; attempts: number } | { status: "exhausted" } | { status: "unavailable" };
+  | { status: "reserved"; attempts: number }
+  | { status: "exhausted" }
+  | { status: "unavailable" };
 
 export interface ThrottleResult {
   allowed: boolean;
@@ -304,7 +306,12 @@ export interface RecoveryCodeSetSummary {
 
 /** `processing`: the vendor reported success and identkit is linking the person. */
 export type VerificationStatus =
-  "pending" | "processing" | "verified" | "failed" | "expired" | "conflict";
+  | "pending"
+  | "processing"
+  | "verified"
+  | "failed"
+  | "expired"
+  | "conflict";
 
 export interface VerificationRecord {
   id: string;
@@ -446,10 +453,18 @@ export interface AgentLookup {
  * `absoluteExpiresAt` is at or before `at`. Each leaves every row as it was.
  */
 export type InsertAgentResult =
-  "inserted" | "limit_reached" | "account_inactive" | "id_taken" | "digest_taken" | "session_ended";
+  | "inserted"
+  | "limit_reached"
+  | "account_inactive"
+  | "id_taken"
+  | "digest_taken"
+  | "session_ended";
 
 export type LinkPersonResult =
-  "linked" | "already_linked" | "person_linked_elsewhere" | "account_has_other_person";
+  | "linked"
+  | "already_linked"
+  | "person_linked_elsewhere"
+  | "account_has_other_person";
 
 /** How an OAuth client authenticates at the token and revocation endpoints (RFC 7591). */
 export type OAuthClientAuthMethod = "none" | "client_secret_basic" | "client_secret_post";

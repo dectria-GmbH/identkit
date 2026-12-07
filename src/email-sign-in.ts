@@ -52,7 +52,9 @@ export type EmailSignInResult =
  * has no end time.
  */
 export type RequestSignInCodeResult =
-  RequestCodeResult | MailLimited | { status: "rate_limited"; retryAfterSeconds: number };
+  | RequestCodeResult
+  | MailLimited
+  | { status: "rate_limited"; retryAfterSeconds: number };
 
 export interface EmailSignIn {
   /**

@@ -55,7 +55,8 @@ function stepUpWindow(validitySeconds: number, maxAgeSeconds: unknown): number {
 }
 
 export type StepUpCheck =
-  { ok: true; session: SessionView } | { ok: false; reason: "no_session" | "step_up_required" };
+  | { ok: true; session: SessionView }
+  | { ok: false; reason: "no_session" | "step_up_required" };
 
 export interface Sessions {
   /** Returns the session for a token, or null if it is unknown, revoked, pending or expired. */
