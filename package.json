@@ -35,7 +35,9 @@
     "migrations",
     "migrations-d1",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "docs/react.md",
+    "docs/web.md"
   ],
   "exports": {
     ".": {
@@ -81,20 +83,25 @@
     "test:postgres": "vitest run --maxWorkers=2 test/postgres",
     "test:d1": "vitest run --maxWorkers=2 test/d1",
     "check:runtime": "node scripts/check-runtime-imports.mjs",
+    "check:package": "node scripts/check-package-graph.mjs",
     "check:workerd": "node scripts/check-workerd.mjs",
     "check:workerd:web": "node scripts/check-workerd-web.mjs",
     "warn:style": "node scripts/warn-style.mjs",
     "check:boundaries": "node scripts/check-boundaries.mjs",
     "generate:d1-migrations": "node scripts/generate-d1-migrations.mjs",
     "prepublishOnly": "pnpm build",
-    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm build && pnpm check:runtime && pnpm check:workerd && pnpm check:workerd:web",
+    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm build && pnpm check:runtime && pnpm check:package && pnpm check:workerd && pnpm check:workerd:web",
     "check:packages": "turbo run build typecheck lint test --filter=./registry --filter='./apps/*'"
   },
   "peerDependencies": {
+    "@types/react": "^19.0.0",
     "kysely": ">=0.29.0 <0.30.0",
     "react": "^19.0.0"
   },
   "peerDependenciesMeta": {
+    "@types/react": {
+      "optional": true
+    },
     "kysely": {
       "optional": true
     },
