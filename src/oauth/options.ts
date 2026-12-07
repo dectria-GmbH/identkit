@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AccountView } from "../accounts.js";
+import type { AccountView } from "../account-view.js";
 import type { AuditEvent } from "../audit.js";
 import { InvalidArgumentError } from "../errors.js";
 import type { OAuthClientAuthMethod } from "../storage/types.js";

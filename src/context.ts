@@ -1,4 +1,4 @@
-import type { AccountView } from "./accounts.js";
+import type { AccountView } from "./account-view.js";
 import type { AuditEvent, AuditSink } from "./audit.js";
 import type { Clock } from "./clock.js";
 import type { IdentkitConfig, SignInPolicy } from "./config.js";

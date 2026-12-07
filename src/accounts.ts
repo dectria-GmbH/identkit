@@ -1,3 +1,4 @@
+import { toAccountView, type AccountView } from "./account-view.js";
 import { emitAgentsRevoked, revokeAllAgents } from "./agents.js";
 import { emitApiTokensRevoked, revokeAllApiTokens } from "./api-tokens.js";
 import type { Context } from "./context.js";
@@ -15,15 +16,6 @@ import {
 import { emitOAuthGrantsEnded, endAllOAuthGrants } from "./oauth/grant-end.js";
 import { finishThenRunHook, type Revocation } from "./sessions.js";
 import type { AccountRecord, OAuthGrantRecord } from "./storage/types.js";
-
-export interface AccountView {
-  id: string;
-  email: string;
-  status: AccountRecord["status"];
-  createdAt: Date;
-  identityVerified: boolean;
-  assuranceLevel: AccountRecord["assuranceLevel"];
-}
 
 export type CreateAccountResult =
   { status: "created"; account: AccountView } | { status: "email_taken" };
@@ -60,17 +52,6 @@ export interface Accounts {
    * without an account. Operator only, like `unlock`.
    */
   unlockAddress(email: string): Promise<void>;
-}
-
-export function toAccountView(record: AccountRecord): AccountView {
-  return {
-    id: record.id,
-    email: record.email,
-    status: record.status,
-    createdAt: record.createdAt,
-    identityVerified: record.personKeyDigest !== null,
-    assuranceLevel: record.assuranceLevel,
-  };
 }
 
 export function newAccountRecord(email: string, createdAt: Date): AccountRecord {

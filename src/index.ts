@@ -171,7 +171,8 @@ export {
   type StartApprovalResult,
   type VerifyApprovalResult,
 } from "./approvals.js";
-export type { Accounts, AccountView, CreateAccountResult } from "./accounts.js";
+export type { AccountView } from "./account-view.js";
+export type { Accounts, CreateAccountResult } from "./accounts.js";
 export {
   deviceOptionsSchema,
   deviceProofInput,
