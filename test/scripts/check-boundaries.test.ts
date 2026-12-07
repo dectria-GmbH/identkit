@@ -105,6 +105,17 @@ describe("check-boundaries", { timeout: 30_000 }, () => {
     ["src/oauth/a.ts", "../storage//memory.js", "must be canonical"],
     ["src/a.ts", ".\\testing\\index.js", "must be canonical"],
     ["src/a.ts", "./%2e%2e/test/helpers.js", "must be canonical"],
+    ["registry/src/a.ts", "@/../../src/testing/index.js", "an @/ import must stay"],
+    ["registry/src/a.ts", "@/../../packages/web/src/index.js", "an @/ import must stay"],
+    ["registry/src/a.ts", "@/lib//x.js", "an @/ import must stay"],
+    ["registry/test/a.ts", "@/./x.js", "an @/ import must stay"],
+    ["apps/example/lib/a.ts", "@/../../src/testing/index.js", "an @/ import must stay"],
+    ["apps/example/lib/a.ts", "@/node_modules/identkit/src/x.js", "an @/ import must stay"],
+    ["packages/web/src/b.ts", "../node_modules/identkit/src/testing/index.js", "must be canonical"],
+    ["src/oauth/a.ts", "../storage/memory.ts", "only through the store"],
+    ["src/oauth/a.ts", "../storage/memory.mjs", "only through the store"],
+    ["src/oauth/a.ts", "../storage/memory.tsx", "only through the store"],
+    ["src/storage/a.ts", "./memory.ts", "only through the store"],
     ["src/a.ts", "./../test/helpers.js", "src must not import test code"],
     ["src/a.ts", "../../outside.js", "a relative import must not leave src"],
     ["src/a.ts", "..", "a relative import must not leave src"],
@@ -141,6 +152,7 @@ describe("check-boundaries", { timeout: 30_000 }, () => {
   it("accepts relative paths in canonical form, also with a leading dot in a name", () => {
     const root = tree({
       "src/a.ts": 'import { x } from "./.well-known/x.js";\nexport { x };\n',
+      "registry/src/c.ts": 'import { x } from "@/lib/x.js";\nexport { x };\n',
       "src/oauth/b.ts": 'import { x } from "../a.b/x.js";\nexport { x };\n',
     });
     expect(run(root, ["--strict"])).toEqual({

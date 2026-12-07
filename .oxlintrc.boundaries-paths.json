@@ -37,6 +37,10 @@
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
@@ -74,6 +78,10 @@
               },
               {
                 "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
@@ -117,6 +125,10 @@
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
@@ -154,6 +166,10 @@
               },
               {
                 "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
@@ -197,6 +213,10 @@
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
@@ -234,6 +254,10 @@
               },
               {
                 "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
@@ -277,6 +301,10 @@
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
@@ -314,6 +342,10 @@
               },
               {
                 "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
@@ -357,6 +389,10 @@
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
@@ -394,6 +430,10 @@
               },
               {
                 "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
@@ -437,6 +477,10 @@
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
@@ -474,6 +518,10 @@
               },
               {
                 "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
@@ -517,6 +565,10 @@
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
@@ -554,6 +606,10 @@
               },
               {
                 "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
@@ -597,6 +653,10 @@
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
@@ -634,6 +694,10 @@
               },
               {
                 "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
@@ -677,6 +741,10 @@
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
@@ -714,6 +782,10 @@
               },
               {
                 "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {

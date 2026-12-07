@@ -8,11 +8,17 @@
 // What oxlint cannot see, and what covers it:
 // - The no-restricted-imports rule reads the specifier text and resolves nothing. Only
 //   import/no-cycle resolves imports.
-// - A src/ file of a package that imports another package by a relative path also fails the
-//   build: tsconfig.build.json sets `rootDir: "src"` (TS6059). Only test files, the registry and
-//   the apps rely on the paths config alone.
+// - A relative path that leaves a package is reported by the depth rule in the paths config.
+//   A src/ file of packages/web or packages/react that does it by a plain path also fails the
+//   build (`rootDir: "src"`, TS6059). The route through a linked package in node_modules
+//   (../node_modules/identkit/...) does not: tsc reports no TS6059 for it. So the check
+//   reports every `node_modules` segment as a non-canonical path.
+// - The `@/` alias of the registry and of apps/example (tsconfig `paths`, Vite alias) is
+//   checked as text: no `.` or `..` segment, no `//`, `\`, `%` or `node_modules`.
 // - `import { type X } from "./x.js"` is a runtime import under `verbatimModuleSyntax`, but
 //   oxlint counts it as a type import, so a cycle that closes through it is not reported.
+// - Not seen at all: a dynamic `import(`...`)` with a template literal, `require(...)` and
+//   `vi.mock("...")`. They load a module by a specifier that this rule does not read.
 //
 // Usage: node scripts/check-boundaries.mjs [--strict] [--raw] [--root <dir>]
 // Warn mode, the default, reports each violation and exits 0. With --strict a violation, or a
