@@ -1,0 +1,371 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": {
+    "correctness": "off"
+  },
+  "ignorePatterns": ["dist", "node_modules", ".next", "registry/r"],
+  "overrides": [
+    {
+      "files": ["src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\.\\./)+(test|scripts|packages|apps|registry|migrations)(/|$)",
+                "message": "src must not import test, scripts, packages, apps, registry or migrations code"
+              },
+              {
+                "group": ["@identkit/**"],
+                "message": "src must not import test, scripts, packages, apps, registry or migrations code"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+testing(/|$)",
+                "message": "production modules must not import src/testing (the identkit/testing export)"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+(postgres|d1)(/|$)",
+                "message": "core modules must not import a store adapter (src/postgres or src/d1)"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+storage/memory(\\.js)?$",
+                "message": "core modules must reach the memory store only through the store interface"
+              }
+            ]
+          }
+        ],
+        "import/no-cycle": "warn"
+      }
+    },
+    {
+      "files": ["src/index.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\.\\./)+(test|scripts|packages|apps|registry|migrations)(/|$)",
+                "message": "src must not import test, scripts, packages, apps, registry or migrations code"
+              },
+              {
+                "group": ["@identkit/**"],
+                "message": "src must not import test, scripts, packages, apps, registry or migrations code"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+testing(/|$)",
+                "message": "production modules must not import src/testing (the identkit/testing export)"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+(postgres|d1)(/|$)",
+                "message": "core modules must not import a store adapter (src/postgres or src/d1)"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/storage/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\.\\./)+(test|scripts|packages|apps|registry|migrations)(/|$)",
+                "message": "src must not import test, scripts, packages, apps, registry or migrations code"
+              },
+              {
+                "group": ["@identkit/**"],
+                "message": "src must not import test, scripts, packages, apps, registry or migrations code"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+testing(/|$)",
+                "message": "production modules must not import src/testing (the identkit/testing export)"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+(postgres|d1)(/|$)",
+                "message": "core modules must not import a store adapter (src/postgres or src/d1)"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+storage/memory(\\.js)?$",
+                "message": "core modules must reach the memory store only through the store interface"
+              },
+              {
+                "regex": "^\\./memory(\\.js)?$",
+                "message": "core modules must reach the memory store only through the store interface"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/testing/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\.\\./)+(test|scripts|packages|apps|registry|migrations)(/|$)",
+                "message": "src must not import test, scripts, packages, apps, registry or migrations code"
+              },
+              {
+                "group": ["@identkit/**"],
+                "message": "src must not import test, scripts, packages, apps, registry or migrations code"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/postgres/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\.\\./)+(test|scripts|packages|apps|registry|migrations)(/|$)",
+                "message": "src must not import test, scripts, packages, apps, registry or migrations code"
+              },
+              {
+                "group": ["@identkit/**"],
+                "message": "src must not import test, scripts, packages, apps, registry or migrations code"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+testing(/|$)",
+                "message": "production modules must not import src/testing (the identkit/testing export)"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+d1(/|$)",
+                "message": "a store adapter must not import another store adapter"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/d1/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\.\\./)+(test|scripts|packages|apps|registry|migrations)(/|$)",
+                "message": "src must not import test, scripts, packages, apps, registry or migrations code"
+              },
+              {
+                "group": ["@identkit/**"],
+                "message": "src must not import test, scripts, packages, apps, registry or migrations code"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+testing(/|$)",
+                "message": "production modules must not import src/testing (the identkit/testing export)"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+postgres(/|$)",
+                "message": "a store adapter must not import another store adapter"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/web/src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "group": ["identkit/**"],
+                "message": "packages/web runtime code imports identkit through its root entry only"
+              },
+              {
+                "regex": "^identkit/(src|dist|migrations)(/|$)|^identkit/[^/]+/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/(react|registry|example)/|^@identkit/web/(src|dist)(/|$)|^@identkit/web/contract/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^(\\.\\./)+(packages|apps|registry|scripts|migrations)(/|$)",
+                "message": "a relative import must not leave the package or reach another package, src or dist"
+              },
+              {
+                "regex": "^(\\.\\./){3,}(src|dist|test)(/|$)",
+                "message": "a relative import must not leave the package or reach another package, src or dist"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/web/test/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^identkit/(src|dist|migrations)(/|$)|^identkit/[^/]+/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/(react|registry|example)/|^@identkit/web/(src|dist)(/|$)|^@identkit/web/contract/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^(\\.\\./)+(packages|apps|registry|scripts|migrations)(/|$)",
+                "message": "a relative import must not leave the package or reach another package, src or dist"
+              },
+              {
+                "regex": "^(\\.\\./){3,}(src|dist|test)(/|$)",
+                "message": "a relative import must not leave the package or reach another package, src or dist"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/react/src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "group": ["identkit"],
+                "message": "packages/react runtime code must not import identkit server code"
+              },
+              {
+                "group": ["identkit/**"],
+                "message": "packages/react runtime code must not import identkit server code"
+              },
+              {
+                "regex": "^identkit/(src|dist|migrations)(/|$)|^identkit/[^/]+/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/(react|registry|example)/|^@identkit/web/(src|dist)(/|$)|^@identkit/web/contract/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^(\\.\\./)+(packages|apps|registry|scripts|migrations)(/|$)",
+                "message": "a relative import must not leave the package or reach another package, src or dist"
+              },
+              {
+                "regex": "^(\\.\\./){3,}(src|dist|test)(/|$)",
+                "message": "a relative import must not leave the package or reach another package, src or dist"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/react/test/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^identkit/(src|dist|migrations)(/|$)|^identkit/[^/]+/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/(react|registry|example)/|^@identkit/web/(src|dist)(/|$)|^@identkit/web/contract/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^(\\.\\./)+(packages|apps|registry|scripts|migrations)(/|$)",
+                "message": "a relative import must not leave the package or reach another package, src or dist"
+              },
+              {
+                "regex": "^(\\.\\./){3,}(src|dist|test)(/|$)",
+                "message": "a relative import must not leave the package or reach another package, src or dist"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["registry/src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "group": ["identkit"],
+                "message": "registry items must not import identkit server code"
+              },
+              {
+                "group": ["identkit/**"],
+                "message": "registry items must not import identkit server code"
+              },
+              {
+                "regex": "^identkit/(src|dist|migrations)(/|$)|^identkit/[^/]+/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/(react|registry|example)/|^@identkit/web/(src|dist)(/|$)|^@identkit/web/contract/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^(\\.\\./)+(packages|apps|registry|scripts|migrations)(/|$)",
+                "message": "a relative import must not leave the package or reach another package, src or dist"
+              },
+              {
+                "regex": "^(\\.\\./){3,}(src|dist|test)(/|$)",
+                "message": "a relative import must not leave the package or reach another package, src or dist"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["registry/test/**", "apps/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^identkit/(src|dist|migrations)(/|$)|^identkit/[^/]+/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/(react|registry|example)/|^@identkit/web/(src|dist)(/|$)|^@identkit/web/contract/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^(\\.\\./)+(packages|apps|registry|scripts|migrations)(/|$)",
+                "message": "a relative import must not leave the package or reach another package, src or dist"
+              },
+              {
+                "regex": "^(\\.\\./){3,}(src|dist|test)(/|$)",
+                "message": "a relative import must not leave the package or reach another package, src or dist"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "plugins": ["import"]
+}
