@@ -64,10 +64,27 @@ function build(...releases: Release[]): string {
   return out;
 }
 
+/** A registry.json whose items require the given identkit ranges, as a file. */
+function registry(...ranges: string[]): string {
+  counter += 1;
+  const file = join(root, `registry-${counter}.json`);
+  const items = ranges.map((range) => ({ dependencies: [`identkit@${range}`, "cn@^0.5.2"] }));
+  writeFileSync(file, JSON.stringify({ items }));
+  return file;
+}
+
 function check(...releases: Release[]) {
+  return run(releases);
+}
+
+function run(releases: Release[], registryFile?: string) {
   const result = spawnSync(
     process.execPath,
-    ["scripts/check-release-tarballs.mjs", build(...releases)],
+    [
+      "scripts/check-release-tarballs.mjs",
+      build(...releases),
+      ...(registryFile ? [registryFile] : []),
+    ],
     {
       encoding: "utf8",
     },
@@ -185,5 +202,30 @@ describe("check-release-tarballs", () => {
     const result = check();
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("expected exactly one tarball, found 0");
+  });
+
+  it.each(["^0.8.0", "^1.0.0", "~0.9.0"])(
+    "fails when registry.json requires identkit@%s and the release is 0.9.0",
+    (range) => {
+      const result = run([valid()], registry("^0.9.0", range));
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`registry.json requires identkit@${range}`);
+    },
+  );
+
+  it.each(["0.9.0", "0.9.5"])("accepts release %s for registry.json at ^0.9.0", (version) => {
+    const release = valid();
+    release.manifest.version = version;
+    const result = run([release], registry("^0.9.0"));
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+  });
+
+  it("fails on a 0.8.1 release against the repository registry.json", () => {
+    const release = valid();
+    release.manifest.version = "0.8.1";
+    const result = check(release);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("registry.json requires identkit@^0.9.0");
   });
 });

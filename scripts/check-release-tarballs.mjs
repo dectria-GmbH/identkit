@@ -6,12 +6,15 @@
 //   - a dependency field of package.json holds a non-registry range (workspace:, catalog:,
 //     link:, file:),
 //   - react is not an optional peer dependency, or is a dependency,
-//   - a target in `exports` is not in the tarball.
+//   - a target in `exports` is not in the tarball,
+//   - an `identkit@^X.Y.Z` range in registry.json does not admit the version of the tarball: the
+//     registry items would not install from the release.
 //
-// Usage: node scripts/check-release-tarballs.mjs <directory>
+// Usage: node scripts/check-release-tarballs.mjs <directory> [registry.json]
 import { execFileSync } from "node:child_process";
-import { readdirSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const NAME = "identkit";
 const REQUIRED_FILES = [
@@ -43,6 +46,31 @@ function exportTargets(value) {
   return [];
 }
 
+/** The ranges of the `identkit` dependency in the items of a registry.json text. */
+export function registryRanges(registryText) {
+  const prefix = `${NAME}@`;
+  return JSON.parse(registryText).items.flatMap((item) =>
+    (item.dependencies ?? [])
+      .filter((entry) => entry.startsWith(prefix))
+      .map((e) => e.slice(prefix.length)),
+  );
+}
+
+/** True if a caret range `^X.Y.Z` admits the version. Other range forms are not admitted. */
+function caretAdmits(range, version) {
+  const parse = (text, pattern) => pattern.exec(text)?.slice(1).map(Number);
+  const floor = parse(range, /^\^(\d+)\.(\d+)\.(\d+)$/);
+  const actual = parse(version, /^(\d+)\.(\d+)\.(\d+)$/);
+  if (!floor || !actual) return false;
+  const [major, minor] = floor;
+  const sameLine = major > 0 ? actual[0] === major : actual[0] === 0 && actual[1] === minor;
+  return compare(actual, floor) >= 0 && sameLine;
+}
+
+function compare(left, right) {
+  return left.reduce((result, part, index) => result || part - right[index], 0);
+}
+
 function readTarball(file) {
   const entries = new Set(
     tar("-tzf", file)
@@ -54,7 +82,7 @@ function readTarball(file) {
 }
 
 /** Problems of the release tarballs, as messages. */
-export function releaseProblems(tarballs) {
+export function releaseProblems(tarballs, registryText = undefined) {
   if (tarballs.length !== 1) {
     return [`expected exactly one tarball, found ${tarballs.length}`];
   }
@@ -80,6 +108,13 @@ export function releaseProblems(tarballs) {
   } else if (manifest.peerDependenciesMeta?.react?.optional !== true) {
     problems.push(`${label}: the peer dependency react is not optional`);
   }
+  for (const range of new Set(registryText === undefined ? [] : registryRanges(registryText))) {
+    if (!caretAdmits(range, manifest.version)) {
+      problems.push(
+        `${label}: registry.json requires ${NAME}@${range}, which ${manifest.version} does not satisfy`,
+      );
+    }
+  }
   for (const target of exportTargets(manifest.exports)) {
     const path = target.replace(/^\.\//, "");
     if (!entries.has(`package/${path}`)) {
@@ -92,14 +127,16 @@ export function releaseProblems(tarballs) {
 if (import.meta.main) {
   const directory = process.argv[2];
   if (!directory) {
-    console.error("Usage: node scripts/check-release-tarballs.mjs <directory>");
+    console.error("Usage: node scripts/check-release-tarballs.mjs <directory> [registry.json]");
     process.exit(2);
   }
   const files = readdirSync(directory)
     .filter((name) => name.endsWith(".tgz"))
     .toSorted()
     .map((name) => join(directory, name));
-  const problems = releaseProblems(files.map(readTarball));
+  const here = dirname(fileURLToPath(import.meta.url));
+  const registry = resolve(process.argv[3] ?? join(here, "..", "registry.json"));
+  const problems = releaseProblems(files.map(readTarball), readFileSync(registry, "utf8"));
   for (const problem of problems) console.error(`release check: ${problem}`);
   if (problems.length > 0) process.exit(1);
   console.log(`release check: ${files.length} tarball ok`);
