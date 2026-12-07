@@ -56,9 +56,10 @@ export function registryRanges(registryText) {
   );
 }
 
+const parse = (text, pattern) => pattern.exec(text)?.slice(1).map(Number);
+
 /** True if a caret range `^X.Y.Z` admits the version. Other range forms are not admitted. */
 function caretAdmits(range, version) {
-  const parse = (text, pattern) => pattern.exec(text)?.slice(1).map(Number);
   const floor = parse(range, /^\^(\d+)\.(\d+)\.(\d+)$/);
   const actual = parse(version, /^(\d+)\.(\d+)\.(\d+)$/);
   if (!floor || !actual) return false;
@@ -82,7 +83,7 @@ function readTarball(file) {
 }
 
 /** Problems of the release tarballs, as messages. */
-export function releaseProblems(tarballs, registryText = undefined) {
+export function releaseProblems(tarballs, registryText) {
   if (tarballs.length !== 1) {
     return [`expected exactly one tarball, found ${tarballs.length}`];
   }

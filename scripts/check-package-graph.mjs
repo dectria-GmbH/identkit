@@ -80,7 +80,7 @@ function specifiers(file) {
 function resolveRelative(from, specifier) {
   const declaration = from.endsWith(".d.ts");
   const path = resolve(dirname(from), specifier);
-  const candidates = /\.js$/.test(path)
+  const candidates = path.endsWith(".js")
     ? [declaration ? path.replace(/\.js$/, ".d.ts") : path]
     : [join(path, declaration ? "index.d.ts" : "index.js")];
   return candidates.find((candidate) => existsSync(candidate));
