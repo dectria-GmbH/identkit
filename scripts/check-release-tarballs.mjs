@@ -2,7 +2,7 @@
 // exit 1 and one message per problem when:
 //   - the directory does not hold exactly one tarball for each of the three packages,
 //   - a tarball has no dist/ files,
-//   - a package.json in a tarball still holds a `workspace:` range (pnpm pack rewrites them),
+//   - a package.json in a tarball holds a non-registry range (workspace:, catalog:, link:, file:),
 //   - a peer range on another packed package does not admit the version in this release.
 // Peer ranges on packed packages must be caret ranges (^X.Y.Z). That is all the packages use.
 //
@@ -14,6 +14,9 @@ import { join } from "node:path";
 const PACKAGES = ["identkit", "@identkit/web", "@identkit/react"];
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const CARET = /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+// Protocols that a consumer cannot resolve from the registry. pnpm pack rewrites workspace: and
+// catalog:; link: and file: point to a local path.
+const NON_REGISTRY = /^(workspace|catalog|link|file):/;
 const DEPENDENCY_FIELDS = [
   "dependencies",
   "devDependencies",
@@ -75,8 +78,8 @@ export function releaseProblems(tarballs) {
     if (!dist) problems.push(`${label}: ${file} holds no dist/ files`);
     for (const field of DEPENDENCY_FIELDS) {
       for (const [dependency, range] of Object.entries(manifest[field] ?? {})) {
-        if (String(range).startsWith("workspace:")) {
-          problems.push(`${label}: ${field}.${dependency} is still "${range}"`);
+        if (NON_REGISTRY.test(String(range))) {
+          problems.push(`${label}: ${field}.${dependency} is "${range}", not a registry range`);
         }
       }
     }

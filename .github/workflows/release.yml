@@ -59,7 +59,9 @@ jobs:
         with:
           node-version: 26
       # A release needs a new root version. This runs before any publish. The publish job
-      # skips every version that is already on npm, so a re-run after a partial failure works.
+      # skips every version that is already on npm. So after a partial publish, only
+      # "Re-run failed jobs" works. "Re-run all jobs" fails in this step, because the root
+      # version is already on npm.
       # If npm cannot tell, the step fails: a registry error is not a 404.
       - name: Check that the root version is not on npm yet
         run: |
@@ -147,13 +149,15 @@ jobs:
             fi
             file="$1"
             manifest="$(tar -xzOf "$file" package/package.json)"
-            packed_name="$(printf '%s' "$manifest" | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).name")"
-            version="$(printf '%s' "$manifest" | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).version")"
+            read_field='JSON.parse(require("fs").readFileSync(0, "utf8"))'
+            packed_name="$(printf '%s' "$manifest" | node -p "$read_field.name")"
+            version="$(printf '%s' "$manifest" | node -p "$read_field.version")"
             if [ "$packed_name" != "$name" ]; then
               echo "$file holds $packed_name, expected $name" >&2
               exit 1
             fi
-            if published="$(npm view "$name@$version" version 2>npm-view.err)" && [ -n "$published" ]; then
+            published="$(npm view "$name@$version" version 2>npm-view.err)" || published=""
+            if [ -n "$published" ]; then
               echo "::notice::Skipped $name@$version: this version is already on npm"
               continue
             fi

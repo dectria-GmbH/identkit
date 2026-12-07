@@ -78,7 +78,48 @@ describe("check-release-tarballs", () => {
     release["identkit-web"]!.manifest.devDependencies = { identkit: "workspace:*" };
     const result = check(release);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('devDependencies.identkit is still "workspace:*"');
+    expect(result.stderr).toContain('devDependencies.identkit is "workspace:*", not a registry');
+  });
+
+  it("fails on a workspace range in peerDependencies", () => {
+    const release = valid();
+    release["identkit-web"]!.manifest.peerDependencies = { identkit: "workspace:^" };
+    const result = check(release);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('peerDependencies.identkit is "workspace:^"');
+  });
+
+  it.each(["catalog:", "catalog:default", "link:../core", "file:../core"])(
+    "fails on the range %s",
+    (range) => {
+      const release = valid();
+      release["identkit-web"]!.manifest.dependencies = { zod: range };
+      const result = check(release);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`dependencies.zod is "${range}"`);
+    },
+  );
+
+  it("fails on a second tarball for the same package", () => {
+    const release = valid();
+    release["identkit-web-copy"] = {
+      manifest: {
+        name: "@identkit/web",
+        version: "0.1.1",
+        peerDependencies: { identkit: "^0.8.0" },
+      },
+    };
+    const result = check(release);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("two tarballs hold @identkit/web");
+  });
+
+  it("fails on a tarball of an unexpected package", () => {
+    const release = valid();
+    release["other"] = { manifest: { name: "@identkit/other", version: "0.1.0" } };
+    const result = check(release);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("holds unexpected @identkit/other");
   });
 
   it("fails on a tarball without dist files", () => {
