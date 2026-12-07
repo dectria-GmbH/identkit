@@ -17,6 +17,7 @@
       "outputs": [".next/**", "!.next/cache/**"]
     },
     "typecheck": {
+      "dependsOn": ["//#build", "^build", "build"],
       "inputs": [
         "app/**",
         "components/**",
