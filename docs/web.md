@@ -16,7 +16,8 @@ behind your own access control.
 pnpm add identkit
 ```
 
-The handler is the `identkit/web` entry of the `identkit` package: one package, one version. `zod` 4 is a dependency.
+The handler is the `identkit/web` entry of the `identkit` package: one package, one version.
+`zod` 4 is a dependency.
 
 ## Mount the handler
 

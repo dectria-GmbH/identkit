@@ -34,10 +34,16 @@ The core entry `identkit` and the entries `identkit/postgres`, `identkit/d1` and
 consumer of `identkit/react` installs it. `zod` stays a dependency. The source is in `src/web`
 and `src/react`; the tests are in `test/web` and `test/react`.
 
-The module boundaries stay enforced in CI (`pnpm check:boundaries`): the core imports neither
-`src/web` nor `src/react`, `src/web` reaches the core only through `src/index.ts` and never
-`src/react`, and `src/react` reaches `src/web` only through `src/web/contract.ts`. The registry
-items and the example app import `identkit/react` and `identkit/web`.
+Four checks hold the module boundaries. `pnpm lint` blocks the imports that leave an entry
+(`src/web` imports no `src/react`; `src/react` imports `src/web` only through `src/web/contract.ts`;
+the registry items import `identkit/react` only). `pnpm check:package` packs the package,
+installs it in a project without React, imports every entry except `identkit/react`, and walks the
+import graph of the built files: the core entries reach neither `dist/web` nor `dist/react`, the
+web entries reach no `dist/react` and no `react`, and `identkit/react` reaches only `dist/react`,
+`dist/web/contract.js` and `react`. `pnpm check:runtime` also covers `identkit/web` and
+`identkit/react`. `pnpm check:boundaries` still reports in warn mode: it adds the core rules
+(core imports neither `src/web` nor `src/react`) and the import cycles. The core rule is also
+caught by `pnpm check:package`, which blocks. The example app imports `identkit/react` and `identkit/web`.
 
 The workspace packages `@identkit/web` and `@identkit/react` are removed. The release publishes
 one tarball. This was decided by Michael Jauk on 2026-12-07 ("okay dann variante 1 ja").
