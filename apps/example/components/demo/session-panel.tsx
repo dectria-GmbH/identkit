@@ -1,6 +1,6 @@
 "use client";
 
-import { useSession, useSignOut } from "@identkit/react";
+import { useSession, useSignOut } from "identkit/react";
 import { useTranslations } from "next-intl";
 import { useEffect } from "react";
 import { StatusText } from "@/components/identkit/form-notice";

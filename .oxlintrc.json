@@ -12,9 +12,125 @@
   "ignorePatterns": ["dist", "node_modules", "packages", "registry", "apps"],
   "overrides": [
     {
-      "files": ["test/**/*.ts"],
+      "files": ["test/**/*.{ts,tsx}"],
       "rules": {
         "typescript/no-unsafe-type-assertion": "off"
+      }
+    },
+    {
+      "files": ["src/web/**/*.{ts,tsx}"],
+      "rules": {
+        "import/no-nodejs-modules": "error"
+      },
+      "plugins": ["typescript", "import"]
+    },
+    {
+      "files": ["src/react/**/*.{ts,tsx}", "test/react/**/*.{ts,tsx}"],
+      "plugins": ["typescript", "import", "react"],
+      "rules": {
+        "react/rules-of-hooks": "error",
+        "react/exhaustive-deps": "error"
+      }
+    },
+    {
+      "files": ["src/react/**/*.{ts,tsx}"],
+      "rules": {
+        "import/no-nodejs-modules": "error"
+      },
+      "plugins": ["typescript", "import"]
+    },
+    {
+      "files": [
+        "src/web/**/*.{ts,tsx}",
+        "src/react/**/*.{ts,tsx}",
+        "test/web/**/*.{ts,tsx}",
+        "test/react/**/*.{ts,tsx}"
+      ],
+      "rules": {
+        "unicorn/no-new-array": "off",
+        "unicorn/consistent-function-scoping": "off"
+      }
+    },
+    {
+      "files": ["test/web/**/*.{ts,tsx}", "test/react/**/*.{ts,tsx}"],
+      "rules": {
+        "typescript/no-unnecessary-type-parameters": "off"
+      }
+    },
+    {
+      "files": ["src/react/*.{ts,tsx}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["../**", "!../web/contract.js"],
+                "message": "The browser bundle of identkit/react must not reach server code: import only ../web/contract.js."
+              },
+              {
+                "regex": "^\\.\\.(/)?$",
+                "message": "The browser bundle of identkit/react must not reach server code: import only ../web/contract.js."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/react/*/*.{ts,tsx}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["../../**", "!../../web/contract.js"],
+                "message": "The browser bundle of identkit/react must not reach server code: import only ../web/contract.js."
+              },
+              {
+                "regex": "^\\.\\./\\.\\.(/)?$",
+                "message": "The browser bundle of identkit/react must not reach server code: import only ../web/contract.js."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/react/*/*/**/*.{ts,tsx}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["../../../**", "!../../../web/contract.js"],
+                "message": "The browser bundle of identkit/react must not reach server code: import only ../web/contract.js."
+              },
+              {
+                "regex": "^\\.\\.(/\\.\\.){2,}/?$",
+                "message": "The browser bundle of identkit/react must not reach server code: import only ../web/contract.js."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/web/**/*.{ts,tsx}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\.{1,2}/)+react(/|$)",
+                "message": "identkit/web must not import identkit/react."
+              }
+            ]
+          }
+        ]
       }
     }
   ]

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, useId, useState, type FormEvent } from "react";
-import { useStepUp, type StepUpState } from "@identkit/react";
+import { useStepUp, type StepUpState } from "identkit/react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,

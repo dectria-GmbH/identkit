@@ -24,18 +24,14 @@
           {
             "paths": [
               {
-                "name": "@identkit/web",
-                "message": "Screens use @identkit/react only: the root entry of @identkit/web holds server code."
-              },
-              {
                 "name": "identkit",
                 "message": "The browser bundle must not reach the server library."
               }
             ],
             "patterns": [
               {
-                "group": ["identkit/*", "@identkit/web/*"],
-                "message": "Screens use @identkit/react only."
+                "group": ["identkit/**", "!identkit/react"],
+                "message": "Screens use identkit/react only: the other entries hold server code."
               }
             ]
           }

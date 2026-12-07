@@ -6,7 +6,7 @@
   "ignorePatterns": ["dist", "node_modules", ".next", "registry/r"],
   "overrides": [
     {
-      "files": ["{packages/*,registry,apps/*}/**"],
+      "files": ["{registry,apps/*}/**"],
       "rules": {
         "no-restricted-imports": [
           "warn",
@@ -54,7 +54,7 @@
       }
     },
     {
-      "files": ["{packages/*,registry,apps/*}/*/**"],
+      "files": ["{registry,apps/*}/*/**"],
       "rules": {
         "no-restricted-imports": [
           "warn",
@@ -102,7 +102,7 @@
       }
     },
     {
-      "files": ["{packages/*,registry,apps/*}/*/*/**"],
+      "files": ["{registry,apps/*}/*/*/**"],
       "rules": {
         "no-restricted-imports": [
           "warn",
@@ -150,7 +150,7 @@
       }
     },
     {
-      "files": ["{packages/*,registry,apps/*}/*/*/*/**"],
+      "files": ["{registry,apps/*}/*/*/*/**"],
       "rules": {
         "no-restricted-imports": [
           "warn",
@@ -198,7 +198,7 @@
       }
     },
     {
-      "files": ["{packages/*,registry,apps/*}/*/*/*/*/**"],
+      "files": ["{registry,apps/*}/*/*/*/*/**"],
       "rules": {
         "no-restricted-imports": [
           "warn",
@@ -246,7 +246,7 @@
       }
     },
     {
-      "files": ["{packages/*,registry,apps/*}/*/*/*/*/*/**"],
+      "files": ["{registry,apps/*}/*/*/*/*/*/**"],
       "rules": {
         "no-restricted-imports": [
           "warn",
@@ -294,7 +294,7 @@
       }
     },
     {
-      "files": ["{packages/*,registry,apps/*}/*/*/*/*/*/*/**"],
+      "files": ["{registry,apps/*}/*/*/*/*/*/*/**"],
       "rules": {
         "no-restricted-imports": [
           "warn",
@@ -342,7 +342,7 @@
       }
     },
     {
-      "files": ["{packages/*,registry,apps/*}/*/*/*/*/*/*/*/**"],
+      "files": ["{registry,apps/*}/*/*/*/*/*/*/*/**"],
       "rules": {
         "no-restricted-imports": [
           "warn",
@@ -390,7 +390,7 @@
       }
     },
     {
-      "files": ["{packages/*,registry,apps/*}/*/*/*/*/*/*/*/*/**"],
+      "files": ["{registry,apps/*}/*/*/*/*/*/*/*/*/**"],
       "rules": {
         "no-restricted-imports": [
           "warn",

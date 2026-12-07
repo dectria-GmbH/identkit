@@ -18,7 +18,7 @@ function tree(files: Record<string, string>) {
   const root = join(dir, `tree-${(counter += 1)}`);
   mkdirSync(root);
   for (const config of CONFIGS) copyFileSync(config, join(root, config));
-  for (const target of ["src", "packages", "registry", "apps"]) mkdirSync(join(root, target));
+  for (const target of ["src", "registry", "apps"]) mkdirSync(join(root, target));
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, name)), { recursive: true });
     writeFileSync(join(root, name), text);
@@ -72,31 +72,67 @@ describe("check-boundaries", { timeout: 30_000 }, () => {
     ["src/a.ts", "./postgres/index.js", "core modules must not import a store adapter"],
     ["src/oauth/a.ts", "../storage/memory.js", "core modules reach the memory store"],
     ["src/d1/a.ts", "../postgres/index.js", "a store adapter must not import another"],
-    ["packages/web/src/a.ts", "identkit/testing", "packages/web runtime code imports identkit"],
-    ["packages/web/test/a.ts", "identkit/src/x.js", "import a package only through its public"],
-    ["packages/react/src/a.ts", "identkit", "packages/react runtime code must not import"],
-    ["registry/src/a.ts", "@identkit/react/dist/x.js", "import a package only through its public"],
-    ["apps/example/a.ts", "@identkit/web/src/x.js", "import a package only through its public"],
-    ["packages/react/src/a.ts", "@identkit/web", "must not import @identkit/web (server code)"],
-    ["registry/src/a.ts", "@identkit/web", "registry items use @identkit/react only"],
-    ["registry/src/a.ts", "@identkit/web/contract", "registry items use @identkit/react only"],
-    ["packages/web/src/a.ts", "@identkit/react", "packages/web must not depend on @identkit/react"],
+    ["src/web/a.ts", "../testing/index.js", "identkit/web reaches the core only through"],
+    ["src/web/a.ts", "../storage/memory.js", "identkit/web reaches the core only through"],
+    ["src/web/routes/a.ts", "../../oauth/x.js", "identkit/web reaches the core only through"],
+    ["src/web/routes/a/b.ts", "../../../postgres/index.js", "identkit/web reaches the core only"],
+    ["src/web/a.ts", "../react/index.js", "identkit/web must not import identkit/react"],
+    ["src/web/routes/a.ts", "../../react/index.js", "identkit/web must not import identkit/react"],
+    ["src/web/a.ts", "identkit/testing", "src must not import its own package by name"],
+    ["src/react/a.ts", "../index.js", "identkit/react reaches the rest of the package only"],
+    ["src/react/a.ts", "..", "identkit/react reaches the rest of the package only"],
+    ["src/react/a.ts", "../", "identkit/react reaches the rest of the package only"],
+    ["src/react/a.tsx", "../index.js", "identkit/react reaches the rest of the package only"],
+    ["src/react/a.tsx", "..", "identkit/react reaches the rest of the package only"],
+    ["src/react/hooks/a.ts", "../..", "identkit/react reaches the rest of the package"],
+    ["src/react/hooks/a.tsx", "../../index.js", "identkit/react reaches the rest of the package"],
+    ["src/react/hooks/a.tsx", "../..", "identkit/react reaches the rest of the package"],
+    ["src/react/hooks/a/b.ts", "../../..", "identkit/react reaches the rest of the package"],
+    ["src/react/hooks/a/b.tsx", "../../../index.js", "identkit/react reaches the rest of the"],
+    ["src/web/a.tsx", "../react/index.js", "identkit/web must not import identkit/react"],
+    ["src/web/a.tsx", "../testing/index.js", "identkit/web reaches the core only through"],
+    ["src/react/a.ts", "../web/index.js", "identkit/react reaches the rest of the package only"],
+    ["src/react/a.ts", "../web/handler.js", "identkit/react reaches the rest of the package only"],
+    ["src/react/a.ts", "../testing/index.js", "identkit/react reaches the rest of the package"],
+    ["src/react/hooks/a.ts", "../../index.js", "identkit/react reaches the rest of the package"],
     [
-      "packages/web/test/a.ts",
-      "@identkit/react",
-      "packages/web must not depend on @identkit/react",
+      "src/react/hooks/a.ts",
+      "../../web/index.js",
+      "identkit/react reaches the rest of the package",
     ],
+    ["src/react/hooks/a/b.ts", "../../../web/index.js", "identkit/react reaches the rest of the"],
+    ["src/react/a.ts", "identkit", "src must not import its own package by name"],
+    ["src/a.ts", "./web/index.js", "core modules must not import src/web or src/react"],
+    ["src/oauth/a.ts", "../react/index.js", "core modules must not import src/web or src/react"],
+    ["src/postgres/a.ts", "../web/index.js", "core modules must not import src/web or src/react"],
+    ["registry/src/a.ts", "identkit/react/dist/x.js", "import a package only through its public"],
+    ["registry/src/a.ts", "identkit/src/x.js", "import a package only through its public"],
+    [
+      "registry/test/a.ts",
+      "identkit/web/contract/x.js",
+      "import a package only through its public",
+    ],
+    ["registry/test/a.ts", "identkit/web/handler.js", "import a package only through its public"],
+    ["apps/example/a.ts", "identkit/web/src/x.js", "import a package only through its public"],
+    ["apps/example/a.ts", "identkit/react/x.js", "import a package only through its public"],
+    ["apps/example/a.ts", "identkit/postgres/x.js", "import a package only through its public"],
+    ["apps/example/a.ts", "@identkit/web", "do not exist"],
+    ["apps/example/a.ts", "@identkit/react/x.js", "do not exist"],
+    ["registry/src/a.ts", "identkit", "registry items import identkit/react only"],
+    ["registry/src/a.ts", "identkit/web", "registry items import identkit/react only"],
+    ["registry/src/a.ts", "identkit/web/contract", "registry items import identkit/react only"],
+    ["registry/src/a.ts", "identkit/postgres", "registry items import identkit/react only"],
     ["src/a.ts", "identkit/testing", "src must not import its own package by name"],
     ["src/postgres/a.ts", "identkit/d1", "src must not import its own package by name"],
     ["src/testing/a.ts", "identkit", "src must not import its own package by name"],
     ["registry/src/a.ts", "../..", "a relative import must not leave its package"],
-    ["packages/react/src/a.ts", "./../../web/src/x.js", "must be canonical"],
-    ["packages/react/src/a.ts", ".././../web/src/x.js", "must be canonical"],
-    ["packages/react/src/a.ts", "../src/../../web/x.js", "must be canonical"],
-    ["packages/react/src/a.ts", "../.../../../web/src/x.js", "must be canonical"],
-    ["packages/react/src/a.ts", "..//../web/src/x.js", "must be canonical"],
-    ["packages/react/src/a.ts", "..\\..\\web\\src\\x.js", "must be canonical"],
-    ["packages/react/src/a.ts", "../%2e%2e/web/src/x.js", "must be canonical"],
+    ["src/react/a.ts", "./../../web/src/x.js", "must be canonical"],
+    ["src/react/a.ts", ".././../web/src/x.js", "must be canonical"],
+    ["src/react/a.ts", "../src/../../web/x.js", "must be canonical"],
+    ["src/react/a.ts", "../.../../../web/src/x.js", "must be canonical"],
+    ["src/react/a.ts", "..//../web/src/x.js", "must be canonical"],
+    ["src/react/a.ts", "..\\..\\web\\src\\x.js", "must be canonical"],
+    ["src/react/a.ts", "../%2e%2e/web/src/x.js", "must be canonical"],
     ["registry/src/a.ts", "../.../../web/src/x.js", "must be canonical"],
     ["registry/test/a.ts", "..//..//web/src/x.js", "must be canonical"],
     ["apps/example/lib/a.ts", "..//../../web/src/x.js", "must be canonical"],
@@ -106,18 +142,18 @@ describe("check-boundaries", { timeout: 30_000 }, () => {
     ["src/a.ts", ".\\testing\\index.js", "must be canonical"],
     ["src/a.ts", "./%2e%2e/test/helpers.js", "must be canonical"],
     ["registry/src/a.ts", "@/../../src/testing/index.js", "an @/ import must stay"],
-    ["registry/src/a.ts", "@/../../packages/web/src/index.js", "an @/ import must stay"],
+    ["registry/src/a.ts", "@/../../src/web/index.js", "an @/ import must stay"],
     ["registry/src/a.ts", "@/lib//x.js", "an @/ import must stay"],
     ["registry/test/a.ts", "@/./x.js", "an @/ import must stay"],
     ["apps/example/lib/a.ts", "@/../../src/testing/index.js", "an @/ import must stay"],
     ["apps/example/lib/a.ts", "@/node_modules/identkit/src/x.js", "an @/ import must stay"],
-    ["packages/web/src/b.ts", "../node_modules/identkit/src/testing/index.js", "must be canonical"],
+    ["src/web/b.ts", "../node_modules/identkit/src/testing/index.js", "must be canonical"],
     ["src/oauth/a.ts", "../storage/memory.ts", "only through the store"],
     ["src/oauth/a.ts", "../storage/memory.mjs", "only through the store"],
     ["src/oauth/a.ts", "../storage/memory.tsx", "only through the store"],
     ["src/storage/a.ts", "./memory.ts", "only through the store"],
     ["src/a.ts", "identkit\\src\\testing\\index.js", "must be canonical"],
-    ["packages/web/src/a.ts", "x\\..\\..\\src\\testing\\index.js", "must be canonical"],
+    ["src/web/a.ts", "x\\..\\..\\src\\testing\\index.js", "must be canonical"],
     ["registry/src/a.ts", "@\\..\\..\\src\\testing\\index.js", "must be canonical"],
     ["registry/src/a.ts", "@//lib/x.js", "an @/ import must stay"],
     ["apps/example/lib/a.ts", "@//lib/x.js", "an @/ import must stay"],
@@ -126,20 +162,11 @@ describe("check-boundaries", { timeout: 30_000 }, () => {
     ["src/a.ts", "..", "a relative import must not leave src"],
     ["src/oauth/a.ts", "../../x.js", "a relative import must not leave src"],
     [
-      "packages/react/src/a.ts",
+      "registry/test/a.ts",
       "../../web/src/index.js",
       "a relative import must not leave its package",
     ],
-    [
-      "packages/react/test/a.ts",
-      "../../web/src/index.js",
-      "a relative import must not leave its package",
-    ],
-    [
-      "packages/web/test/a/b/a.ts",
-      "../../../../react/src/x.js",
-      "a relative import must not leave",
-    ],
+    ["registry/test/a/b/a.ts", "../../../../x/y.js", "a relative import must not leave"],
     [
       "apps/example/test/a.ts",
       "../../../scripts/x.mjs",
@@ -166,16 +193,21 @@ describe("check-boundaries", { timeout: 30_000 }, () => {
     });
   });
 
-  it("accepts the public entries of identkit and its packages", () => {
+  it("accepts the public entries of identkit", () => {
     const root = tree({
-      "packages/web/src/a.ts": 'import { x } from "identkit";\nexport { x };\n',
-      "packages/web/test/a.ts": 'import { x } from "identkit/testing";\nexport { x };\n',
-      "packages/react/src/a.ts": 'import { x } from "@identkit/web/contract";\nexport { x };\n',
+      "src/web/a.ts": 'import { x } from "../index.js";\nexport { x };\n',
+      "src/web/b.ts": 'import { x } from "./a.js";\nexport { x };\n',
+      "src/web/routes/a.ts":
+        'import { x } from "../../index.js";\nimport { y } from "../b.js";\nexport { x, y };\n',
+      "src/react/a.ts": 'import { x } from "../web/contract.js";\nexport { x };\n',
+      "src/react/hooks/a.ts":
+        'import { x } from "../../web/contract.js";\n' +
+        'import { y } from "../a.js";\nexport { x, y };\n',
+      "registry/src/a.ts": 'import { x } from "identkit/react";\nexport { x };\n',
+      "registry/test/a.ts": 'import { x } from "identkit/web/contract";\nexport { x };\n',
       "apps/example/a.ts": 'import { x } from "identkit/postgres";\nexport { x };\n',
       "src/index.ts": 'export { x } from "./storage/memory.js";\n',
       "src/storage/memory.ts": "export const x = 1;\n",
-      "packages/react/src/b.ts": 'import { x } from "@identkit/web/contract";\nexport { x };\n',
-      "packages/web/test/a/b/a.ts": 'import { x } from "../../../src/index.js";\nexport { x };\n',
       "apps/example/test/a.ts": 'import { x } from "../scripts/x.mjs";\nexport { x };\n',
     });
     expect(run(root, ["--strict"]).status).toBe(0);
@@ -241,7 +273,7 @@ describe("check-boundaries", { timeout: 30_000 }, () => {
 
   it("skips when a folder to check does not exist, and fails closed with --strict", () => {
     const root = tree({ "src/a.ts": "export const a = 1;\n" });
-    rmSync(join(root, "packages"), { recursive: true });
+    rmSync(join(root, "apps"), { recursive: true });
     const warn = run(root);
     expect(warn.status).toBe(0);
     expect(warn.lines).toEqual([

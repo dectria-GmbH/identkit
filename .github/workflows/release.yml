@@ -60,11 +60,16 @@ jobs:
           node-version: 26
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
+      # Builds and tests the registry items and the example app against the identkit of this commit.
+      - run: pnpm check:packages
+      # One package, one tarball: identkit with its entries identkit/web and identkit/react.
       - name: Pack the tarball
         run: |
           mkdir pack
           npm pack --pack-destination pack
           ls pack
+      - name: Check the tarball
+        run: node scripts/check-release-tarballs.mjs pack
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package

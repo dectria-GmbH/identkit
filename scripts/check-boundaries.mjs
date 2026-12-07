@@ -1,18 +1,25 @@
 // Checks the module boundaries of the repository with oxlint and two configs:
 // - .oxlintrc.boundaries.json: value import cycles in src/, what src/ may import, what the store
-//   adapters may import, and how packages/, registry/ and apps/ reach identkit;
+//   adapters may import, what src/web (identkit/web) and src/react (identkit/react) may import,
+//   and how registry/ and apps/ reach identkit;
 // - .oxlintrc.boundaries-paths.json: a relative import must not leave its package. One override
 //   per directory depth says how many "../" stay inside the package (9 levels; deeper files are
-//   checked as if they were 8 levels deep).
+//   checked as if they were 8 levels deep). src/ is one package here.
 //
 // What oxlint cannot see, and what covers it:
 // - The no-restricted-imports rule reads the specifier text and resolves nothing. Only
 //   import/no-cycle resolves imports.
 // - A relative path that leaves a package is reported by the depth rule in the paths config.
-//   A src/ file of packages/web or packages/react that does it by a plain path also fails the
-//   build (`rootDir: "src"`, TS6059). The route through a linked package in node_modules
+//   A src/ file that leaves src by a plain path also fails the build (`rootDir: "src"`,
+//   TS6059). The route through a linked package in node_modules
 //   (../node_modules/identkit/...) does not: tsc reports no TS6059 for it. So the check
 //   reports every `node_modules` segment as a non-canonical path.
+// - The deep-path rule of registry/ and apps/ is two regexes, not a `group` with a `!` entry
+//   (oxlint 1.96.0 reports no finding at all when one list holds two such groups, seen on
+//   2026-12-07). Rust regex has no look-ahead, so the regex for identkit/web/<name> lists the
+//   prefixes of "contract". src/web and src/react use one group each, which works.
+// - The depth rules of src/web and src/react cover three directory levels each. A file deeper
+//   than that is checked as if it were three levels deep.
 // - The `@/` alias of the registry and of apps/example (tsconfig `paths`, Vite alias) is
 //   checked as text: no `.` or `..` segment, no `//`, `\`, `%` or `node_modules`.
 // - `import { type X } from "./x.js"` is a runtime import under `verbatimModuleSyntax`, but
@@ -33,7 +40,7 @@ import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const CONFIGS = [".oxlintrc.boundaries.json", ".oxlintrc.boundaries-paths.json"];
-const TARGETS = ["src", "packages", "registry", "apps"];
+const TARGETS = ["src", "registry", "apps"];
 const CYCLE_RULE = "import(no-cycle)";
 const CYCLE_MESSAGE =
   "import cycle: this import closes a cycle of value imports; extract shared code";

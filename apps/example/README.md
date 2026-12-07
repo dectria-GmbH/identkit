@@ -1,13 +1,13 @@
 # identkit example
 
 A Next.js app that shows every screen of the [identkit registry](../../registry/README.md) on
-top of `@identkit/react` and `@identkit/web`. Private: it is never published.
+top of `identkit/react` and `identkit/web`. Private: it is never published.
 
 ## Run
 
 ```sh
 pnpm install
-pnpm turbo run build --filter=@identkit/example^...   # identkit, the packages, the registry
+pnpm turbo run build --filter=@identkit/example^...   # identkit, the registry
 pnpm --filter @identkit/example dev
 ```
 
@@ -54,7 +54,7 @@ sign-in links appear in the server log. There is no database, no Docker and no e
 
 ## What is where
 
-- `app/api/auth/[...identkit]/route.ts`: the auth handler of `@identkit/web` as a route handler.
+- `app/api/auth/[...identkit]/route.ts`: the auth handler of `identkit/web` as a route handler.
 - `lib/server/identkit.ts`: identkit with the memory store, a log mail sender and random keys.
   Set `EXAMPLE_ORIGIN` if the app does not run on `http://localhost:3000`. Passkeys need that
   origin to match the address bar.

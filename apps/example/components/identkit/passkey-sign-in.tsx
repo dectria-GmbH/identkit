@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent } from "react";
-import { usePasskeySignIn, type PasskeySignInState } from "@identkit/react";
+import { usePasskeySignIn, type PasskeySignInState } from "identkit/react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { ErrorNotice, StatusText } from "@/components/identkit/form-notice";

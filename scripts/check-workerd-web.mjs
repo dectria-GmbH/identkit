@@ -1,16 +1,15 @@
-// Runs packages/web/test/workerd/smoke-worker.js in workerd (through Miniflare) without
-// nodejs_compat, against the built `dist` entries of identkit and @identkit/web. Run it after
-// `pnpm build` and `pnpm --filter @identkit/web build`. Exits non-zero if a check fails.
+// Runs test/web/workerd/smoke-worker.js in workerd (through Miniflare) without nodejs_compat,
+// against the built `dist` entries of identkit and identkit/web. Run it after `pnpm build`.
+// Exits non-zero if a check fails.
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Miniflare } from "miniflare";
 import { rolldown } from "rolldown";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const web = resolve(root, "packages/web");
 
 const build = await rolldown({
-  input: resolve(web, "test/workerd/smoke-worker.js"),
+  input: resolve(root, "test/web/workerd/smoke-worker.js"),
   platform: "browser",
   resolve: { conditionNames: ["workerd", "worker", "browser", "import", "default"] },
 });
@@ -42,7 +41,7 @@ try {
   await mf.dispose();
 }
 if (failed) {
-  console.error("workerd smoke test of @identkit/web failed");
+  console.error("workerd smoke test of identkit/web failed");
   process.exit(1);
 }
-console.log("workerd smoke test of @identkit/web passed without nodejs_compat");
+console.log("workerd smoke test of identkit/web passed without nodejs_compat");

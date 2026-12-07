@@ -1,12 +1,12 @@
 # identkit registry
 
-Sign-in screens for [`@identkit/react`](../packages/react/README.md) as
+Sign-in screens for [`identkit/react`](../docs/react.md) as
 [shadcn registry](https://ui.shadcn.com/docs/registry) items. The shadcn CLI copies the source
-into your app, so you own the markup and can change it. The hooks of `@identkit/react` hold the
+into your app, so you own the markup and can change it. The hooks of `identkit/react` hold the
 logic; the screens only render their states.
 
-Status: early development. `@identkit/react` is not on npm yet, so the items install only
-after it is published.
+Status: early development. The items need `identkit/react`, which ships with identkit 0.9.0.
+They install from npm only after that release.
 
 ## Items
 
@@ -44,12 +44,11 @@ Then add the screens you need:
 pnpm dlx shadcn@latest add @identkit/email-code-sign-in @identkit/passkey-sign-in
 ```
 
-The CLI installs `@identkit/react` and `cn` from npm, and writes the files to
+The CLI installs `identkit` and `cn` from npm, and writes the files to
 `components/identkit/` and `lib/identkit/` (your `components` and `lib` aliases).
 
-Mount the handler of `@identkit/web` and put an `AuthClientProvider` around the screens. See
-the READMEs of [`@identkit/web`](../packages/web/README.md) and
-[`@identkit/react`](../packages/react/README.md).
+Mount the handler of `identkit/web` and put an `AuthClientProvider` around the screens. See
+the docs of [`identkit/web`](../docs/web.md) and [`identkit/react`](../docs/react.md).
 
 ## What each screen needs
 

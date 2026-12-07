@@ -1,5 +1,6 @@
-// Fails if a runtime-neutral entry of the built package reaches Node-only code. Run it after
-// `pnpm build`. Optional argument: another package root, for the self-test fixtures.
+// Fails if a runtime-neutral entry of the built package (root, testing, d1, web and react)
+// reaches Node-only code. Run it after `pnpm build`. Optional argument: another package root,
+// for the self-test fixtures.
 //
 // For each entry it bundles `dist` with the resolve conditions of Cloudflare Workers and checks:
 // - every import of a Node built-in module, before tree shaking;
@@ -19,7 +20,15 @@ import { parseAst } from "rolldown/parseAst";
 
 const root = resolve(process.argv[2] ?? resolve(dirname(fileURLToPath(import.meta.url)), ".."));
 const dist = resolve(root, "dist") + sep;
-const entries = ["dist/index.js", "dist/testing/index.js", "dist/d1/index.js"];
+const entries = [
+  "dist/index.js",
+  "dist/testing/index.js",
+  "dist/d1/index.js",
+  "dist/web/index.js",
+  "dist/react/index.js",
+];
+/** Packages that an entry may import and leave out of the bundle: the consumer installs them. */
+const EXTERNAL_PACKAGES = new Set(["react"]);
 const conditionNames = ["workerd", "worker", "browser", "import", "default"];
 const builtins = new Set(builtinModules.flatMap((name) => [name, `node:${name}`]));
 
@@ -62,6 +71,7 @@ async function bundle(input, label, plugins = []) {
     plugins,
     resolve: { conditionNames },
     external: (id, importer) => {
+      if (EXTERNAL_PACKAGES.has(id)) return true;
       if (!isBuiltin(id)) return false;
       findings.push(`${label}: ${id} imported by ${show(importer)}`);
       return true;
@@ -212,4 +222,6 @@ if (findings.length > 0) {
   console.error(`Node-only code reachable from a runtime-neutral entry:\n${findings.join("\n")}`);
   process.exit(1);
 }
-console.log("no Node built-in module or global reachable from the root, testing or d1 entry");
+console.log(
+  "no Node built-in module or global reachable from the root, testing, d1, web or react entry",
+);

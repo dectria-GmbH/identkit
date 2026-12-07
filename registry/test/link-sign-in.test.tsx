@@ -1,4 +1,4 @@
-import { useLinkSignIn } from "@identkit/react";
+import { useLinkSignIn } from "identkit/react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { StrictMode } from "react";
 import userEvent from "@testing-library/user-event";
@@ -8,8 +8,8 @@ import { en } from "@/lib/identkit/messages/en";
 import { expectNoAxeViolations } from "./axe";
 import { linkHook, SESSION } from "./hooks";
 
-vi.mock("@identkit/react", async (original) => ({
-  ...(await original<typeof import("@identkit/react")>()),
+vi.mock("identkit/react", async (original) => ({
+  ...(await original<typeof import("identkit/react")>()),
   useLinkSignIn: vi.fn(),
 }));
 const hook = vi.mocked(useLinkSignIn);

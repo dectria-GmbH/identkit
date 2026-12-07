@@ -1,6 +1,6 @@
 import "server-only";
 import { randomBytes } from "node:crypto";
-import { createAuthHandler } from "@identkit/web";
+import { createAuthHandler } from "identkit/web";
 import {
   createAesGcmSealer,
   createHmacHasher,

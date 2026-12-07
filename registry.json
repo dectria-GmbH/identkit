@@ -8,7 +8,7 @@
       "type": "registry:lib",
       "title": "identkit core",
       "description": "Messages (de, en), error notices, live regions and focus helpers of the identkit screens.",
-      "dependencies": ["@identkit/react@^0.1.0", "cn@^0.5.2"],
+      "dependencies": ["identkit@^0.9.0", "cn@^0.5.2"],
       "files": [
         {
           "path": "registry/src/lib/identkit/messages.ts",
@@ -52,7 +52,7 @@
       "type": "registry:component",
       "title": "E-mail code sign-in",
       "description": "Request a code, check it, send a new one after the cooldown.",
-      "dependencies": ["@identkit/react@^0.1.0"],
+      "dependencies": ["identkit@^0.9.0"],
       "registryDependencies": ["button", "card", "input", "label", "@identkit/identkit-core"],
       "files": [
         {
@@ -67,7 +67,7 @@
       "type": "registry:component",
       "title": "Sign-in link landing",
       "description": "Checks a sign-in link and signs in only after the person confirms.",
-      "dependencies": ["@identkit/react@^0.1.0"],
+      "dependencies": ["identkit@^0.9.0"],
       "registryDependencies": ["button", "card", "@identkit/identkit-core"],
       "files": [
         {
@@ -82,7 +82,7 @@
       "type": "registry:component",
       "title": "Passkey sign-in",
       "description": "A passkey button plus passkey autofill in the e-mail field of the page.",
-      "dependencies": ["@identkit/react@^0.1.0", "cn@^0.5.2"],
+      "dependencies": ["identkit@^0.9.0", "cn@^0.5.2"],
       "registryDependencies": ["button", "@identkit/identkit-core"],
       "files": [
         {
@@ -97,7 +97,7 @@
       "type": "registry:component",
       "title": "Second factor",
       "description": "The second step of a sign-in: a passkey or an authenticator app code.",
-      "dependencies": ["@identkit/react@^0.1.0"],
+      "dependencies": ["identkit@^0.9.0"],
       "registryDependencies": ["button", "card", "input", "label", "@identkit/identkit-core"],
       "files": [
         {
@@ -112,7 +112,7 @@
       "type": "registry:component",
       "title": "Passkey enrollment",
       "description": "Adds a passkey to the signed-in account or to the account of an enrollment token.",
-      "dependencies": ["@identkit/react@^0.1.0"],
+      "dependencies": ["identkit@^0.9.0"],
       "registryDependencies": ["button", "card", "@identkit/identkit-core"],
       "files": [
         {
@@ -127,7 +127,7 @@
       "type": "registry:component",
       "title": "Step-up dialog",
       "description": "Confirms the person again with a passkey, an app code or an e-mail code.",
-      "dependencies": ["@identkit/react@^0.1.0"],
+      "dependencies": ["identkit@^0.9.0"],
       "registryDependencies": ["button", "dialog", "input", "label", "@identkit/identkit-core"],
       "files": [
         {

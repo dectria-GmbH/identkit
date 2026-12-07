@@ -5,11 +5,11 @@ import type {
   UsePasskeySignIn,
   UseSecondFactor,
   UseStepUp,
-} from "@identkit/react";
+} from "identkit/react";
 import { vi } from "vitest";
 
 // The hook results that the screens render, with spies for every action. The hooks themselves
-// are tested in @identkit/react; these tests check what the markup does with each state.
+// are tested in identkit/react; these tests check what the markup does with each state.
 
 const action = () => vi.fn(async () => {});
 
