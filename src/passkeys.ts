@@ -52,7 +52,8 @@ export type RegistrationDenied = {
 };
 
 export type StartRegistrationResult =
-  { status: "ok"; options: PasskeyCreationOptions } | RegistrationDenied;
+  | { status: "ok"; options: PasskeyCreationOptions }
+  | RegistrationDenied;
 
 export type FinishRegistrationResult =
   | { status: "registered"; credentialId: string; revokedSessions: number }

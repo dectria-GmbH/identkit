@@ -912,7 +912,7 @@ Level `signature`:
   person signs it with a passkey of the session's account. `verify` recomputes the challenge from
   the payload hash it receives, so a signature for one payload cannot approve another.
 - The evidence holds the raw assertion and the nonce. `checkApprovalEvidence({ evidence,
-verifier })` checks it again later with a public key you supply: challenge, signature, RP ID,
+  verifier })` checks it again later with a public key you supply: challenge, signature, RP ID,
   origin and counter, and returns `{ status: "verified", level: "signature" }`. It cannot check
   `verifiedAt`, and it cannot know that `credentialId` belonged to `accountId`: take the public
   key from your own record of that account's credentials.
@@ -1089,7 +1089,7 @@ Route pattern for the link:
 
 1. Your sender puts the token into the URL fragment (`https://app.example/invitation#<token>`).
    The page removes it with `history.replaceState`, is served with `Referrer-Policy:
-no-referrer`, and may call `invitations.inspect(token)` to show who is invited and when the
+   no-referrer`, and may call `invitations.inspect(token)` to show who is invited and when the
    invitation ends. `inspect` reads only. Its `invitationId` is for display and support: no call
    accepts an invitation by its id.
 2. A button sends the token in a POST body to your route, which calls
@@ -1259,7 +1259,7 @@ The flow:
 - identkit keeps no state per flow, so it cannot make `transaction` single use: within its
   lifetime it opens again for another code from the same authorization URL. So clear the cookie
   after `finish`, whatever the result. Serve the callback route with `Referrer-Policy:
-no-referrer`, and never redirect from it to a value from the query: a code that leaks from the
+  no-referrer`, and never redirect from it to a value from the query: a code that leaks from the
   callback URL (Referer header, logs, an open redirect) could otherwise complete a flow that an
   attacker started (RFC 9700, section 4.5.3). PKCE and the nonce do not help there, because the
   attacker started that flow.
@@ -1891,7 +1891,7 @@ Import and legacy tokens. Move clients and grants of an earlier system to identk
 connected clients working:
 
 - `importClient({ id, name?, redirectUris, grantTypes, authMethod, createdAt?, lastUsedAt?,
-secret? | secretSha256? })` keeps the id (visible ASCII, 1 to 128 characters). Redirect URIs
+  secret? | secretSha256? })` keeps the id (visible ASCII, 1 to 128 characters). Redirect URIs
   and grant types follow the registration rules. A confidential client needs exactly one of
   `secret` (the plaintext; identkit stores its HMAC) and `secretSha256` (hex of the unkeyed
   SHA-256; needs `acceptLegacyClientSecrets: true`, else `NotConfiguredError`). Results:
@@ -1908,7 +1908,7 @@ secret? | secretSha256? })` keeps the id (visible ASCII, 1 to 128 characters). R
   secret without the plaintext); one with `secret` answers `already_imported`. Without the
   option, such a client cannot authenticate.
 - `importGrant({ id, accountId, clientId, scopes, resource, createdAt, expiresAt, generation,
-refreshedAt?, refreshExpiresAt, refreshSha256 })` keeps the grant id, because the legacy tokens
+  refreshedAt?, refreshExpiresAt, refreshSha256 })` keeps the grant id, because the legacy tokens
   name it. Scopes must be default or opt-in scopes, the resource one of `resources`.
   `refreshSha256` is the unkeyed SHA-256 hex of the current refresh token, whose generation is
   `generation`. It never replaces a grant. Results: `imported`, `already_imported`, `id_taken`,
@@ -2240,7 +2240,7 @@ Calls:
 - Administrative, bare ids: `list(accountId, { limit? })` (live device sessions, oldest first, 1
   to 1000, default 100; a session past its fixed or idle end is not live), `revoke({ accountId, sessionId, by })` (`by` is `principal` or
   `administrator`; an account can end only its own) and `revokeAll(accountId,
-{ exceptSessionId? })` (device sessions only; interactive sessions stay; it does not run
+  { exceptSessionId? })` (device sessions only; interactive sessions stay; it does not run
   `onAllSessionsRevoked`).
 
 A device token is `<prefix>` plus 43 base64url characters. Every interactive path
@@ -2548,7 +2548,7 @@ Audit:
 Import:
 
 - `import({ id, accountId, name, scopes, ref?, createdAt?, lastUsedAt?, expiresAt, token |
-sha256Digest })` records an agent of an earlier system and keeps its `id` (1 to 128 visible
+  sha256Digest })` records an agent of an earlier system and keeps its `id` (1 to 128 visible
   ASCII characters), so ids that your logs name stay valid. `token` is the plaintext in the
   configured format (prefix plus 43 base64url characters); identkit stores its HMAC.
   `sha256Digest` is the unkeyed SHA-256 hex of the whole token and needs

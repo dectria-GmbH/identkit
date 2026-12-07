@@ -162,7 +162,12 @@ type AudienceRule = z.output<typeof audienceRuleSchema>;
 
 /** A JSON value: what a custom claim may hold. */
 export type JwtJsonValue =
-  string | number | boolean | null | JwtJsonValue[] | { [member: string]: JwtJsonValue };
+  | string
+  | number
+  | boolean
+  | null
+  | JwtJsonValue[]
+  | { [member: string]: JwtJsonValue };
 
 /** Custom claims: a JSON object without the names in `RESERVED_JWT_CLAIMS`. */
 export type JwtClaims = { [name: string]: JwtJsonValue };

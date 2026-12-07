@@ -26,7 +26,8 @@ export interface AccountView {
 }
 
 export type CreateAccountResult =
-  { status: "created"; account: AccountView } | { status: "email_taken" };
+  | { status: "created"; account: AccountView }
+  | { status: "email_taken" };
 
 /**
  * Administrative account operations. These calls trust their caller: expose them only to
