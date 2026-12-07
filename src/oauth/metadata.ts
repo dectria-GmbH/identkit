@@ -100,7 +100,8 @@ export function wwwAuthenticate(settings: OAuthSettings, input: WwwAuthenticateI
   if (error !== undefined && error !== "invalid_token" && error !== "insufficient_scope") {
     throw new InvalidArgumentError("error must be invalid_token or insufficient_scope");
   }
-  const metadataUrl = `${new URL(resource).origin}${wellKnownPath("oauth-protected-resource", resource)}`;
+  const { origin } = new URL(resource);
+  const metadataUrl = `${origin}${wellKnownPath("oauth-protected-resource", resource)}`;
   const parts = [`resource_metadata="${metadataUrl}"`];
   if (scopes.length > 0) parts.push(`scope="${scopes.join(" ")}"`);
   if (error !== undefined) parts.push(`error="${error}"`);
