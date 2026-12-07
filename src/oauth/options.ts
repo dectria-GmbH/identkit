@@ -171,7 +171,9 @@ export const oauthOptionsSchema = z
       .object({
         /** Accept `http://[::1]` redirect URIs. Default false. */
         allowIpv6Loopback: z.boolean().default(false),
-        /** Accept private-use URI schemes such as `com.example.app:/cb` (RFC 8252). Default false. */
+        /**
+         * Accept private-use URI schemes such as `com.example.app:/cb` (RFC 8252). Default false.
+         */
         allowPrivateUseSchemes: z.boolean().default(false),
       })
       .strict()
@@ -268,9 +270,9 @@ export const oauthOptionsSchema = z
      * the upgrade of an imported SHA-256 client secret after it matched. The call still returns
      * its tokens: they are issued already, and an error would make the client retry with a
      * refresh token that is used up. (The approval writes the last-used time strictly, before
-     * anything else: an error there fails `authorize.approve`, and nothing is issued.) A failed upgrade is
-     * tried again at the next use. Without this option the error is dropped. identkit awaits
-     * the call and drops what it throws; keep it quick.
+     * anything else: an error there fails `authorize.approve`, and nothing is issued.) A failed
+     * upgrade is tried again at the next use. Without this option the error is dropped. identkit
+     * awaits the call and drops what it throws; keep it quick.
      */
     onStoreError: z
       .custom<OAuthStoreErrorHandler>((value) => typeof value === "function", {

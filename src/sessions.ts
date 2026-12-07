@@ -75,8 +75,9 @@ export interface Sessions {
   revokeById(sessionId: string, reason?: string): Promise<boolean>;
   /**
    * Administrative: revokes all sessions of an account, device sessions included, for example
-   * on sign-out everywhere. `exceptSessionId` may name a device session. Takes a bare id. Do not pass client input without your own check. Calls the option
-   * `onAllSessionsRevoked` after the revocation and its audit events, also when no session was
+   * on sign-out everywhere. `exceptSessionId` may name a device session. Takes a bare id. Do not
+   * pass client input without your own check. Calls the option `onAllSessionsRevoked` after the
+   * revocation and its audit events, also when no session was
    * live and also when the audit sink throws (its error then goes up after the hook). If the hook
    * throws, this call throws `AllSessionsRevokedHookError` and the sessions stay revoked. The
    * call is idempotent: call it again to re-run the hook.
