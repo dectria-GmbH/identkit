@@ -54,7 +54,7 @@ jobs:
       # the build. To block, run `pnpm check:boundaries --strict` and drop continue-on-error. One
       # node version is enough: the check does not depend on it.
       - name: module boundaries (warn)
-        if: matrix.node == 26
+        if: ${{ !cancelled() && matrix.node == 26 }}
         continue-on-error: true
         run: pnpm check:boundaries
       - run: pnpm format:check

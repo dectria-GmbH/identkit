@@ -13,8 +13,16 @@
           {
             "patterns": [
               {
-                "regex": "^(\\.\\./){1,}",
+                "regex": "^(\\./)?(\\.\\.(/|$)){1,}",
                 "message": "a relative import must not leave its package"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
               }
             ]
           }
@@ -29,8 +37,16 @@
           {
             "patterns": [
               {
-                "regex": "^(\\.\\./){2,}",
+                "regex": "^(\\./)?(\\.\\.(/|$)){2,}",
                 "message": "a relative import must not leave its package"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
               }
             ]
           }
@@ -45,8 +61,16 @@
           {
             "patterns": [
               {
-                "regex": "^(\\.\\./){3,}",
+                "regex": "^(\\./)?(\\.\\.(/|$)){3,}",
                 "message": "a relative import must not leave its package"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
               }
             ]
           }
@@ -61,8 +85,16 @@
           {
             "patterns": [
               {
-                "regex": "^(\\.\\./){4,}",
+                "regex": "^(\\./)?(\\.\\.(/|$)){4,}",
                 "message": "a relative import must not leave its package"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
               }
             ]
           }
@@ -77,8 +109,16 @@
           {
             "patterns": [
               {
-                "regex": "^(\\.\\./){5,}",
+                "regex": "^(\\./)?(\\.\\.(/|$)){5,}",
                 "message": "a relative import must not leave its package"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
               }
             ]
           }
@@ -93,8 +133,16 @@
           {
             "patterns": [
               {
-                "regex": "^(\\.\\./){6,}",
+                "regex": "^(\\./)?(\\.\\.(/|$)){6,}",
                 "message": "a relative import must not leave its package"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
               }
             ]
           }
@@ -109,8 +157,16 @@
           {
             "patterns": [
               {
-                "regex": "^(\\.\\./){7,}",
+                "regex": "^(\\./)?(\\.\\.(/|$)){7,}",
                 "message": "a relative import must not leave its package"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
               }
             ]
           }
@@ -125,8 +181,16 @@
           {
             "patterns": [
               {
-                "regex": "^(\\.\\./){8,}",
+                "regex": "^(\\./)?(\\.\\.(/|$)){8,}",
                 "message": "a relative import must not leave its package"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
               }
             ]
           }
@@ -141,8 +205,232 @@
           {
             "patterns": [
               {
-                "regex": "^(\\.\\./){9,}",
+                "regex": "^(\\./)?(\\.\\.(/|$)){9,}",
                 "message": "a relative import must not leave its package"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\./)?(\\.\\.(/|$)){1,}",
+                "message": "a relative import must not leave src"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/*/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\./)?(\\.\\.(/|$)){2,}",
+                "message": "a relative import must not leave src"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/*/*/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\./)?(\\.\\.(/|$)){3,}",
+                "message": "a relative import must not leave src"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/*/*/*/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\./)?(\\.\\.(/|$)){4,}",
+                "message": "a relative import must not leave src"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/*/*/*/*/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\./)?(\\.\\.(/|$)){5,}",
+                "message": "a relative import must not leave src"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/*/*/*/*/*/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\./)?(\\.\\.(/|$)){6,}",
+                "message": "a relative import must not leave src"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/*/*/*/*/*/*/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\./)?(\\.\\.(/|$)){7,}",
+                "message": "a relative import must not leave src"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/*/*/*/*/*/*/*/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\./)?(\\.\\.(/|$)){8,}",
+                "message": "a relative import must not leave src"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/*/*/*/*/*/*/*/*/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\./)?(\\.\\.(/|$)){9,}",
+                "message": "a relative import must not leave src"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be normalized: no ./ or name/.. segment"
               }
             ]
           }

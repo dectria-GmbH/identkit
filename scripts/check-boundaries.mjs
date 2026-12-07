@@ -6,7 +6,8 @@
 //   checked as if they were 8 levels deep).
 //
 // What oxlint cannot see, and what covers it:
-// - oxlint 1.96 has no rule that resolves an import. The rules read the specifier text.
+// - The no-restricted-imports rule reads the specifier text and resolves nothing. Only
+//   import/no-cycle resolves imports.
 // - A src/ file of a package that imports another package by a relative path also fails the
 //   build: tsconfig.build.json sets `rootDir: "src"` (TS6059). Only test files, the registry and
 //   the apps rely on the paths config alone.
@@ -29,6 +30,9 @@ const CYCLE_RULE = "import(no-cycle)";
 const CYCLE_MESSAGE =
   "import cycle: this import closes a cycle of value imports; extract shared code";
 const RESTRICTED_RULE = "eslint(no-restricted-imports)";
+// GitHub shows at most 10 warning annotations per step (actions/toolkit, docs/problem-matchers.md,
+// "Limitations"). The findings after these are printed as plain lines.
+const ANNOTATION_LIMIT = 10;
 const GENERIC_MESSAGE = "import not allowed here by the module boundaries";
 
 const args = process.argv.slice(2);
@@ -100,10 +104,18 @@ function runOxlint(config) {
     maxBuffer: 64 * 1024 * 1024,
     stdio: ["ignore", "pipe", rawOutput ? "inherit" : "ignore"],
   });
-  if (run.error) return { reason: "oxlint did not start" };
+  if (run.error) {
+    return {
+      reason: run.error.code === "ENOBUFS" ? "oxlint output is too large" : "oxlint did not start",
+    };
+  }
   let diagnostics;
+  let files;
+  // With no file to check, oxlint prints a line of text before its JSON.
   try {
-    ({ diagnostics } = JSON.parse(run.stdout));
+    ({ diagnostics, number_of_files: files } = JSON.parse(
+      run.stdout.slice(run.stdout.indexOf("{")),
+    ));
   } catch {
     return { reason: "oxlint output is not JSON" };
   }
@@ -111,6 +123,7 @@ function runOxlint(config) {
   if (diagnostics.some((diagnostic) => diagnostic.severity === "error")) {
     return { reason: "oxlint reported an error, for example a syntax error in a checked file" };
   }
+  if (!(files > 0)) return { reason: "oxlint checked no file" };
   if (run.status !== 0) return { reason: "oxlint did not finish" };
   return { diagnostics };
 }
@@ -130,7 +143,13 @@ function main() {
     }
     diagnostics.push(...result.diagnostics);
   }
+  // Two configs can flag the same import; the first, more specific message stays.
+  const seen = new Set();
   const findings = diagnostics
+    .filter((diagnostic) => {
+      const key = `${diagnostic.filename}:${diagnostic.labels?.[0]?.span?.offset}`;
+      return !seen.has(key) && seen.add(key);
+    })
     .map((diagnostic) => ({
       file: relative(root, resolve(root, String(diagnostic.filename))),
       line: Number(diagnostic.labels?.[0]?.span?.line ?? 1),
@@ -138,11 +157,15 @@ function main() {
       raw: `${diagnostic.message} (${diagnostic.help})`,
     }))
     .toSorted((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
-  for (const { file, line, message, raw } of findings) {
+  for (const [index, { file, line, message, raw }] of findings.entries()) {
     if (rawOutput) console.log(`${file}:${line}: ${message}\n  ${raw}`);
-    else console.log(`::warning file=${escapeProperty(file)},line=${line}::${message}`);
+    else if (index < ANNOTATION_LIMIT) {
+      console.log(`::warning file=${escapeProperty(file)},line=${line}::${message}`);
+    } else console.log(`${escapeProperty(file)}:${line}: ${message}`);
   }
-  console.log(`module boundary violations: ${findings.length}`);
+  const unlisted = rawOutput ? 0 : Math.max(0, findings.length - ANNOTATION_LIMIT);
+  const limit = `; GitHub shows ${ANNOTATION_LIMIT}, the other ${unlisted} are plain lines above`;
+  console.log(`module boundary violations: ${findings.length}${unlisted > 0 ? limit : ""}`);
   if (strict && findings.length > 0) process.exitCode = 1;
 }
 

@@ -62,26 +62,23 @@ describe("check-boundaries", { timeout: 30_000 }, () => {
     const { status, lines } = run(root, ["--strict"]);
     expect(status).toBe(1);
     expect(lines[0]).toBe(
-      warning(
-        "src/a.ts",
-        1,
-        "src must not import test, scripts, packages, apps, registry or migrations code",
-      ),
+      warning("src/a.ts", 1, "src must not import test code, scripts or other packages"),
     );
   });
 
   it.each([
-    ["src/a.ts", "./testing/index.js", "production modules must not import src/testing"],
+    ["src/a.ts", "./testing/index.js", "production code must not import src/testing"],
     ["src/a.ts", "./postgres/index.js", "core modules must not import a store adapter"],
-    ["src/oauth/a.ts", "../storage/memory.js", "core modules must reach the memory store"],
+    ["src/oauth/a.ts", "../storage/memory.js", "core modules reach the memory store"],
     ["src/d1/a.ts", "../postgres/index.js", "a store adapter must not import another"],
     ["packages/web/src/a.ts", "identkit/testing", "packages/web runtime code imports identkit"],
     ["packages/web/test/a.ts", "identkit/src/x.js", "import a package only through its public"],
     ["packages/react/src/a.ts", "identkit", "packages/react runtime code must not import"],
     ["registry/src/a.ts", "@identkit/react/dist/x.js", "import a package only through its public"],
     ["apps/example/a.ts", "@identkit/web/src/x.js", "import a package only through its public"],
-    ["packages/react/src/a.ts", "@identkit/web", "must not import the server entry @identkit/web"],
-    ["registry/src/a.ts", "@identkit/web", "must not import the server entry @identkit/web"],
+    ["packages/react/src/a.ts", "@identkit/web", "must not import @identkit/web (server code)"],
+    ["registry/src/a.ts", "@identkit/web", "registry items use @identkit/react only"],
+    ["registry/src/a.ts", "@identkit/web/contract", "registry items use @identkit/react only"],
     ["packages/web/src/a.ts", "@identkit/react", "packages/web must not depend on @identkit/react"],
     [
       "packages/web/test/a.ts",
@@ -91,6 +88,14 @@ describe("check-boundaries", { timeout: 30_000 }, () => {
     ["src/a.ts", "identkit/testing", "src must not import its own package by name"],
     ["src/postgres/a.ts", "identkit/d1", "src must not import its own package by name"],
     ["src/testing/a.ts", "identkit", "src must not import its own package by name"],
+    ["registry/src/a.ts", "../..", "a relative import must not leave its package"],
+    ["packages/react/src/a.ts", "./../../web/src/x.js", "must not leave its package"],
+    ["packages/react/src/a.ts", ".././../web/src/x.js", "must be normalized"],
+    ["packages/react/src/a.ts", "../src/../../web/x.js", "must be normalized"],
+    ["src/a.ts", "./../test/helpers.js", "src must not import test code"],
+    ["src/a.ts", "../../outside.js", "a relative import must not leave src"],
+    ["src/a.ts", "..", "a relative import must not leave src"],
+    ["src/oauth/a.ts", "../../x.js", "a relative import must not leave src"],
     [
       "packages/react/src/a.ts",
       "../../web/src/index.js",
@@ -115,7 +120,7 @@ describe("check-boundaries", { timeout: 30_000 }, () => {
     const root = tree({ [file]: `import { x } from "${specifier}";\nexport { x };\n` });
     const { status, lines } = run(root, ["--strict"]);
     expect(status).toBe(1);
-    expect(lines[0]).toContain(message);
+    expect(lines.join("\n")).toContain(message);
   });
 
   it("accepts the public entries of identkit and its packages", () => {
@@ -151,6 +156,30 @@ describe("check-boundaries", { timeout: 30_000 }, () => {
     const { lines } = run(root);
     expect(lines).toHaveLength(2);
     expect(lines[0]).toMatch(/^::warning file=src\/p%250A%0A%0Dq\.ts,line=1::/);
+  });
+
+  it("skips when oxlint checked no file, and fails closed with --strict", () => {
+    const root = tree({ "src/node_modules/a.ts": "export const a = 1;\n" });
+    const warn = run(root);
+    expect(warn.status).toBe(0);
+    expect(warn.lines).toEqual(["::warning::module boundaries skipped: oxlint checked no file"]);
+    expect(run(root, ["--strict"]).status).toBe(1);
+  });
+
+  it("annotates the first 10 findings and lists the rest as plain lines", () => {
+    const files: Record<string, string> = {};
+    for (let n = 10; n < 24; n += 1) {
+      files[`src/f${n}.ts`] = 'import { x } from "../test/y.js";\nexport { x };\n';
+    }
+    const { status, lines } = run(tree(files));
+    expect(status).toBe(0);
+    expect(lines.filter((line) => line.startsWith("::warning file="))).toHaveLength(10);
+    expect(lines[10]).toBe(
+      "src/f20.ts:1: src must not import test code, scripts or other packages",
+    );
+    expect(lines.at(-1)).toBe(
+      "module boundary violations: 14; GitHub shows 10, the other 4 are plain lines above",
+    );
   });
 
   it("skips with a fixed note when a config is not plain JSON", () => {
