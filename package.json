@@ -1,6 +1,6 @@
 {
   "name": "identkit",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Identity toolkit for TypeScript: accounts, e-mail codes, passkeys, TOTP, sessions, step-up and approval evidence, with a Fetch route handler and headless React hooks.",
   "license": "MIT",
   "author": "dectria GmbH",
