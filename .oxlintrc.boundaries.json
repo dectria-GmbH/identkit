@@ -1,0 +1,899 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": {
+    "correctness": "off"
+  },
+  "plugins": ["import"],
+  "ignorePatterns": ["dist", "node_modules", ".next", "registry/r"],
+  "overrides": [
+    {
+      "files": ["src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\./)?(\\.\\./)+(test|scripts|migrations)(/|$)",
+                "message": "src must not import test code, scripts or other packages"
+              },
+              {
+                "regex": "^(\\./)?(\\.\\./)+(packages|apps|registry)(/|$)",
+                "message": "src must not import test code, scripts or other packages"
+              },
+              {
+                "regex": "^@identkit/",
+                "message": "src must not import test code, scripts or other packages"
+              },
+              {
+                "regex": "^identkit$",
+                "message": "src must not import its own package by name"
+              },
+              {
+                "regex": "^identkit/",
+                "message": "src must not import its own package by name"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+testing(/|$)",
+                "message": "production code must not import src/testing (the testing export)"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+(postgres|d1)(/|$)",
+                "message": "core modules must not import a store adapter (src/postgres or src/d1)"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+storage/memory(\\.[cm]?[jt]sx?)?$",
+                "message": "core modules reach the memory store only through the store interface"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              }
+            ]
+          }
+        ],
+        "import/no-cycle": "warn"
+      }
+    },
+    {
+      "files": ["src/index.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\./)?(\\.\\./)+(test|scripts|migrations)(/|$)",
+                "message": "src must not import test code, scripts or other packages"
+              },
+              {
+                "regex": "^(\\./)?(\\.\\./)+(packages|apps|registry)(/|$)",
+                "message": "src must not import test code, scripts or other packages"
+              },
+              {
+                "regex": "^@identkit/",
+                "message": "src must not import test code, scripts or other packages"
+              },
+              {
+                "regex": "^identkit$",
+                "message": "src must not import its own package by name"
+              },
+              {
+                "regex": "^identkit/",
+                "message": "src must not import its own package by name"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+testing(/|$)",
+                "message": "production code must not import src/testing (the testing export)"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+(postgres|d1)(/|$)",
+                "message": "core modules must not import a store adapter (src/postgres or src/d1)"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/storage/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\./)?(\\.\\./)+(test|scripts|migrations)(/|$)",
+                "message": "src must not import test code, scripts or other packages"
+              },
+              {
+                "regex": "^(\\./)?(\\.\\./)+(packages|apps|registry)(/|$)",
+                "message": "src must not import test code, scripts or other packages"
+              },
+              {
+                "regex": "^@identkit/",
+                "message": "src must not import test code, scripts or other packages"
+              },
+              {
+                "regex": "^identkit$",
+                "message": "src must not import its own package by name"
+              },
+              {
+                "regex": "^identkit/",
+                "message": "src must not import its own package by name"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+testing(/|$)",
+                "message": "production code must not import src/testing (the testing export)"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+(postgres|d1)(/|$)",
+                "message": "core modules must not import a store adapter (src/postgres or src/d1)"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+storage/memory(\\.[cm]?[jt]sx?)?$",
+                "message": "core modules reach the memory store only through the store interface"
+              },
+              {
+                "regex": "^\\./memory(\\.[cm]?[jt]sx?)?$",
+                "message": "core modules reach the memory store only through the store interface"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/testing/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\./)?(\\.\\./)+(test|scripts|migrations)(/|$)",
+                "message": "src must not import test code, scripts or other packages"
+              },
+              {
+                "regex": "^(\\./)?(\\.\\./)+(packages|apps|registry)(/|$)",
+                "message": "src must not import test code, scripts or other packages"
+              },
+              {
+                "regex": "^@identkit/",
+                "message": "src must not import test code, scripts or other packages"
+              },
+              {
+                "regex": "^identkit$",
+                "message": "src must not import its own package by name"
+              },
+              {
+                "regex": "^identkit/",
+                "message": "src must not import its own package by name"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/postgres/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\./)?(\\.\\./)+(test|scripts|migrations)(/|$)",
+                "message": "src must not import test code, scripts or other packages"
+              },
+              {
+                "regex": "^(\\./)?(\\.\\./)+(packages|apps|registry)(/|$)",
+                "message": "src must not import test code, scripts or other packages"
+              },
+              {
+                "regex": "^@identkit/",
+                "message": "src must not import test code, scripts or other packages"
+              },
+              {
+                "regex": "^identkit$",
+                "message": "src must not import its own package by name"
+              },
+              {
+                "regex": "^identkit/",
+                "message": "src must not import its own package by name"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+testing(/|$)",
+                "message": "production code must not import src/testing (the testing export)"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+d1(/|$)",
+                "message": "a store adapter must not import another store adapter"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/d1/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\./)?(\\.\\./)+(test|scripts|migrations)(/|$)",
+                "message": "src must not import test code, scripts or other packages"
+              },
+              {
+                "regex": "^(\\./)?(\\.\\./)+(packages|apps|registry)(/|$)",
+                "message": "src must not import test code, scripts or other packages"
+              },
+              {
+                "regex": "^@identkit/",
+                "message": "src must not import test code, scripts or other packages"
+              },
+              {
+                "regex": "^identkit$",
+                "message": "src must not import its own package by name"
+              },
+              {
+                "regex": "^identkit/",
+                "message": "src must not import its own package by name"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+testing(/|$)",
+                "message": "production code must not import src/testing (the testing export)"
+              },
+              {
+                "regex": "^(\\.{1,2}/)+postgres(/|$)",
+                "message": "a store adapter must not import another store adapter"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/web/src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^identkit/",
+                "message": "packages/web runtime code imports identkit through its root entry only"
+              },
+              {
+                "regex": "^identkit/(src|dist|migrations)(/|$)",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^identkit/[^/]+/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/(react|registry|example)/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/web/(src|dist)(/|$)",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/web/contract/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/react(/|$)",
+                "message": "packages/web must not depend on @identkit/react"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/web/test/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^identkit/(src|dist|migrations)(/|$)",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^identkit/[^/]+/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/(react|registry|example)/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/web/(src|dist)(/|$)",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/web/contract/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/react(/|$)",
+                "message": "packages/web must not depend on @identkit/react"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/react/src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^identkit$",
+                "message": "packages/react runtime code must not import identkit server code"
+              },
+              {
+                "regex": "^identkit/",
+                "message": "packages/react runtime code must not import identkit server code"
+              },
+              {
+                "regex": "^@identkit/web$",
+                "message": "packages/react must not import @identkit/web (server code)"
+              },
+              {
+                "regex": "^identkit/(src|dist|migrations)(/|$)",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^identkit/[^/]+/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/(react|registry|example)/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/web/(src|dist)(/|$)",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/web/contract/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/react/test/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^identkit/(src|dist|migrations)(/|$)",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^identkit/[^/]+/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/(react|registry|example)/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/web/(src|dist)(/|$)",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/web/contract/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["registry/src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^identkit$",
+                "message": "registry items must not import identkit server code"
+              },
+              {
+                "regex": "^identkit/",
+                "message": "registry items must not import identkit server code"
+              },
+              {
+                "regex": "^@identkit/web(/|$)",
+                "message": "registry items use @identkit/react only, not @identkit/web"
+              },
+              {
+                "regex": "^identkit/(src|dist|migrations)(/|$)",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^identkit/[^/]+/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/(react|registry|example)/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/web/(src|dist)(/|$)",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/web/contract/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@/(.*/)?/",
+                "message": "an @/ import must stay in its alias folder: plain names only"
+              },
+              {
+                "regex": "^@/.*[\\\\%]",
+                "message": "an @/ import must stay in its alias folder: plain names only"
+              },
+              {
+                "regex": "^@/(.*/)?\\.+(/|$)",
+                "message": "an @/ import must stay in its alias folder: plain names only"
+              },
+              {
+                "regex": "^@/(.*/)?node_modules(/|$)",
+                "message": "an @/ import must stay in its alias folder: plain names only"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["registry/test/**", "apps/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^identkit/(src|dist|migrations)(/|$)",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^identkit/[^/]+/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/(react|registry|example)/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/web/(src|dist)(/|$)",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/web/contract/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@/(.*/)?/",
+                "message": "an @/ import must stay in its alias folder: plain names only"
+              },
+              {
+                "regex": "^@/.*[\\\\%]",
+                "message": "an @/ import must stay in its alias folder: plain names only"
+              },
+              {
+                "regex": "^@/(.*/)?\\.+(/|$)",
+                "message": "an @/ import must stay in its alias folder: plain names only"
+              },
+              {
+                "regex": "^@/(.*/)?node_modules(/|$)",
+                "message": "an @/ import must stay in its alias folder: plain names only"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
