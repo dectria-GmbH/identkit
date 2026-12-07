@@ -124,10 +124,14 @@ function graphFindings(installed, key, targetPath) {
   const reactBare = bare.filter(isReactPackage);
   if (key === REACT_KEY) {
     if (targetPath.endsWith(".d.ts")) return found;
-    for (const file of files) {
-      const allowed = under(file, "react") || file === join(dist, "web", "contract.js");
-      if (!allowed)
-        problem(`reaches ${show(file)}; only dist/react and dist/web/contract.js are allowed`);
+    const outside = files.filter(
+      (file) => !under(file, "react") && file !== join(dist, "web", "contract.js"),
+    );
+    if (outside.length > 0) {
+      const more = outside.length > 1 ? ` (and ${outside.length - 1} more files)` : "";
+      problem(
+        `reaches ${show(outside[0])}; only dist/react and dist/web/contract.js are allowed${more}`,
+      );
     }
     for (const specifier of bare) {
       if (!isReactPackage(specifier)) problem(`imports the package ${specifier}`);
