@@ -9,13 +9,15 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+const CONFIGS = [".oxlintrc.boundaries.json", ".oxlintrc.boundaries-paths.json"];
+
 let counter = 0;
 
 /** A tree with the real config and the given files; returns its root. */
 function tree(files: Record<string, string>) {
   const root = join(dir, `tree-${(counter += 1)}`);
   mkdirSync(root);
-  copyFileSync(".oxlintrc.boundaries.json", join(root, ".oxlintrc.boundaries.json"));
+  for (const config of CONFIGS) copyFileSync(config, join(root, config));
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, name)), { recursive: true });
     writeFileSync(join(root, name), text);
@@ -78,6 +80,37 @@ describe("check-boundaries", { timeout: 30_000 }, () => {
     ["packages/react/src/a.ts", "identkit", "packages/react runtime code must not import"],
     ["registry/src/a.ts", "@identkit/react/dist/x.js", "import a package only through its public"],
     ["apps/example/a.ts", "@identkit/web/src/x.js", "import a package only through its public"],
+    ["packages/react/src/a.ts", "@identkit/web", "must not import the server entry @identkit/web"],
+    ["registry/src/a.ts", "@identkit/web", "must not import the server entry @identkit/web"],
+    ["packages/web/src/a.ts", "@identkit/react", "packages/web must not depend on @identkit/react"],
+    [
+      "packages/web/test/a.ts",
+      "@identkit/react",
+      "packages/web must not depend on @identkit/react",
+    ],
+    ["src/a.ts", "identkit/testing", "src must not import its own package by name"],
+    ["src/postgres/a.ts", "identkit/d1", "src must not import its own package by name"],
+    ["src/testing/a.ts", "identkit", "src must not import its own package by name"],
+    [
+      "packages/react/src/a.ts",
+      "../../web/src/index.js",
+      "a relative import must not leave its package",
+    ],
+    [
+      "packages/react/test/a.ts",
+      "../../web/src/index.js",
+      "a relative import must not leave its package",
+    ],
+    [
+      "packages/web/test/a/b/a.ts",
+      "../../../../react/src/x.js",
+      "a relative import must not leave",
+    ],
+    [
+      "apps/example/test/a.ts",
+      "../../../scripts/x.mjs",
+      "a relative import must not leave its package",
+    ],
   ])("flags %s importing %s", (file, specifier, message) => {
     const root = tree({ [file]: `import { x } from "${specifier}";\nexport { x };\n` });
     const { status, lines } = run(root, ["--strict"]);
@@ -93,6 +126,9 @@ describe("check-boundaries", { timeout: 30_000 }, () => {
       "apps/example/a.ts": 'import { x } from "identkit/postgres";\nexport { x };\n',
       "src/index.ts": 'export { x } from "./storage/memory.js";\n',
       "src/storage/memory.ts": "export const x = 1;\n",
+      "packages/react/src/b.ts": 'import { x } from "@identkit/web/contract";\nexport { x };\n',
+      "packages/web/test/a/b/a.ts": 'import { x } from "../../../src/index.js";\nexport { x };\n',
+      "apps/example/test/a.ts": 'import { x } from "../scripts/x.mjs";\nexport { x };\n',
     });
     expect(run(root, ["--strict"]).status).toBe(0);
   });
@@ -110,12 +146,32 @@ describe("check-boundaries", { timeout: 30_000 }, () => {
     expect(run(root).lines[0]).toMatch(/^::warning file=src\/a%2Cb%3Ac\.ts,line=1::/);
   });
 
-  it("skips with a fixed note when oxlint cannot read the config", () => {
+  it("escapes percent, carriage return and newline in a file path", () => {
+    const root = tree({ "src/p%0A\n\rq.ts": 'import { x } from "../test/y.js";\nexport { x };\n' });
+    const { lines } = run(root);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/^::warning file=src\/p%250A%0A%0Dq\.ts,line=1::/);
+  });
+
+  it("skips with a fixed note when a config is not plain JSON", () => {
     const root = tree({ "src/a.ts": "export const a = 1;\n" });
-    writeFileSync(join(root, ".oxlintrc.boundaries.json"), "{ not json");
+    writeFileSync(join(root, ".oxlintrc.boundaries.json"), '{ // a comment\n"overrides": [] }');
     const warn = run(root);
     expect(warn.status).toBe(0);
-    expect(warn.lines).toEqual(["::warning::module boundaries skipped: oxlint did not finish"]);
+    expect(warn.lines).toEqual([
+      "::warning::module boundaries skipped: a config is missing or is not plain JSON",
+    ]);
+    expect(run(root, ["--strict"]).status).toBe(1);
+  });
+
+  it("names a syntax error as the reason and fails closed with --strict", () => {
+    const root = tree({ "src/a.ts": "export const = ;\n" });
+    const warn = run(root);
+    expect(warn.status).toBe(0);
+    expect(warn.lines).toEqual([
+      "::warning::module boundaries skipped: oxlint reported an error, " +
+        "for example a syntax error in a checked file",
+    ]);
     expect(run(root, ["--strict"]).status).toBe(1);
   });
 });

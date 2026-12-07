@@ -1,18 +1,29 @@
-// Checks the module boundaries of the repository with oxlint and the rules of
-// .oxlintrc.boundaries.json: import cycles and value cycles in src/, what src/ may import, what
-// the store adapters may import, and how packages/, registry/ and apps/ reach identkit.
+// Checks the module boundaries of the repository with oxlint and two configs:
+// - .oxlintrc.boundaries.json: value import cycles in src/, what src/ may import, what the store
+//   adapters may import, and how packages/, registry/ and apps/ reach identkit;
+// - .oxlintrc.boundaries-paths.json: a relative import must not leave its package. One override
+//   per directory depth says how many "../" stay inside the package (9 levels; deeper files are
+//   checked as if they were 8 levels deep).
+//
+// What oxlint cannot see, and what covers it:
+// - oxlint 1.96 has no rule that resolves an import. The rules read the specifier text.
+// - A src/ file of a package that imports another package by a relative path also fails the
+//   build: tsconfig.build.json sets `rootDir: "src"` (TS6059). Only test files, the registry and
+//   the apps rely on the paths config alone.
+// - `import { type X } from "./x.js"` is a runtime import under `verbatimModuleSyntax`, but
+//   oxlint counts it as a type import, so a cycle that closes through it is not reported.
 //
 // Usage: node scripts/check-boundaries.mjs [--strict] [--raw] [--root <dir>]
 // Warn mode, the default, reports each violation and exits 0. With --strict a violation, or a
 // check that could not run, exits 1, so a later switch to a blocking check is one flag. --root
-// checks another tree that holds its own copy of the config (the self-test fixtures).
+// checks another tree that holds its own copy of the configs (the self-test fixtures).
 // Each finding is a GitHub Actions warning annotation on its line.
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const CONFIG = ".oxlintrc.boundaries.json";
+const CONFIGS = [".oxlintrc.boundaries.json", ".oxlintrc.boundaries-paths.json"];
 const TARGETS = ["src", "packages", "registry", "apps"];
 const CYCLE_RULE = "import(no-cycle)";
 const CYCLE_MESSAGE =
@@ -31,31 +42,43 @@ const rawOutput =
   (process.env.GITHUB_ACTIONS === undefined && process.env.CI === undefined);
 
 // A CI runner reads every output line for workflow commands. So in safe mode, the default, this
-// script prints fixed text only: a message from the config, a message of this file, and the file
-// path in the `file=` property of a warning. Property escaping keeps the path inside its
-// property, and each "##[" in it is broken up. Raw output prints the oxlint text unchanged, for
-// local debugging. The same escaping is in warn-style.mjs.
+// script prints fixed text only: a message from a config, a message of this file, and the file
+// path in the `file=` property of a warning. The line starts with "::", and property escaping
+// keeps the path inside its property. Raw output prints the oxlint text unchanged, for local
+// debugging. The same escaping is in warn-style.mjs.
 const escapeProperty = (text) =>
   String(text)
     .replaceAll("%", "%25")
     .replaceAll("\r", "%0D")
     .replaceAll("\n", "%0A")
     .replaceAll(":", "%3A")
-    .replaceAll(",", "%2C")
-    .replaceAll("##[", "#%23[");
+    .replaceAll(",", "%2C");
 
 /** Prints a note, as a warning annotation or, in raw output, as plain text. */
 function note(text) {
   console.log(rawOutput ? text : `::warning::${text}`);
 }
 
-/** The messages of the config. Only these, never oxlint text, reach the CI output. */
+/** Ends the run without a verdict: fixed text, exit 1 only with --strict. */
+function skip(reason) {
+  note(`module boundaries skipped: ${reason}`);
+  process.exitCode = strict ? 1 : 0;
+}
+
+/** The messages of the configs. Only these, never oxlint text, reach the CI output. */
 function configMessages() {
-  const config = JSON.parse(readFileSync(resolve(root, CONFIG), "utf8"));
   const messages = new Set();
-  for (const override of config.overrides ?? []) {
-    for (const [, setting] of Object.entries(override.rules ?? {})) {
-      for (const pattern of setting?.[1]?.patterns ?? []) messages.add(pattern.message);
+  for (const name of CONFIGS) {
+    let config;
+    try {
+      config = JSON.parse(readFileSync(resolve(root, name), "utf8"));
+    } catch {
+      return null;
+    }
+    for (const override of config.overrides ?? []) {
+      for (const setting of Object.values(override.rules ?? {})) {
+        for (const pattern of setting?.[1]?.patterns ?? []) messages.add(pattern.message);
+      }
     }
   }
   return messages;
@@ -68,33 +91,46 @@ function messageOf(diagnostic, trusted) {
   return GENERIC_MESSAGE;
 }
 
-/** The diagnostics of oxlint, or null with a fixed reason if the run failed. */
-function runOxlint() {
+/** The diagnostics of oxlint for one config, or a fixed reason if the run failed. */
+function runOxlint(config) {
   const bin = resolve(toolRoot, "node_modules/.bin/oxlint");
-  const run = spawnSync(bin, ["-c", CONFIG, "--format", "json", ...TARGETS], {
+  const run = spawnSync(bin, ["-c", config, "--format", "json", ...TARGETS], {
     cwd: root,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
-    stdio: ["ignore", "pipe", "ignore"],
+    stdio: ["ignore", "pipe", rawOutput ? "inherit" : "ignore"],
   });
-  if (run.error || run.status !== 0) return { reason: "oxlint did not finish" };
+  if (run.error) return { reason: "oxlint did not start" };
+  let diagnostics;
   try {
-    const { diagnostics } = JSON.parse(run.stdout);
-    return Array.isArray(diagnostics) ? { diagnostics } : { reason: "oxlint output has no list" };
+    ({ diagnostics } = JSON.parse(run.stdout));
   } catch {
     return { reason: "oxlint output is not JSON" };
   }
+  if (!Array.isArray(diagnostics)) return { reason: "oxlint output has no list" };
+  if (diagnostics.some((diagnostic) => diagnostic.severity === "error")) {
+    return { reason: "oxlint reported an error, for example a syntax error in a checked file" };
+  }
+  if (run.status !== 0) return { reason: "oxlint did not finish" };
+  return { diagnostics };
 }
 
 function main() {
-  const result = runOxlint();
-  if (result.reason !== undefined) {
-    note(`module boundaries skipped: ${result.reason}`);
-    process.exitCode = strict ? 1 : 0;
+  const trusted = configMessages();
+  if (trusted === null) {
+    skip("a config is missing or is not plain JSON");
     return;
   }
-  const trusted = configMessages();
-  const findings = result.diagnostics
+  const diagnostics = [];
+  for (const config of CONFIGS) {
+    const result = runOxlint(config);
+    if (result.reason !== undefined) {
+      skip(result.reason);
+      return;
+    }
+    diagnostics.push(...result.diagnostics);
+  }
+  const findings = diagnostics
     .map((diagnostic) => ({
       file: relative(root, resolve(root, String(diagnostic.filename))),
       line: Number(diagnostic.labels?.[0]?.span?.line ?? 1),

@@ -3,6 +3,7 @@
   "categories": {
     "correctness": "off"
   },
+  "plugins": ["import"],
   "ignorePatterns": ["dist", "node_modules", ".next", "registry/r"],
   "overrides": [
     {
@@ -19,6 +20,14 @@
               {
                 "group": ["@identkit/**"],
                 "message": "src must not import test, scripts, packages, apps, registry or migrations code"
+              },
+              {
+                "group": ["identkit"],
+                "message": "src must not import its own package by name"
+              },
+              {
+                "group": ["identkit/**"],
+                "message": "src must not import its own package by name"
               },
               {
                 "regex": "^(\\.{1,2}/)+testing(/|$)",
@@ -54,6 +63,14 @@
                 "message": "src must not import test, scripts, packages, apps, registry or migrations code"
               },
               {
+                "group": ["identkit"],
+                "message": "src must not import its own package by name"
+              },
+              {
+                "group": ["identkit/**"],
+                "message": "src must not import its own package by name"
+              },
+              {
                 "regex": "^(\\.{1,2}/)+testing(/|$)",
                 "message": "production modules must not import src/testing (the identkit/testing export)"
               },
@@ -80,6 +97,14 @@
               {
                 "group": ["@identkit/**"],
                 "message": "src must not import test, scripts, packages, apps, registry or migrations code"
+              },
+              {
+                "group": ["identkit"],
+                "message": "src must not import its own package by name"
+              },
+              {
+                "group": ["identkit/**"],
+                "message": "src must not import its own package by name"
               },
               {
                 "regex": "^(\\.{1,2}/)+testing(/|$)",
@@ -116,6 +141,14 @@
               {
                 "group": ["@identkit/**"],
                 "message": "src must not import test, scripts, packages, apps, registry or migrations code"
+              },
+              {
+                "group": ["identkit"],
+                "message": "src must not import its own package by name"
+              },
+              {
+                "group": ["identkit/**"],
+                "message": "src must not import its own package by name"
               }
             ]
           }
@@ -136,6 +169,14 @@
               {
                 "group": ["@identkit/**"],
                 "message": "src must not import test, scripts, packages, apps, registry or migrations code"
+              },
+              {
+                "group": ["identkit"],
+                "message": "src must not import its own package by name"
+              },
+              {
+                "group": ["identkit/**"],
+                "message": "src must not import its own package by name"
               },
               {
                 "regex": "^(\\.{1,2}/)+testing(/|$)",
@@ -164,6 +205,14 @@
               {
                 "group": ["@identkit/**"],
                 "message": "src must not import test, scripts, packages, apps, registry or migrations code"
+              },
+              {
+                "group": ["identkit"],
+                "message": "src must not import its own package by name"
+              },
+              {
+                "group": ["identkit/**"],
+                "message": "src must not import its own package by name"
               },
               {
                 "regex": "^(\\.{1,2}/)+testing(/|$)",
@@ -198,12 +247,12 @@
                 "message": "import a package only through its public entries, never a deep path"
               },
               {
-                "regex": "^(\\.\\./)+(packages|apps|registry|scripts|migrations)(/|$)",
-                "message": "a relative import must not leave the package or reach another package, src or dist"
+                "group": ["@identkit/react"],
+                "message": "packages/web must not depend on @identkit/react"
               },
               {
-                "regex": "^(\\.\\./){3,}(src|dist|test)(/|$)",
-                "message": "a relative import must not leave the package or reach another package, src or dist"
+                "group": ["@identkit/react/**"],
+                "message": "packages/web must not depend on @identkit/react"
               }
             ]
           }
@@ -226,12 +275,12 @@
                 "message": "import a package only through its public entries, never a deep path"
               },
               {
-                "regex": "^(\\.\\./)+(packages|apps|registry|scripts|migrations)(/|$)",
-                "message": "a relative import must not leave the package or reach another package, src or dist"
+                "group": ["@identkit/react"],
+                "message": "packages/web must not depend on @identkit/react"
               },
               {
-                "regex": "^(\\.\\./){3,}(src|dist|test)(/|$)",
-                "message": "a relative import must not leave the package or reach another package, src or dist"
+                "group": ["@identkit/react/**"],
+                "message": "packages/web must not depend on @identkit/react"
               }
             ]
           }
@@ -254,20 +303,16 @@
                 "message": "packages/react runtime code must not import identkit server code"
               },
               {
+                "group": ["@identkit/web"],
+                "message": "packages/react and registry items must not import the server entry @identkit/web; use @identkit/web/contract"
+              },
+              {
                 "regex": "^identkit/(src|dist|migrations)(/|$)|^identkit/[^/]+/",
                 "message": "import a package only through its public entries, never a deep path"
               },
               {
                 "regex": "^@identkit/(react|registry|example)/|^@identkit/web/(src|dist)(/|$)|^@identkit/web/contract/",
                 "message": "import a package only through its public entries, never a deep path"
-              },
-              {
-                "regex": "^(\\.\\./)+(packages|apps|registry|scripts|migrations)(/|$)",
-                "message": "a relative import must not leave the package or reach another package, src or dist"
-              },
-              {
-                "regex": "^(\\.\\./){3,}(src|dist|test)(/|$)",
-                "message": "a relative import must not leave the package or reach another package, src or dist"
               }
             ]
           }
@@ -288,14 +333,6 @@
               {
                 "regex": "^@identkit/(react|registry|example)/|^@identkit/web/(src|dist)(/|$)|^@identkit/web/contract/",
                 "message": "import a package only through its public entries, never a deep path"
-              },
-              {
-                "regex": "^(\\.\\./)+(packages|apps|registry|scripts|migrations)(/|$)",
-                "message": "a relative import must not leave the package or reach another package, src or dist"
-              },
-              {
-                "regex": "^(\\.\\./){3,}(src|dist|test)(/|$)",
-                "message": "a relative import must not leave the package or reach another package, src or dist"
               }
             ]
           }
@@ -318,20 +355,16 @@
                 "message": "registry items must not import identkit server code"
               },
               {
+                "group": ["@identkit/web"],
+                "message": "packages/react and registry items must not import the server entry @identkit/web; use @identkit/web/contract"
+              },
+              {
                 "regex": "^identkit/(src|dist|migrations)(/|$)|^identkit/[^/]+/",
                 "message": "import a package only through its public entries, never a deep path"
               },
               {
                 "regex": "^@identkit/(react|registry|example)/|^@identkit/web/(src|dist)(/|$)|^@identkit/web/contract/",
                 "message": "import a package only through its public entries, never a deep path"
-              },
-              {
-                "regex": "^(\\.\\./)+(packages|apps|registry|scripts|migrations)(/|$)",
-                "message": "a relative import must not leave the package or reach another package, src or dist"
-              },
-              {
-                "regex": "^(\\.\\./){3,}(src|dist|test)(/|$)",
-                "message": "a relative import must not leave the package or reach another package, src or dist"
               }
             ]
           }
@@ -352,20 +385,11 @@
               {
                 "regex": "^@identkit/(react|registry|example)/|^@identkit/web/(src|dist)(/|$)|^@identkit/web/contract/",
                 "message": "import a package only through its public entries, never a deep path"
-              },
-              {
-                "regex": "^(\\.\\./)+(packages|apps|registry|scripts|migrations)(/|$)",
-                "message": "a relative import must not leave the package or reach another package, src or dist"
-              },
-              {
-                "regex": "^(\\.\\./){3,}(src|dist|test)(/|$)",
-                "message": "a relative import must not leave the package or reach another package, src or dist"
               }
             ]
           }
         ]
       }
     }
-  ],
-  "plugins": ["import"]
+  ]
 }
