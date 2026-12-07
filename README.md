@@ -13,8 +13,8 @@ identkit is a library, not a server. The core has no HTTP framework dependency: 
 your own routes and set cookies yourself.
 
 For a ready Fetch handler with the cookies and the browser routes of the sign-in flows, see
-[`@identkit/web`](packages/web/README.md) in this repository. For headless React hooks and a
-typed browser client for those routes, see [`@identkit/react`](packages/react/README.md).
+[`identkit/web`](docs/web.md). For headless React hooks and a typed browser client for those
+routes, see [`identkit/react`](docs/react.md). Both are entries of the same package.
 
 ## Install
 
@@ -29,6 +29,23 @@ pnpm add kysely pg
 ```
 
 The Cloudflare D1 store (`identkit/d1`) needs no further package.
+
+`identkit/react` needs React 19. React is an optional peer dependency: install it only if you
+import `identkit/react`.
+
+```sh
+pnpm add react
+```
+
+Import paths:
+
+```ts
+import { createIdentkit } from "identkit"; // core
+import { createAuthHandler } from "identkit/web"; // Fetch handler (server)
+import { AUTH_ROUTES } from "identkit/web/contract"; // route table and types, safe for a browser
+import { createAuthClient, useSession } from "identkit/react"; // headless React hooks (client)
+import { createPostgresStore } from "identkit/postgres"; // see "Storage"
+```
 
 ## Requirements
 
@@ -3140,6 +3157,19 @@ identkit leaves these to the consumer:
   Decide whether a sign-out everywhere ends agents, and call `agents.revokeAll` there if it
   should. Apply the migration (PostgreSQL 0008, D1 0006) before you deploy.
 
+## Upgrade to 0.9.0
+
+0.9.0 adds the entries `identkit/web` (Fetch handler), `identkit/web/contract` and
+`identkit/react` (headless React hooks and a typed browser client) to the package. No change in
+the core API. The packages `@identkit/web` and `@identkit/react` were never published, so there
+is nothing to migrate from npm. If you built them from the repository, change the imports:
+
+1. `@identkit/web` becomes `identkit/web`.
+2. `@identkit/web/contract` becomes `identkit/web/contract`.
+3. `@identkit/react` becomes `identkit/react`.
+4. Remove `@identkit/web` and `@identkit/react` from your dependencies. `identkit/react` needs
+   `react` 19, an optional peer dependency of `identkit`.
+
 ## Upgrade to 0.8.0
 
 0.8.0 adds recovery codes (see "Recovery codes" under "How the rules work"). Without the option
@@ -3250,7 +3280,7 @@ networks. It breaks configuration, results, the store contract and the audit typ
 ```sh
 pnpm install
 pnpm check          # typecheck, lint, format check, tests, build
-pnpm check:packages # build, typecheck, lint, tests of the packages under packages/
+pnpm check:packages # build, typecheck, lint, tests of the registry items and the example app
 ```
 
 The PostgreSQL tests run only with a throwaway database. Each run creates and drops its own
