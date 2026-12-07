@@ -628,7 +628,7 @@
       }
     },
     {
-      "files": ["src/web/*.ts"],
+      "files": ["src/web/*.{ts,tsx}"],
       "rules": {
         "no-restricted-imports": [
           "warn",
@@ -700,7 +700,7 @@
       }
     },
     {
-      "files": ["src/web/*/*.ts"],
+      "files": ["src/web/*/*.{ts,tsx}"],
       "rules": {
         "no-restricted-imports": [
           "warn",
@@ -844,7 +844,7 @@
       }
     },
     {
-      "files": ["src/react/*.ts"],
+      "files": ["src/react/*.{ts,tsx}"],
       "rules": {
         "no-restricted-imports": [
           "warn",
@@ -905,6 +905,10 @@
               {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.(/)?$",
+                "message": "identkit/react reaches the rest of the package only through src/web/contract.ts (no server code in a browser bundle)"
               }
             ]
           }
@@ -912,7 +916,7 @@
       }
     },
     {
-      "files": ["src/react/*/*.ts"],
+      "files": ["src/react/*/*.{ts,tsx}"],
       "rules": {
         "no-restricted-imports": [
           "warn",
@@ -973,6 +977,10 @@
               {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\./\\.\\.(/)?$",
+                "message": "identkit/react reaches the rest of the package only through src/web/contract.ts (no server code in a browser bundle)"
               }
             ]
           }
@@ -1041,6 +1049,10 @@
               {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
                 "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.(/\\.\\.){2,}/?$",
+                "message": "identkit/react reaches the rest of the package only through src/web/contract.ts (no server code in a browser bundle)"
               }
             ]
           }

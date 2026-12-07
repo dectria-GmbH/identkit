@@ -30,7 +30,7 @@
             ],
             "patterns": [
               {
-                "group": ["identkit/*", "!identkit/react"],
+                "group": ["identkit/**", "!identkit/react"],
                 "message": "Screens use identkit/react only: the other entries hold server code."
               }
             ]
