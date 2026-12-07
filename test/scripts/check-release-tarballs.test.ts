@@ -221,6 +221,31 @@ describe("check-release-tarballs", () => {
     expect(result.status).toBe(0);
   });
 
+  it("fails when registry.json has no items", () => {
+    const file = join(root, "registry-empty.json");
+    writeFileSync(file, JSON.stringify({ items: [] }));
+    const result = run([valid()], file);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("registry.json has no items");
+  });
+
+  it("fails when registry.json has no identkit range", () => {
+    const file = join(root, "registry-no-range.json");
+    writeFileSync(file, JSON.stringify({ items: [{ dependencies: ["cn@^0.5.2"] }] }));
+    const result = run([valid()], file);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("registry.json has no identkit range");
+  });
+
+  it("fails when a range in devDependencies does not admit the release", () => {
+    const file = join(root, "registry-dev.json");
+    const items = [{ dependencies: ["identkit@^0.9.0"], devDependencies: ["identkit@^9.0.0"] }];
+    writeFileSync(file, JSON.stringify({ items }));
+    const result = run([valid()], file);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("registry.json requires identkit@^9.0.0");
+  });
+
   it("fails on a 0.8.1 release against the repository registry.json", () => {
     const release = valid();
     release.manifest.version = "0.8.1";

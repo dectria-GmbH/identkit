@@ -9,12 +9,17 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+const EXPECTED = [".", "./postgres", "./d1", "./testing", "./web", "./web/contract", "./react"];
+
 const manifest = {
   name: "identkit",
   version: "1.0.0",
   type: "module",
   exports: {
     ".": { types: "./dist/index.d.ts", default: "./dist/index.js" },
+    "./postgres": { types: "./dist/postgres.d.ts", default: "./dist/postgres.js" },
+    "./d1": { types: "./dist/d1.d.ts", default: "./dist/d1.js" },
+    "./testing": { types: "./dist/testing.d.ts", default: "./dist/testing.js" },
     "./web": { types: "./dist/web/index.d.ts", default: "./dist/web/index.js" },
     "./web/contract": { types: "./dist/web/contract.d.ts", default: "./dist/web/contract.js" },
     "./react": { types: "./dist/react/index.d.ts", default: "./dist/react/index.js" },
@@ -26,6 +31,12 @@ const manifest = {
 const valid = (): Record<string, string> => ({
   "dist/index.js": "export const core = 1;\n",
   "dist/index.d.ts": "export declare const core = 1;\n",
+  "dist/postgres.js": 'export { core } from "./index.js";\n',
+  "dist/postgres.d.ts": 'export { core } from "./index.js";\n',
+  "dist/d1.js": 'export { core } from "./index.js";\n',
+  "dist/d1.d.ts": 'export { core } from "./index.js";\n',
+  "dist/testing.js": 'export { core } from "./index.js";\n',
+  "dist/testing.d.ts": 'export { core } from "./index.js";\n',
   "dist/web/index.js": 'import { core } from "../index.js";\nexport const web = core;\n',
   "dist/web/index.d.ts":
     'export declare const web: number;\nexport type { core } from "../index.js";\n',
@@ -39,10 +50,13 @@ const valid = (): Record<string, string> => ({
 let counter = 0;
 
 /** Writes the files into a package root and runs the check on it. */
-function check(files: Record<string, string>) {
+function check(files: Record<string, string>, exportsMap?: Record<string, unknown>) {
   const root = join(dir, `package-${(counter += 1)}`);
   mkdirSync(root);
-  writeFileSync(join(root, "package.json"), JSON.stringify(manifest));
+  writeFileSync(
+    join(root, "package.json"),
+    JSON.stringify({ ...manifest, exports: exportsMap ?? manifest.exports }),
+  );
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, name)), { recursive: true });
     writeFileSync(join(root, name), text);
@@ -117,6 +131,64 @@ describe("check-package-graph", { timeout: 60_000 }, () => {
   ])("fails when %s", (_name, change, message) => {
     const result = check({ ...valid(), ...change });
     expect(result.stderr).toContain(message);
+    expect(result.status).toBe(1);
+  });
+
+  it.each([
+    [
+      "the core uses a computed import",
+      { "dist/index.js": "export const load = (name) => import(name);\n" },
+      "identkit js: dist/index.js uses import() with a computed specifier",
+    ],
+    [
+      "the web entry uses createRequire",
+      {
+        "dist/web/index.js":
+          'import { createRequire } from "node:module";\n' +
+          'createRequire(import.meta.url)("react");\n',
+      },
+      "identkit/web js: dist/web/index.js uses createRequire()",
+    ],
+    [
+      "the web types reference react types",
+      { "dist/web/index.d.ts": '/// <reference types="react" />\nexport declare const web: 1;\n' },
+      "identkit/web types: imports react",
+    ],
+    [
+      "the web types use import = require",
+      { "dist/web/index.d.ts": 'import R = require("react");\nexport declare const web: R;\n' },
+      "identkit/web types: imports react",
+    ],
+    [
+      "the react types import a server package",
+      {
+        "dist/react/index.d.ts":
+          'import type { Kysely } from "kysely";\nexport type K = Kysely<{}>;\n',
+      },
+      "identkit/react types: dist/react/index.d.ts imports the package kysely",
+    ],
+  ])("fails when %s", (_name, change, message) => {
+    const result = check({ ...valid(), ...change });
+    expect(result.stderr).toContain(message);
+    expect(result.status).toBe(1);
+  });
+
+  it.each(EXPECTED)("fails when the exports map lacks %s", (key) => {
+    const { [key]: _removed, ...rest } = manifest.exports as Record<string, unknown>;
+    const result = check(valid(), rest);
+    expect(result.stderr).toContain(`the exports map lacks ${key}`);
+    expect(result.status).toBe(1);
+  });
+
+  it("fails when the exports map is empty", () => {
+    const result = check(valid(), {});
+    expect(result.stderr).toContain("the exports map lacks ./react");
+    expect(result.status).toBe(1);
+  });
+
+  it("fails when the react control fails on a broken file, not on the missing package", () => {
+    const result = check({ ...valid(), "dist/react/index.js": 'throw new Error("boom");\n' });
+    expect(result.stderr).toContain("control: identkit/react failed, but not on the missing");
     expect(result.status).toBe(1);
   });
 

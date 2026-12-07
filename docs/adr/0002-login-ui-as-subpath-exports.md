@@ -43,7 +43,8 @@ web entries reach no `dist/react` and no `react`, and `identkit/react` reaches o
 `dist/web/contract.js` and `react`. `pnpm check:runtime` also covers `identkit/web` and
 `identkit/react`. `pnpm check:boundaries` still reports in warn mode: it adds the core rules
 (core imports neither `src/web` nor `src/react`) and the import cycles. The core rule is also
-caught by `pnpm check:package`, which blocks. The example app imports `identkit/react` and `identkit/web`.
+caught by `pnpm check:package`, which blocks. The example app imports `identkit/react`
+and `identkit/web`.
 
 The workspace packages `@identkit/web` and `@identkit/react` are removed. The release publishes
 one tarball. This was decided by Michael Jauk on 2026-12-07 ("okay dann variante 1 ja").

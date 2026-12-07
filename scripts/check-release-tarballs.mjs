@@ -49,11 +49,14 @@ function exportTargets(value) {
 /** The ranges of the `identkit` dependency in the items of a registry.json text. */
 export function registryRanges(registryText) {
   const prefix = `${NAME}@`;
-  return JSON.parse(registryText).items.flatMap((item) =>
-    (item.dependencies ?? [])
+  const items = JSON.parse(registryText).items;
+  if (!Array.isArray(items) || items.length === 0) return { items: 0, ranges: [] };
+  const ranges = items.flatMap((item) =>
+    [...(item.dependencies ?? []), ...(item.devDependencies ?? [])]
       .filter((entry) => entry.startsWith(prefix))
-      .map((e) => e.slice(prefix.length)),
+      .map((entry) => entry.slice(prefix.length)),
   );
+  return { items: items.length, ranges };
 }
 
 const parse = (text, pattern) => pattern.exec(text)?.slice(1).map(Number);
@@ -109,11 +112,16 @@ export function releaseProblems(tarballs, registryText) {
   } else if (manifest.peerDependenciesMeta?.react?.optional !== true) {
     problems.push(`${label}: the peer dependency react is not optional`);
   }
-  for (const range of new Set(registryText === undefined ? [] : registryRanges(registryText))) {
-    if (!caretAdmits(range, manifest.version)) {
-      problems.push(
-        `${label}: registry.json requires ${NAME}@${range}, which ${manifest.version} does not satisfy`,
-      );
+  if (registryText !== undefined) {
+    const { items, ranges } = registryRanges(registryText);
+    if (items === 0) problems.push(`${label}: registry.json has no items`);
+    else if (ranges.length === 0) problems.push(`${label}: registry.json has no ${NAME} range`);
+    for (const range of new Set(ranges)) {
+      if (!caretAdmits(range, manifest.version)) {
+        problems.push(
+          `${label}: registry.json requires ${NAME}@${range}, not met by ${manifest.version}`,
+        );
+      }
     }
   }
   for (const target of exportTargets(manifest.exports)) {
