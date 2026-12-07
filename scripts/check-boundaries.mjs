@@ -101,7 +101,7 @@ function main() {
       message: messageOf(diagnostic, trusted),
       raw: `${diagnostic.message} (${diagnostic.help})`,
     }))
-    .sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
+    .toSorted((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
   for (const { file, line, message, raw } of findings) {
     if (rawOutput) console.log(`${file}:${line}: ${message}\n  ${raw}`);
     else console.log(`::warning file=${escapeProperty(file)},line=${line}::${message}`);
