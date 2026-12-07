@@ -23,6 +23,7 @@ minimumReleaseAgeExclude:
   - shadcn@4.24.0
   - "@eloqnt/format-json@0.1.2"
   - next-intl@4.16.3
+  # oxfmt 0.82.0 and its platform bindings (dev only): remove once 0.82.0 passes the age limit.
   - "@oxfmt/binding-android-arm-eabi@0.82.0"
   - "@oxfmt/binding-android-arm64@0.82.0"
   - "@oxfmt/binding-darwin-arm64@0.82.0"
