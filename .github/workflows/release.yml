@@ -58,16 +58,39 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+      # A release needs a new root version. This runs before any publish. The publish job
+      # skips every version that is already on npm, so a re-run after a partial failure works.
+      # If npm cannot tell, the step fails: a registry error is not a 404.
+      - name: Check that the root version is not on npm yet
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          if npm view "identkit@$VERSION" version 2>npm-view.err; then
+            echo "identkit@$VERSION is already on npm. A release needs a new root version." >&2
+            exit 1
+          fi
+          if ! grep -q '^npm error code E404' npm-view.err; then
+            echo "npm view identkit@$VERSION failed for another reason than 404:" >&2
+            cat npm-view.err >&2
+            exit 1
+          fi
+          rm npm-view.err
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
-      - name: Pack the tarball
+      # Builds and tests the packages under packages/ against the identkit of this commit.
+      - run: pnpm check:packages
+      # One release train: the tag packs all three packages. The root package uses npm pack. The
+      # scoped packages use pnpm pack, which rewrites their workspace: ranges to real versions.
+      - name: Pack the tarballs
         run: |
           mkdir pack
           npm pack --pack-destination pack
+          pnpm --filter @identkit/web --filter @identkit/react pack --pack-destination "$PWD/pack"
           ls pack
+      - name: Check the tarballs
+        run: node scripts/check-release-tarballs.mjs pack
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: package
+          name: packages
           path: pack/*.tgz
           if-no-files-found: error
           retention-days: 7
@@ -97,20 +120,48 @@ jobs:
           fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: package
+          name: packages
           path: pack
       # No NPM_TOKEN and no dependency install: npm exchanges the GitHub OIDC token for a
       # short-lived publish credential.
-      - name: Publish the tarball
+      # The order matters: @identkit/react peers on @identkit/web, which peers on identkit.
+      # A package whose version is already on npm is skipped. That is a scoped package that did not
+      # change in this release, or a package that an earlier run of this job already published.
+      # The check job has made sure that the root version is new.
+      # If npm cannot tell, the job fails: a registry error is not a 404.
+      - name: Publish the tarballs
         run: |
-          set -- pack/*.tgz
-          if [ "$#" -ne 1 ]; then
-            echo "Expected one tarball in pack/, found $#" >&2
+          total="$(find pack -maxdepth 1 -name '*.tgz' | wc -l)"
+          if [ "$total" -ne 3 ]; then
+            echo "Expected 3 tarballs in pack/, found $total" >&2
             exit 1
           fi
-          # An unmatched glob stays literal, so "$#" is 1 also when pack/ holds no tarball.
-          if [ ! -f "$1" ]; then
-            echo "No tarball in pack/: the artifact download produced no .tgz file" >&2
-            exit 1
-          fi
-          npm publish "./$1" --provenance --access public
+          for name in identkit @identkit/web @identkit/react; do
+            base="$(echo "${name#@}" | tr / -)"
+            # The version digit after the base name keeps identkit apart from identkit-web.
+            set -- pack/"$base"-[0-9]*.tgz
+            # An unmatched glob stays literal, so "$#" is 1 also when no tarball matches.
+            if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+              echo "Expected one tarball for $name in pack/, found: $*" >&2
+              exit 1
+            fi
+            file="$1"
+            manifest="$(tar -xzOf "$file" package/package.json)"
+            packed_name="$(printf '%s' "$manifest" | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).name")"
+            version="$(printf '%s' "$manifest" | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).version")"
+            if [ "$packed_name" != "$name" ]; then
+              echo "$file holds $packed_name, expected $name" >&2
+              exit 1
+            fi
+            if published="$(npm view "$name@$version" version 2>npm-view.err)" && [ -n "$published" ]; then
+              echo "::notice::Skipped $name@$version: this version is already on npm"
+              continue
+            fi
+            if ! grep -q '^npm error code E404' npm-view.err; then
+              echo "npm view $name@$version failed for another reason than 404:" >&2
+              cat npm-view.err >&2
+              exit 1
+            fi
+            echo "Publishing $name@$version"
+            npm publish "./$file" --provenance --access public
+          done
