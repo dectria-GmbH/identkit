@@ -197,8 +197,9 @@ jobs:
           retention-days: 14
 
   style:
-    # Warn mode: annotations on added lines over 100 characters and on review ids in test names
-    # and comments. The script always exits 0, and the step may not fail the build either.
+    # Warn mode: annotations on added lines over 100 characters, on review ids in test names and
+    # comments, and on commit messages with a long line or a malformed subject. The script always
+    # exits 0, and the step may not fail the build either.
     name: style warnings
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -210,11 +211,14 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-      - name: warn on long lines and review ids
+      - name: warn on long lines, review ids and commit messages
         continue-on-error: true
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: node scripts/warn-style.mjs "$BASE"
+          # A pull request checks out a merge commit. The head sha keeps the commit checks on the
+          # pull request's own commits.
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/warn-style.mjs "$BASE" "$HEAD_SHA"
 
   outdated:
     # Warn mode: annotations on dependencies whose newest release is a breaking update. The script
