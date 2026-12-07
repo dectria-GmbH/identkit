@@ -1,5 +1,5 @@
 import { createElement, type ReactNode } from "react";
-import { AuthClientProvider, createAuthClient } from "@identkit/react";
+import { AuthClientProvider, createAuthClient } from "identkit/react";
 import { GET, POST } from "@/app/api/auth/[...identkit]/route";
 
 const ORIGIN = "http://localhost:3000";

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, useId, type ReactNode } from "react";
-import { isRetryableLinkError, useLinkSignIn, type LinkSignInState } from "@identkit/react";
+import { isRetryableLinkError, useLinkSignIn, type LinkSignInState } from "identkit/react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ErrorNotice, StatusText } from "@/components/identkit/form-notice";

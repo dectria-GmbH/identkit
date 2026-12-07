@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, useId, type FormEvent } from "react";
-import { useEmailSignIn, type EmailSignInState } from "@identkit/react";
+import { useEmailSignIn, type EmailSignInState } from "identkit/react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";

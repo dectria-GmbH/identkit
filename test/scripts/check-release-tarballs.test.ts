@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 const root = mkdtempSync(join(tmpdir(), "identkit-release-"));
@@ -10,55 +10,64 @@ afterAll(() => {
 });
 
 type Manifest = Record<string, unknown>;
-type Release = Record<string, { manifest: Manifest; dist?: boolean }>;
+interface Release {
+  /** The files of the tarball, relative to the package root. */
+  files: string[];
+  manifest: Manifest;
+}
+
+const FILES = [
+  "dist/index.js",
+  "dist/index.d.ts",
+  "dist/web/index.js",
+  "dist/web/index.d.ts",
+  "dist/web/contract.js",
+  "dist/web/contract.d.ts",
+  "dist/react/index.js",
+  "dist/react/index.d.ts",
+];
 
 const valid = (): Release => ({
-  identkit: { manifest: { name: "identkit", version: "0.8.0" } },
-  "identkit-web": {
-    manifest: {
-      name: "@identkit/web",
-      version: "0.1.0",
-      peerDependencies: { identkit: "^0.8.0" },
-      devDependencies: { identkit: "0.8.0" },
+  files: [...FILES],
+  manifest: {
+    name: "identkit",
+    version: "0.9.0",
+    exports: {
+      ".": { types: "./dist/index.d.ts", default: "./dist/index.js" },
+      "./web": { types: "./dist/web/index.d.ts", default: "./dist/web/index.js" },
+      "./web/contract": { types: "./dist/web/contract.d.ts", default: "./dist/web/contract.js" },
+      "./react": { types: "./dist/react/index.d.ts", default: "./dist/react/index.js" },
     },
-  },
-  "identkit-react": {
-    manifest: {
-      name: "@identkit/react",
-      version: "0.1.0",
-      peerDependencies: { "@identkit/web": "^0.1.0", react: "^19.0.0" },
-    },
+    dependencies: { zod: "4.6.7" },
+    peerDependencies: { react: "^19.0.0" },
+    peerDependenciesMeta: { react: { optional: true } },
   },
 });
 
 let counter = 0;
 
-/** Packs each entry of the release into a tarball, like `npm pack` does. */
-function build(release: Release): string {
+/** Packs the release into a tarball in a new directory, like `npm pack` does. */
+function build(...releases: Release[]): string {
   counter += 1;
   const out = join(root, `release-${counter}`);
   mkdirSync(out);
-  for (const [file, { manifest, dist = true }] of Object.entries(release)) {
-    const source = join(root, `source-${counter}-${file}`);
-    mkdirSync(join(source, "package", "dist"), { recursive: true });
+  for (const [index, { files, manifest }] of releases.entries()) {
+    const source = join(root, `source-${counter}-${index}`);
+    mkdirSync(join(source, "package"), { recursive: true });
     writeFileSync(join(source, "package", "package.json"), JSON.stringify(manifest));
-    if (dist) writeFileSync(join(source, "package", "dist", "index.js"), "export {};\n");
-    const entries = dist ? ["package/package.json", "package/dist"] : ["package/package.json"];
-    execFileSync(
-      "tar",
-      ["-czf", join(out, `${file}-${String(manifest.version)}.tgz`), ...entries],
-      {
-        cwd: source,
-      },
-    );
+    for (const file of files) {
+      mkdirSync(dirname(join(source, "package", file)), { recursive: true });
+      writeFileSync(join(source, "package", file), "export {};\n");
+    }
+    execFileSync("tar", ["-czf", join(out, `release-${index}.tgz`), "package"], { cwd: source });
   }
   return out;
 }
 
-function check(release: Release) {
+function check(...releases: Release[]) {
   const result = spawnSync(
     process.execPath,
-    ["scripts/check-release-tarballs.mjs", build(release)],
+    ["scripts/check-release-tarballs.mjs", build(...releases)],
     {
       encoding: "utf8",
     },
@@ -67,107 +76,114 @@ function check(release: Release) {
 }
 
 describe("check-release-tarballs", () => {
-  it("accepts the three packages with matching ranges", () => {
+  it("accepts the root package with the web and react entries", () => {
     const result = check(valid());
     expect(result.status).toBe(0);
-    expect(result.stdout).toContain("3 tarballs ok");
+    expect(result.stdout).toContain("1 tarball ok");
+  });
+
+  it.each(["dist/web/index.js", "dist/web/contract.js", "dist/react/index.js"])(
+    "fails when %s is missing",
+    (file) => {
+      const release = valid();
+      release.files = release.files.filter((entry) => entry !== file);
+      const result = check(release);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`lacks ${file}`);
+    },
+  );
+
+  it.each(["dist/web/index.d.ts", "dist/web/contract.d.ts", "dist/react/index.d.ts"])(
+    "fails when the declaration file %s is missing",
+    (file) => {
+      const release = valid();
+      release.files = release.files.filter((entry) => entry !== file);
+      const result = check(release);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`lacks ${file}`);
+    },
+  );
+
+  it("fails when an exports target is not in the tarball", () => {
+    const release = valid();
+    release.manifest.exports = {
+      ...(release.manifest.exports as object),
+      "./extra": { types: "./dist/extra.d.ts", default: "./dist/extra.js" },
+    };
+    const result = check(release);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("exports target ./dist/extra.js is not in");
+    expect(result.stderr).toContain("exports target ./dist/extra.d.ts is not in");
   });
 
   it("fails on a workspace range in any dependency field", () => {
     const release = valid();
-    release["identkit-web"]!.manifest.devDependencies = { identkit: "workspace:*" };
+    release.manifest.devDependencies = { kysely: "workspace:*" };
     const result = check(release);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('devDependencies.identkit is "workspace:*", not a registry');
+    expect(result.stderr).toContain('devDependencies.kysely is "workspace:*", not a registry');
   });
 
   it("fails on a workspace range in peerDependencies", () => {
     const release = valid();
-    release["identkit-web"]!.manifest.peerDependencies = { identkit: "workspace:^" };
+    release.manifest.peerDependencies = { react: "workspace:^" };
     const result = check(release);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('peerDependencies.identkit is "workspace:^"');
+    expect(result.stderr).toContain('peerDependencies.react is "workspace:^"');
   });
 
   it.each(["catalog:", "catalog:default", "link:../core", "file:../core"])(
     "fails on the range %s",
     (range) => {
       const release = valid();
-      release["identkit-web"]!.manifest.dependencies = { zod: range };
+      release.manifest.dependencies = { zod: range };
       const result = check(release);
       expect(result.status).toBe(1);
       expect(result.stderr).toContain(`dependencies.zod is "${range}"`);
     },
   );
 
-  it("fails on a second tarball for the same package", () => {
+  it("fails when react is a dependency", () => {
     const release = valid();
-    release["identkit-web-copy"] = {
-      manifest: {
-        name: "@identkit/web",
-        version: "0.1.1",
-        peerDependencies: { identkit: "^0.8.0" },
-      },
-    };
+    release.manifest.dependencies = { zod: "4.6.7", react: "^19.0.0" };
     const result = check(release);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("two tarballs hold @identkit/web");
+    expect(result.stderr).toContain("react is a dependency");
   });
 
-  it("fails on a tarball of an unexpected package", () => {
+  it("fails when react is a required peer dependency", () => {
     const release = valid();
-    release["other"] = { manifest: { name: "@identkit/other", version: "0.1.0" } };
+    release.manifest.peerDependenciesMeta = {};
     const result = check(release);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("holds unexpected @identkit/other");
+    expect(result.stderr).toContain("the peer dependency react is not optional");
   });
 
-  it("fails on a tarball without dist files", () => {
+  it("fails when react is no peer dependency", () => {
     const release = valid();
-    release["identkit-react"]!.dist = false;
+    release.manifest.peerDependencies = {};
     const result = check(release);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("@identkit/react@0.1.0");
-    expect(result.stderr).toContain("holds no dist/ files");
+    expect(result.stderr).toContain("react is no peer dependency");
   });
 
-  it("fails when the identkit peer range does not admit the root version", () => {
+  it("fails on a tarball of another package", () => {
     const release = valid();
-    release["identkit-web"]!.manifest.peerDependencies = { identkit: "^0.9.0" };
+    release.manifest.name = "@identkit/web";
     const result = check(release);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('the range "^0.9.0" does not admit 0.8.0');
+    expect(result.stderr).toContain("holds @identkit/web, expected identkit");
   });
 
-  it("fails when the web peer range of react does not admit the web version", () => {
-    const release = valid();
-    release["identkit-react"]!.manifest.peerDependencies = { "@identkit/web": "^0.2.0" };
-    const result = check(release);
+  it("fails when the directory holds two tarballs", () => {
+    const result = check(valid(), valid());
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('the range "^0.2.0" does not admit 0.1.0');
+    expect(result.stderr).toContain("expected exactly one tarball, found 2");
   });
 
-  it("fails on a peer range on a packed package that is not a caret range", () => {
-    const release = valid();
-    release["identkit-web"]!.manifest.peerDependencies = { identkit: ">=0.8.0" };
-    const result = check(release);
+  it("fails when the directory holds no tarball", () => {
+    const result = check();
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("is not a caret range");
-  });
-
-  it("fails when a package has no tarball", () => {
-    const release = valid();
-    delete release["identkit-react"];
-    const result = check(release);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain("no tarball for @identkit/react");
-  });
-
-  it("admits the upper end of a caret range and refuses the next breaking version", () => {
-    const release = valid();
-    release.identkit!.manifest.version = "0.8.9";
-    expect(check(release).status).toBe(0);
-    release.identkit!.manifest.version = "0.9.0";
-    expect(check(release).status).toBe(1);
+    expect(result.stderr).toContain("expected exactly one tarball, found 0");
   });
 });

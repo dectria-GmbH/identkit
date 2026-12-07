@@ -1,4 +1,4 @@
-import type { AuthHookError } from "@identkit/react";
+import type { AuthHookError } from "identkit/react";
 import type { IdentkitMessages } from "@/lib/identkit/messages";
 
 /**

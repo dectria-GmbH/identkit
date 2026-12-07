@@ -1,6 +1,6 @@
 "use client";
 
-import { useLinkRequest } from "@identkit/react";
+import { useLinkRequest } from "identkit/react";
 import { useTranslations } from "next-intl";
 import { useId, useState, type FormEvent } from "react";
 import { ErrorNotice, StatusText } from "@/components/identkit/form-notice";

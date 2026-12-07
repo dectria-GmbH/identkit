@@ -16,6 +16,89 @@
       "rules": {
         "typescript/no-unsafe-type-assertion": "off"
       }
+    },
+    {
+      "files": ["src/web/**/*.ts"],
+      "rules": {
+        "import/no-nodejs-modules": "error"
+      },
+      "plugins": ["typescript", "import"]
+    },
+    {
+      "files": ["src/react/**/*.ts", "test/react/**/*.ts"],
+      "plugins": ["typescript", "import", "react"],
+      "rules": {
+        "react/rules-of-hooks": "error",
+        "react/exhaustive-deps": "error"
+      }
+    },
+    {
+      "files": ["src/react/**/*.ts"],
+      "rules": {
+        "import/no-nodejs-modules": "error"
+      },
+      "plugins": ["typescript", "import"]
+    },
+    {
+      "files": ["src/web/**/*.ts", "src/react/**/*.ts", "test/web/**/*.ts", "test/react/**/*.ts"],
+      "rules": {
+        "unicorn/no-new-array": "off",
+        "unicorn/consistent-function-scoping": "off"
+      }
+    },
+    {
+      "files": ["test/web/**/*.ts", "test/react/**/*.ts"],
+      "rules": {
+        "typescript/no-unnecessary-type-parameters": "off"
+      }
+    },
+    {
+      "files": ["src/react/*.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["../**", "!../web/contract.js"],
+                "message": "The browser bundle of identkit/react must not reach server code: import only ../web/contract.js."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/react/*/**/*.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["../../**", "!../../web/contract.js"],
+                "message": "The browser bundle of identkit/react must not reach server code: import only ../web/contract.js."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/web/**/*.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\.{1,2}/)+react(/|$)",
+                "message": "identkit/web must not import identkit/react."
+              }
+            ]
+          }
+        ]
+      }
     }
   ]
 }

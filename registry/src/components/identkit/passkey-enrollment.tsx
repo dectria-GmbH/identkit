@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent } from "react";
-import { usePasskeyEnrollment, type AuthHookError } from "@identkit/react";
+import { usePasskeyEnrollment, type AuthHookError } from "identkit/react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ErrorNotice, StatusText } from "@/components/identkit/form-notice";

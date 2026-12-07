@@ -1,8 +1,7 @@
-# The core package `identkit` stays at the repository root. Further packages live under
-# packages/, the source of the shadcn registry items under registry/, and the example app under
-# apps/.
+# The package `identkit` lives at the repository root, with its entries `identkit/web` and
+# `identkit/react` under src/. The source of the shadcn registry items is under registry/, and the
+# example app under apps/.
 packages:
-  - packages/*
   - registry
   - apps/*
 

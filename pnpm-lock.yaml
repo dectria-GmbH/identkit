@@ -201,12 +201,27 @@ importers:
       '@cloudflare/workers-types':
         specifier: 5.20261129.1
         version: 5.20261129.1
+      '@testing-library/dom':
+        specifier: 10.4.2
+        version: 10.4.2
+      '@testing-library/react':
+        specifier: 16.3.3
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
+      '@types/react':
+        specifier: 19.3.3
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: 19.3.0
+        version: 19.3.0(@types/react@19.3.3)
+      jsdom:
+        specifier: 31.0.1
+        version: 31.0.1
       kysely:
         specifier: 0.29.9
         version: 0.29.9
@@ -225,6 +240,12 @@ importers:
       prettier:
         specifier: 3.10.1
         version: 3.10.1
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
       rolldown:
         specifier: 1.3.4
         version: 1.3.4
@@ -240,12 +261,6 @@ importers:
 
   apps/example:
     dependencies:
-      '@identkit/react':
-        specifier: workspace:*
-        version: link:../../packages/react
-      '@identkit/web':
-        specifier: workspace:*
-        version: link:../../packages/web
       class-variance-authority:
         specifier: 0.7.1
         version: 0.7.1
@@ -341,84 +356,8 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.3.8(@types/node@26.6.11)(jiti@2.7.0))
 
-  packages/react:
-    devDependencies:
-      '@identkit/web':
-        specifier: workspace:*
-        version: link:../web
-      '@testing-library/dom':
-        specifier: 10.4.2
-        version: 10.4.2
-      '@testing-library/react':
-        specifier: 16.3.3
-        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
-      '@types/react':
-        specifier: 19.3.3
-        version: 19.3.3
-      '@types/react-dom':
-        specifier: 19.3.0
-        version: 19.3.0(@types/react@19.3.3)
-      identkit:
-        specifier: workspace:*
-        version: link:../..
-      jsdom:
-        specifier: 31.0.1
-        version: 31.0.1
-      oxlint:
-        specifier: 1.96.0
-        version: 1.96.0(oxlint-tsgolint@7.0.2009)
-      oxlint-tsgolint:
-        specifier: 7.0.2009
-        version: 7.0.2009
-      react:
-        specifier: 19.3.1
-        version: 19.3.1
-      react-dom:
-        specifier: 19.3.1
-        version: 19.3.1(react@19.3.1)
-      typescript:
-        specifier: 7.0.2
-        version: 7.0.2
-      vitest:
-        specifier: 5.1.2
-        version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.3.8(@types/node@26.6.11)(jiti@2.7.0))
-
-  packages/web:
-    dependencies:
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
-    devDependencies:
-      '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
-      identkit:
-        specifier: workspace:*
-        version: link:../..
-      oxlint:
-        specifier: 1.96.0
-        version: 1.96.0(oxlint-tsgolint@7.0.2009)
-      oxlint-tsgolint:
-        specifier: 7.0.2009
-        version: 7.0.2009
-      typescript:
-        specifier: 7.0.2
-        version: 7.0.2
-      vitest:
-        specifier: 5.1.2
-        version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.3.8(@types/node@26.6.11)(jiti@2.7.0))
-
   registry:
     devDependencies:
-      '@identkit/react':
-        specifier: workspace:*
-        version: link:../packages/react
-      '@identkit/web':
-        specifier: workspace:*
-        version: link:../packages/web
       '@testing-library/dom':
         specifier: 10.4.2
         version: 10.4.2

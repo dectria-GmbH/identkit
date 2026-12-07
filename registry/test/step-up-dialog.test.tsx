@@ -1,4 +1,4 @@
-import { useStepUp } from "@identkit/react";
+import { useStepUp } from "identkit/react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -8,8 +8,8 @@ import { en } from "@/lib/identkit/messages/en";
 import { expectNoAxeViolations } from "./axe";
 import { SESSION, stepUpHook } from "./hooks";
 
-vi.mock("@identkit/react", async (original) => ({
-  ...(await original<typeof import("@identkit/react")>()),
+vi.mock("identkit/react", async (original) => ({
+  ...(await original<typeof import("identkit/react")>()),
   useStepUp: vi.fn(),
 }));
 const hook = vi.mocked(useStepUp);

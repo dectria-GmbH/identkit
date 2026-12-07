@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["es2024"]
+  },
+  "include": ["src", "test", "vitest.config.ts"],
+  "exclude": ["src/web", "src/react", "test/web", "test/react"]
+}

@@ -12,7 +12,14 @@
     },
     "typecheck": {
       "dependsOn": ["//#build", "^build"],
-      "inputs": ["src/**", "test/**", "package.json", "tsconfig.json", "vitest.config.ts"]
+      "inputs": [
+        "src/**",
+        "test/**",
+        "package.json",
+        "tsconfig.json",
+        "tsconfig.core.json",
+        "vitest.config.ts"
+      ]
     },
     "lint": {
       "dependsOn": ["//#build", "^build"],
@@ -20,7 +27,14 @@
     },
     "test": {
       "dependsOn": ["//#build", "^build"],
-      "inputs": ["src/**", "test/**", "package.json", "tsconfig.json", "vitest.config.ts"]
+      "inputs": [
+        "src/**",
+        "test/**",
+        "package.json",
+        "tsconfig.json",
+        "tsconfig.core.json",
+        "vitest.config.ts"
+      ]
     }
   }
 }
