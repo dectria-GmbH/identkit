@@ -17,12 +17,28 @@
                 "message": "a relative import must not leave its package"
               },
               {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
             ]
           }
@@ -41,12 +57,28 @@
                 "message": "a relative import must not leave its package"
               },
               {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
             ]
           }
@@ -65,12 +97,28 @@
                 "message": "a relative import must not leave its package"
               },
               {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
             ]
           }
@@ -89,12 +137,28 @@
                 "message": "a relative import must not leave its package"
               },
               {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
             ]
           }
@@ -113,12 +177,28 @@
                 "message": "a relative import must not leave its package"
               },
               {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
             ]
           }
@@ -137,12 +217,28 @@
                 "message": "a relative import must not leave its package"
               },
               {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
             ]
           }
@@ -161,12 +257,28 @@
                 "message": "a relative import must not leave its package"
               },
               {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
             ]
           }
@@ -185,12 +297,28 @@
                 "message": "a relative import must not leave its package"
               },
               {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
             ]
           }
@@ -209,12 +337,28 @@
                 "message": "a relative import must not leave its package"
               },
               {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
             ]
           }
@@ -233,12 +377,28 @@
                 "message": "a relative import must not leave src"
               },
               {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
             ]
           }
@@ -257,12 +417,28 @@
                 "message": "a relative import must not leave src"
               },
               {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
             ]
           }
@@ -281,12 +457,28 @@
                 "message": "a relative import must not leave src"
               },
               {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
             ]
           }
@@ -305,12 +497,28 @@
                 "message": "a relative import must not leave src"
               },
               {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
             ]
           }
@@ -329,12 +537,28 @@
                 "message": "a relative import must not leave src"
               },
               {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
             ]
           }
@@ -353,12 +577,28 @@
                 "message": "a relative import must not leave src"
               },
               {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
             ]
           }
@@ -377,12 +617,28 @@
                 "message": "a relative import must not leave src"
               },
               {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
             ]
           }
@@ -401,12 +657,28 @@
                 "message": "a relative import must not leave src"
               },
               {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
             ]
           }
@@ -425,12 +697,28 @@
                 "message": "a relative import must not leave src"
               },
               {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
                 "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               },
               {
                 "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
-                "message": "a relative import path must be normalized: no ./ or name/.. segment"
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
               }
             ]
           }

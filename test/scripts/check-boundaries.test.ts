@@ -18,6 +18,7 @@ function tree(files: Record<string, string>) {
   const root = join(dir, `tree-${(counter += 1)}`);
   mkdirSync(root);
   for (const config of CONFIGS) copyFileSync(config, join(root, config));
+  for (const target of ["src", "packages", "registry", "apps"]) mkdirSync(join(root, target));
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, name)), { recursive: true });
     writeFileSync(join(root, name), text);
@@ -89,9 +90,21 @@ describe("check-boundaries", { timeout: 30_000 }, () => {
     ["src/postgres/a.ts", "identkit/d1", "src must not import its own package by name"],
     ["src/testing/a.ts", "identkit", "src must not import its own package by name"],
     ["registry/src/a.ts", "../..", "a relative import must not leave its package"],
-    ["packages/react/src/a.ts", "./../../web/src/x.js", "must not leave its package"],
-    ["packages/react/src/a.ts", ".././../web/src/x.js", "must be normalized"],
-    ["packages/react/src/a.ts", "../src/../../web/x.js", "must be normalized"],
+    ["packages/react/src/a.ts", "./../../web/src/x.js", "must be canonical"],
+    ["packages/react/src/a.ts", ".././../web/src/x.js", "must be canonical"],
+    ["packages/react/src/a.ts", "../src/../../web/x.js", "must be canonical"],
+    ["packages/react/src/a.ts", "../.../../../web/src/x.js", "must be canonical"],
+    ["packages/react/src/a.ts", "..//../web/src/x.js", "must be canonical"],
+    ["packages/react/src/a.ts", "..\\..\\web\\src\\x.js", "must be canonical"],
+    ["packages/react/src/a.ts", "../%2e%2e/web/src/x.js", "must be canonical"],
+    ["registry/src/a.ts", "../.../../web/src/x.js", "must be canonical"],
+    ["registry/test/a.ts", "..//..//web/src/x.js", "must be canonical"],
+    ["apps/example/lib/a.ts", "..//../../web/src/x.js", "must be canonical"],
+    ["src/a.ts", "../.../../testing/index.js", "must be canonical"],
+    ["src/a.ts", ".//testing/index.js", "must be canonical"],
+    ["src/oauth/a.ts", "../storage//memory.js", "must be canonical"],
+    ["src/a.ts", ".\\testing\\index.js", "must be canonical"],
+    ["src/a.ts", "./%2e%2e/test/helpers.js", "must be canonical"],
     ["src/a.ts", "./../test/helpers.js", "src must not import test code"],
     ["src/a.ts", "../../outside.js", "a relative import must not leave src"],
     ["src/a.ts", "..", "a relative import must not leave src"],
@@ -117,10 +130,23 @@ describe("check-boundaries", { timeout: 30_000 }, () => {
       "a relative import must not leave its package",
     ],
   ])("flags %s importing %s", (file, specifier, message) => {
-    const root = tree({ [file]: `import { x } from "${specifier}";\nexport { x };\n` });
+    const root = tree({
+      [file]: `import { x } from ${JSON.stringify(specifier)};\nexport { x };\n`,
+    });
     const { status, lines } = run(root, ["--strict"]);
     expect(status).toBe(1);
     expect(lines.join("\n")).toContain(message);
+  });
+
+  it("accepts relative paths in canonical form, also with a leading dot in a name", () => {
+    const root = tree({
+      "src/a.ts": 'import { x } from "./.well-known/x.js";\nexport { x };\n',
+      "src/oauth/b.ts": 'import { x } from "../a.b/x.js";\nexport { x };\n',
+    });
+    expect(run(root, ["--strict"])).toEqual({
+      status: 0,
+      lines: ["module boundary violations: 0"],
+    });
   });
 
   it("accepts the public entries of identkit and its packages", () => {
@@ -180,6 +206,31 @@ describe("check-boundaries", { timeout: 30_000 }, () => {
     expect(lines.at(-1)).toBe(
       "module boundary violations: 14; GitHub shows 10, the other 4 are plain lines above",
     );
+  });
+
+  it("escapes a hostile file name in a plain line after the first 10 findings", () => {
+    const files: Record<string, string> = {};
+    for (let n = 10; n < 20; n += 1) {
+      files[`src/f${n}.ts`] = 'import { x } from "../test/y.js";\nexport { x };\n';
+    }
+    files["src/z\n::error::boom.ts"] = 'import { x } from "../test/y.js";\nexport { x };\n';
+    const { lines } = run(tree(files));
+    expect(lines[10]).toBe(
+      "src/z%0A%3A%3Aerror%3A%3Aboom.ts:1: " +
+        "src must not import test code, scripts or other packages",
+    );
+    expect(lines.filter((line) => line.startsWith("::error"))).toEqual([]);
+  });
+
+  it("skips when a folder to check does not exist, and fails closed with --strict", () => {
+    const root = tree({ "src/a.ts": "export const a = 1;\n" });
+    rmSync(join(root, "packages"), { recursive: true });
+    const warn = run(root);
+    expect(warn.status).toBe(0);
+    expect(warn.lines).toEqual([
+      "::warning::module boundaries skipped: a folder to check does not exist",
+    ]);
+    expect(run(root, ["--strict"]).status).toBe(1);
   });
 
   it("skips with a fixed note when a config is not plain JSON", () => {

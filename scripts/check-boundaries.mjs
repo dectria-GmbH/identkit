@@ -18,9 +18,10 @@
 // Warn mode, the default, reports each violation and exits 0. With --strict a violation, or a
 // check that could not run, exits 1, so a later switch to a blocking check is one flag. --root
 // checks another tree that holds its own copy of the configs (the self-test fixtures).
-// Each finding is a GitHub Actions warning annotation on its line.
+// In CI, the first 10 findings are GitHub Actions warning annotations on their lines; the rest
+// are plain lines, because GitHub shows no more than 10 warnings per step.
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -46,10 +47,11 @@ const rawOutput =
   (process.env.GITHUB_ACTIONS === undefined && process.env.CI === undefined);
 
 // A CI runner reads every output line for workflow commands. So in safe mode, the default, this
-// script prints fixed text only: a message from a config, a message of this file, and the file
-// path in the `file=` property of a warning. The line starts with "::", and property escaping
-// keeps the path inside its property. Raw output prints the oxlint text unchanged, for local
-// debugging. The same escaping is in warn-style.mjs.
+// script prints fixed text only: a message from a config, a message of this file, and a file
+// path. The path is escaped in both places: in the `file=` property of an annotation, where the
+// escaping keeps it inside its property, and in a plain line, where it keeps a line break from
+// starting a workflow command. Raw output prints the oxlint text unchanged, for local debugging.
+// The same escaping is in warn-style.mjs.
 const escapeProperty = (text) =>
   String(text)
     .replaceAll("%", "%25")
@@ -112,10 +114,10 @@ function runOxlint(config) {
   let diagnostics;
   let files;
   // With no file to check, oxlint prints a line of text before its JSON.
+  const start = run.stdout.indexOf("{");
+  if (start < 0) return { reason: "oxlint output is not JSON" };
   try {
-    ({ diagnostics, number_of_files: files } = JSON.parse(
-      run.stdout.slice(run.stdout.indexOf("{")),
-    ));
+    ({ diagnostics, number_of_files: files } = JSON.parse(run.stdout.slice(start)));
   } catch {
     return { reason: "oxlint output is not JSON" };
   }
@@ -129,6 +131,11 @@ function runOxlint(config) {
 }
 
 function main() {
+  // oxlint skips a folder that does not exist, so a renamed folder would drop its coverage.
+  if (TARGETS.some((target) => !existsSync(resolve(root, target)))) {
+    skip("a folder to check does not exist");
+    return;
+  }
   const trusted = configMessages();
   if (trusted === null) {
     skip("a config is missing or is not plain JSON");
