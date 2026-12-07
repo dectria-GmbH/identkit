@@ -13,11 +13,14 @@
 //       /react: reaches only dist/react, dist/web/contract.js and the bare `react` at run time.
 //     The rules hold for the .js graph and the .d.ts graph, except the react types, which may
 //     reach the core types; the react declaration files themselves import `react` only.
+//   - the tarball is not `identkit` at the version of package.json,
 //   - a file uses a specifier that the walk cannot follow: `import()` with a computed
-//     specifier, `require`, `createRequire`, `/// <reference>` or `import x = require()`
-//     is reported instead of skipped. Not covered: a specifier that is built at run time through
-//     other means (`new Function`, `eval`); no static walk can see it, and the import test of
-//     every entry without React is the net for it.
+//     specifier, any use of the name `require` or `createRequire` (a call, an alias, a member
+//     such as `module.createRequire`), `/// <reference>` or `import x = require()` is reported
+//     instead of skipped. Comments of the .d.ts files are not read, except `/// <reference>`.
+//     Not covered: a specifier that is built at run time through other means (`new Function`,
+//     `eval`); no static walk can see it, and the import test of every entry without React is
+//     the net for it.
 //
 // The source rules (lint, check-boundaries) see only what is imported from `src`. This check sees
 // the files that ship, so a dependency that moved into the wrong entry fails here even if every
@@ -38,6 +41,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseAst } from "rolldown/parseAst";
+import { parseSync } from "rolldown/utils";
 
 const root = resolve(process.argv[2] ?? resolve(dirname(fileURLToPath(import.meta.url)), ".."));
 const NAME = "identkit";
@@ -54,6 +58,8 @@ const EXPECTED_KEYS = [
 const WEB_KEYS = new Set(["./web", "./web/contract"]);
 const CONTRACT_KEY = "./web/contract";
 const isReactPackage = (specifier) => /^react(-dom)?(\/|$)/.test(specifier);
+/** Names that load a module by a specifier the walk cannot follow. */
+const OPAQUE_NAMES = new Set(["require", "createRequire"]);
 
 /** The file targets of an `exports` entry: the `default` and `types` condition. */
 function targets(value) {
@@ -70,10 +76,30 @@ function staticString(node) {
   return undefined;
 }
 
+/**
+ * The text of a declaration file with every comment blanked, except a `/// <reference>`
+ * directive, so that a JSDoc example is not read as an import. Null if the parser fails.
+ */
+function declarationCode(file) {
+  const code = readFileSync(file, "utf8");
+  const { comments, errors } = parseSync(file, code, { lang: "dts" });
+  if (errors.length > 0) return null;
+  let text = code;
+  for (const comment of comments) {
+    if (comment.type === "Line" && /^\/\s*<reference\b/.test(comment.value)) continue;
+    text =
+      text.slice(0, comment.start) +
+      " ".repeat(comment.end - comment.start) +
+      text.slice(comment.end);
+  }
+  return text;
+}
+
 /** The module specifiers of one built file, and the uses that the walk cannot follow. */
 function specifiers(file) {
-  const code = readFileSync(file, "utf8");
   if (file.endsWith(".d.ts")) {
+    const code = declarationCode(file);
+    if (code === null) return { found: [], opaque: ["a syntax the parser cannot read"] };
     const patterns = [
       /(?:\bfrom|\bimport\s*\(|\bimport)\s*["']([^"']+)["']/g,
       /\brequire\s*\(\s*["']([^"']+)["']\s*\)/g,
@@ -84,8 +110,9 @@ function specifiers(file) {
       opaque: [],
     };
   }
+  const code = readFileSync(file, "utf8");
   const found = [];
-  const opaque = [];
+  const opaque = new Set();
   const visit = (node) => {
     if (!node || typeof node.type !== "string") return;
     if (
@@ -99,22 +126,24 @@ function specifiers(file) {
     ) {
       const specifier = staticString(node.source);
       if (specifier !== undefined) found.push(specifier);
-      else opaque.push("import() with a computed specifier");
+      else opaque.add("import() with a computed specifier");
     }
-    if (
-      node.type === "CallExpression" &&
-      node.callee.type === "Identifier" &&
-      ["require", "createRequire"].includes(node.callee.name)
-    ) {
-      opaque.push(`${node.callee.name}()`);
-    }
+    // A name, not only a call: `const r = require; r(x)` and `module.createRequire(...)` load
+    // a module too. A computed member (`module["createRequire"]`) counts as well.
+    const name =
+      node.type === "Identifier"
+        ? node.name
+        : node.type === "MemberExpression" && node.computed
+          ? staticString(node.property)
+          : undefined;
+    if (OPAQUE_NAMES.has(name)) opaque.add(`${name}()`);
     for (const child of Object.values(node)) {
       if (Array.isArray(child)) child.forEach(visit);
       else if (child && typeof child === "object") visit(child);
     }
   };
   visit(parseAst(code));
-  return { found, opaque };
+  return { found, opaque: [...opaque] };
 }
 
 /** The file that a relative specifier names, in the .js or the .d.ts graph. */
@@ -263,8 +292,17 @@ try {
   );
 
   const installed = join(project, "node_modules", NAME);
-  const exportsMap =
-    JSON.parse(readFileSync(join(installed, "package.json"), "utf8")).exports ?? {};
+  // The check must judge this package: the tarball holds `identkit` at the version of the
+  // package.json it was packed from.
+  const installedManifest = JSON.parse(readFileSync(join(installed, "package.json"), "utf8"));
+  const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  if (installedManifest.name !== NAME || installedManifest.version !== version) {
+    findings.push(
+      `the tarball holds ${installedManifest.name}@${installedManifest.version}, ` +
+        `not ${NAME}@${version} of package.json`,
+    );
+  }
+  const exportsMap = installedManifest.exports ?? {};
   for (const key of EXPECTED_KEYS) {
     if (!(key in exportsMap)) findings.push(`the exports map lacks ${key}`);
   }
