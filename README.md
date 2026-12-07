@@ -2,12 +2,12 @@
 
 Identity toolkit for TypeScript: accounts, e-mail codes, passkeys, TOTP, sessions, step-up and approval evidence.
 
-Status: early development, release 0.7.0. It covers sign-in by e-mail code or e-mail link,
-invitations, send limits for sign-in mails, passkeys, TOTP (authenticator apps), sign-in through an
-external OpenID Connect provider (Microsoft, Google or any other), sessions, device sessions for
-apps, delegated agents, personal API tokens, short-lived JWTs for other services, an OAuth
-authorization server for MCP clients, step-up, approval evidence at two levels, an identity
-verification port and storage. See "Not built" for what comes later.
+Status: early development, release 0.8.0. It covers sign-in by e-mail code or e-mail link,
+invitations, send limits for sign-in mails, passkeys, TOTP (authenticator apps), recovery codes,
+sign-in through an external OpenID Connect provider (Microsoft, Google or any other), sessions,
+device sessions for apps, delegated agents, personal API tokens, short-lived JWTs for other
+services, an OAuth authorization server for MCP clients, step-up, approval evidence at two levels,
+an identity verification port and storage. See "Not built" for what comes later.
 
 identkit is a library, not a server. The core has no HTTP framework dependency: you call it from
 your own routes and set cookies yourself.

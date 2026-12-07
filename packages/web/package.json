@@ -54,7 +54,7 @@
     "test": "vitest run --maxWorkers=2"
   },
   "peerDependencies": {
-    "identkit": "^0.7.0"
+    "identkit": "^0.8.0"
   },
   "dependencies": {
     "zod": "4.6.7"

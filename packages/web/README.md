@@ -18,7 +18,7 @@ behind your own access control.
 pnpm add @identkit/web identkit
 ```
 
-`identkit` is a peer dependency (`^0.7.0`). `zod` 4 is a dependency.
+`identkit` is a peer dependency (`^0.8.0`). `zod` 4 is a dependency.
 
 ## Mount the handler
 
