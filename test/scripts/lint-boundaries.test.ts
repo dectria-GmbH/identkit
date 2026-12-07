@@ -19,7 +19,7 @@ function lint(config: ".oxlintrc.json" | "registry/.oxlintrc.json", file: string
   copyFileSync(config, join(root, config));
   mkdirSync(dirname(join(root, file)), { recursive: true });
   writeFileSync(join(root, file), text);
-  const result = spawnSync(oxlint, ["--deny-warnings", "-c", config, file], {
+  const result = spawnSync(oxlint, ["--deny-warnings", "--format", "default", "-c", config, file], {
     cwd: root,
     encoding: "utf8",
   });
