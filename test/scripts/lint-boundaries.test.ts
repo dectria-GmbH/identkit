@@ -81,6 +81,16 @@ describe("blocking lint rules of the entries", { timeout: 30_000 }, () => {
     },
   );
 
+  it("blocks a registry item importing the test helpers by the package name", () => {
+    const { status, output } = lint(
+      "registry/.oxlintrc.json",
+      "registry/src/a.ts",
+      reexport("@identkit/registry"),
+    );
+    expect(output).toContain("test helpers of this package must not reach a shipped item");
+    expect(status).toBe(1);
+  });
+
   it("accepts a registry item importing identkit/react", () => {
     const { status } = lint(
       "registry/.oxlintrc.json",

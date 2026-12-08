@@ -116,6 +116,9 @@ describe("check-boundaries", { timeout: 30_000 }, () => {
     ["apps/example/a.ts", "identkit/web/src/x.js", "import a package only through its public"],
     ["apps/example/a.ts", "identkit/react/x.js", "import a package only through its public"],
     ["apps/example/a.ts", "identkit/postgres/x.js", "import a package only through its public"],
+    ["apps/example/a.ts", "@identkit/registry", "only registry/test and app tests import it"],
+    ["apps/example/lib/a.ts", "@identkit/registry", "only registry/test and app tests import it"],
+    ["registry/src/a.ts", "@identkit/registry", "only registry/test and app tests import it"],
     ["apps/example/a.ts", "@identkit/web", "do not exist"],
     ["apps/example/a.ts", "@identkit/react/x.js", "do not exist"],
     ["registry/src/a.ts", "identkit", "registry items import identkit/react only"],
@@ -209,6 +212,8 @@ describe("check-boundaries", { timeout: 30_000 }, () => {
       "src/index.ts": 'export { x } from "./storage/memory.js";\n',
       "src/storage/memory.ts": "export const x = 1;\n",
       "apps/example/test/a.ts": 'import { x } from "../scripts/x.mjs";\nexport { x };\n',
+      "apps/example/test/b.ts": 'import { x } from "@identkit/registry";\nexport { x };\n',
+      "registry/test/b.ts": 'import { x } from "@identkit/registry";\nexport { x };\n',
     });
     expect(run(root, ["--strict"]).status).toBe(0);
   });
