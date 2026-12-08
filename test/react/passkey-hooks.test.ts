@@ -123,6 +123,20 @@ describe("usePasskeySignIn", () => {
     expect(hook.result.current.state.status).toBe("signed_in");
   });
 
+  it.each(["SecurityError", "InvalidStateError", "UnknownError"])(
+    "shows %s from the autofill request as an error",
+    async (name) => {
+      const f = await fixture();
+      await withPasskey(f);
+      installFakeWebAuthn(f.authenticator, { refuseConditional: name });
+      const hook = track(f.page(), () => usePasskeySignIn({ autofill: true }));
+      await waitFor(() => expect(hook.result.current.autofill).toBe("ended"));
+      await waitFor(() =>
+        expect(hook.result.current.error).toEqual({ code: "webauthn_failed", name }),
+      );
+    },
+  );
+
   it("shows a closed dialog as webauthn_cancelled and offers autofill again", async () => {
     const f = await fixture();
     await withPasskey(f);
