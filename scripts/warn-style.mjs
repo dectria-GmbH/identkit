@@ -38,6 +38,7 @@ const rawOutput =
 // that command first, and the escaping keeps the path inside its property. Each "##[" in the path
 // is also broken up, as a defence if the runner changes its parsers. Raw output prints all of it
 // unchanged, for local debugging.
+/** @param {unknown} text */
 const escapeProperty = (text) =>
   String(text)
     .replaceAll("%", "%25")
@@ -47,36 +48,60 @@ const escapeProperty = (text) =>
     .replaceAll(",", "%2C")
     .replaceAll("##[", "#%23[");
 
-/** Prints a finding on a commit: fixed text only, titled with the short sha. */
+/**
+ * Prints a finding on a commit: fixed text only, titled with the short sha.
+ * @param {string} sha
+ * @param {number} line
+ * @param {string} message
+ */
 function warnCommit(sha, line, message) {
   if (!rawOutput) console.log(`::warning title=${escapeProperty(sha)}::line ${line}: ${message}`);
   else console.log(`${sha}:${line}: ${message}`);
 }
 
-/** Prints one finding; `message` is fixed text from `findingsOf`. */
+/**
+ * Prints one finding; `message` is fixed text from `findingsOf`.
+ * @param {string} file
+ * @param {number} line
+ * @param {string} message
+ */
 function warn(file, line, message) {
   if (!rawOutput) console.log(`::warning file=${escapeProperty(file)},line=${line}::${message}`);
   else console.log(`${file}:${line}: ${message}`);
 }
 
-/** Prints a note: fixed text as a warning annotation, or `local` in raw output. */
+/**
+ * Prints a note: fixed text as a warning annotation, or `local` in raw output.
+ * @param {string} fixed
+ * @param {string} [local]
+ */
 function note(fixed, local = fixed) {
   console.log(rawOutput ? local : `::warning::${fixed}`);
 }
 
-/** Prints a log line: fixed text, or `local` in raw output. */
+/**
+ * Prints a log line: fixed text, or `local` in raw output.
+ * @param {string} fixed
+ * @param {string} [local]
+ */
 function log(fixed, local = fixed) {
   console.log(rawOutput ? local : fixed);
 }
 
 /** A Node error code or signal name, printed only when it has the expected shape. */
+/** @param {unknown} value */
 const codeName = (value) =>
   typeof value === "string" && /^[A-Z0-9_]+$/.test(value) ? value : "unknown";
 
-/** The findings of one added line. */
+/**
+ * The findings of one added line.
+ * @param {string} file
+ * @param {string} text
+ */
 function findingsOf(file, text) {
+  /** @type {string[]} */
   const found = [];
-  const width = [...text].length;
+  const width = Array.from(text).length;
   const tableRow = file === "README.md" && text.trimStart().startsWith("|");
   if (width > MAX_WIDTH && !tableRow) found.push(`line is ${width} characters, over ${MAX_WIDTH}`);
   const code = (file.startsWith("src/") || file.startsWith("test/")) && width <= MAX_SCAN;
@@ -91,13 +116,16 @@ function findingsOf(file, text) {
 /**
  * The path of a `+++` header: `b/<path>`, or C-quoted as git writes unusual paths. Git adds a tab
  * after a path that contains a space.
+ * @param {string} spec
+ * @returns {string | null}
  */
 function headerPath(spec) {
   if (spec.startsWith("/dev/null")) return null;
   if (!spec.startsWith('"')) return spec.replace(/\t$/, "").slice("b/".length);
+  /** @type {number[]} */
   const bytes = [];
   for (let i = 1; i < spec.length && spec[i] !== '"'; i += 1) {
-    const char = spec[i];
+    const char = spec[i] ?? "";
     if (char !== "\\") {
       bytes.push(...Buffer.from(char, "utf8"));
       continue;
@@ -109,6 +137,7 @@ function headerPath(spec) {
       continue;
     }
     const escaped = spec[i + 1] ?? "";
+    /** @type {Record<string, string>} */
     const named = { n: "\n", t: "\t", a: "\x07", b: "\b", f: "\f", r: "\r", v: "\v" };
     bytes.push(...Buffer.from(named[escaped] ?? escaped, "utf8"));
     i += 1;
@@ -119,9 +148,12 @@ function headerPath(spec) {
 /**
  * Added lines of a zero-context diff, with their file and line number. The hunk header counts
  * say where a hunk ends, so an added line that starts with "++ " is never read as a file header.
+ * @param {string} diff
  */
 function addedLines(diff) {
+  /** @type {{ file: string, line: number, text: string }[]} */
   const lines = [];
+  /** @type {string | null} */
   let file = null;
   let next = 0;
   let oldLeft = 0;
@@ -150,12 +182,16 @@ function addedLines(diff) {
   return lines;
 }
 
-/** The findings of one commit message, as `{ line, message }` with 1-based line numbers. */
+/**
+ * The findings of one commit message, as `{ line, message }` with 1-based line numbers.
+ * @param {string} message
+ */
 function messageFindings(message) {
+  /** @type {{ line: number, message: string }[]} */
   const found = [];
   const lines = message.replace(/\n+$/, "").split("\n");
   lines.forEach((text, index) => {
-    const width = [...text].length;
+    const width = Array.from(text).length;
     if (width > MAX_WIDTH) {
       found.push({ line: index + 1, message: `${width} characters, over ${MAX_WIDTH}` });
     }
@@ -170,6 +206,10 @@ function messageFindings(message) {
  * Runs git and returns its stdout. On a failure it prints a note and returns null: warn mode
  * reports a missing base, it never fails the build. `what` is fixed text; `local` names the
  * range for raw output.
+ * @param {string[]} gitArgs
+ * @param {string} what
+ * @param {string} local
+ * @returns {string | null}
  */
 function runGit(gitArgs, what, local) {
   const git = spawnSync("git", ["-c", "core.quotePath=false", ...gitArgs], {
@@ -180,7 +220,7 @@ function runGit(gitArgs, what, local) {
   const stderr = (git.stderr ?? "").trimEnd();
   if (git.error) {
     note(
-      `${what} skipped: spawn failed: ${codeName(git.error.code)}`,
+      `${what} skipped: spawn failed: ${codeName(/** @type {NodeJS.ErrnoException} */ (git.error).code)}`,
       `${what} skipped: git ${local} failed: ${git.error.message}`,
     );
     return null;
@@ -195,7 +235,11 @@ function runGit(gitArgs, what, local) {
   return git.stdout;
 }
 
-/** Warns about the messages of the commits in base..head; returns the number of findings. */
+/**
+ * Warns about the messages of the commits in base..head; returns the number of findings.
+ * @param {string} base
+ * @param {string} head
+ */
 function checkCommits(base, head) {
   // `-z` ends each commit with NUL, and %x00 splits the short sha from the body: no message
   // text can break the parsing.
@@ -208,9 +252,9 @@ function checkCommits(base, head) {
   const fields = out.split("\0");
   let count = 0;
   for (let i = 0; i + 1 < fields.length; i += 2) {
-    const sha = fields[i].replace(/^\n/, "");
+    const sha = (fields[i] ?? "").replace(/^\n/, "");
     if (!/^[0-9a-f]+$/.test(sha)) continue;
-    for (const { line, message } of messageFindings(fields[i + 1])) {
+    for (const { line, message } of messageFindings(fields[i + 1] ?? "")) {
       warnCommit(sha, line, message);
       count += 1;
     }

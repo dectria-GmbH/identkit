@@ -18,6 +18,8 @@
         "package.json",
         "tsconfig.json",
         "tsconfig.core.json",
+        "tsconfig.scripts.json",
+        "scripts/*.mjs",
         "vitest.config.ts"
       ]
     },

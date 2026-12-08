@@ -16,20 +16,25 @@ const build = await rolldown({
 const { output } = await build.generate({ format: "esm" });
 await build.close();
 const chunks = output.filter((item) => item.type === "chunk");
-if (chunks.length !== 1) throw new Error(`expected one chunk, got ${chunks.length}`);
+const [chunk] = chunks;
+if (chunks.length !== 1 || chunk === undefined) {
+  throw new Error(`expected one chunk, got ${chunks.length}`);
+}
 
 const mf = new Miniflare({
   modulesRoot: root,
-  modules: [
-    { type: "ESModule", path: resolve(root, "smoke-worker.mjs"), contents: chunks[0].code },
-  ],
+  modules: [{ type: "ESModule", path: resolve(root, "smoke-worker.mjs"), contents: chunk.code }],
   compatibilityDate: "2026-07-01",
   compatibilityFlags: [],
 });
 
+/** @typedef {{ ok: boolean, name: string, error?: string }} SmokeResult */
+
 let failed = false;
 try {
-  const results = await (await mf.dispatchFetch("http://smoke/")).json();
+  const response = await mf.dispatchFetch("http://smoke/");
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- JSON from the smoke worker
+  const results = /** @type {SmokeResult[]} */ (await response.json());
   for (const result of results) {
     console.log(
       `${result.ok ? "ok  " : "FAIL"} ${result.name}${result.ok ? "" : `\n${result.error}`}`,

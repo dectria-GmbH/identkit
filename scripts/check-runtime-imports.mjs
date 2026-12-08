@@ -54,16 +54,32 @@ const NODE_GLOBALS = new Set(["Buffer", "process"]);
 const GLOBAL_OBJECTS = new Set(["globalThis", "self", "global", "window"]);
 const LOADER = /^nodeCrypto(?:\$\d+)?$/;
 
+/**
+ * A node of the parser's syntax tree. The shape depends on the node type, so the other keys stay
+ * loose.
+ * @typedef {{ type: string, [key: string]: any }} AstNode
+ */
+
+/** @param {string} id */
 const isBuiltin = (id) => id.startsWith("node:") || builtins.has(id.split("/")[0] ?? "");
+/** @param {string | undefined} id */
 const show = (id) => (id ? relative(root, id) : "?");
+/** @param {string} id */
 const isLoader = (id) => id === resolve(dist, "node-crypto.js");
 
+/** @param {string} id */
 function packageName(id) {
   const parts = id.split(`${sep}node_modules${sep}`).at(-1)?.split(sep) ?? [];
-  return parts[0]?.startsWith("@") ? `${parts[0]}/${parts[1]}` : parts[0];
+  return parts[0]?.startsWith("@") ? `${parts[0]}/${parts[1]}` : (parts[0] ?? "");
 }
 
+/**
+ * @param {string} input
+ * @param {string} label
+ * @param {import("rolldown").Plugin[]} [plugins]
+ */
 async function bundle(input, label, plugins = []) {
+  /** @type {string[]} */
   const findings = [];
   const build = await rolldown({
     input,
@@ -90,7 +106,11 @@ async function bundle(input, label, plugins = []) {
   return { findings, modules };
 }
 
-/** A string the parser knows: a string literal or a template literal without expressions. */
+/**
+ * A string the parser knows: a string literal or a template literal without expressions.
+ * @param {AstNode | undefined} node
+ * @returns {string | undefined}
+ */
 function staticString(node) {
   if (node?.type === "Literal" && typeof node.value === "string") return node.value;
   if (node?.type === "TemplateLiteral" && node.expressions.length === 0) {
@@ -99,7 +119,13 @@ function staticString(node) {
   return undefined;
 }
 
-/** Visits every AST node with its parent and the key under which the parent holds it. */
+/**
+ * Visits every AST node with its parent and the key under which the parent holds it.
+ * @param {AstNode | undefined} node
+ * @param {(node: AstNode, parent: AstNode | null, key: string | null) => void} visit
+ * @param {AstNode | null} [parent]
+ * @param {string | null} [key]
+ */
 function walk(node, visit, parent = null, key = null) {
   if (!node || typeof node.type !== "string") return;
   visit(node, parent, key);
@@ -109,7 +135,11 @@ function walk(node, visit, parent = null, key = null) {
   }
 }
 
-/** True if the identifier names a variable, not a property or key of an object. */
+/**
+ * True if the identifier names a variable, not a property or key of an object.
+ * @param {AstNode | null} parent
+ * @param {string | null} key
+ */
 function isReference(parent, key) {
   if (!parent) return true;
   if (parent.type === "MemberExpression" && key === "property" && !parent.computed) return false;
@@ -123,14 +153,21 @@ function isReference(parent, key) {
   return true;
 }
 
-/** Node globals, computed imports, getBuiltinModule and loader calls in one module. */
+/**
+ * Node globals, computed imports, getBuiltinModule and loader calls in one module.
+ * @param {string} id
+ * @param {string} code
+ * @param {ReadonlySet<string>} allowedLoaderNames
+ */
 function scanModule(id, code, allowedLoaderNames) {
+  /** @type {string[]} */
   const found = [];
   const isOwn = id.startsWith(dist);
   const allowedGlobals = isOwn
     ? new Set(isLoader(id) ? ["process"] : [])
     : (ALLOWED_DEPENDENCY_GLOBALS.get(packageName(id)) ?? new Set());
   walk(parseAst(code), (node, parent, key) => {
+    /** @type {string | undefined} */
     let global;
     if (node.type === "Identifier" && NODE_GLOBALS.has(node.name) && isReference(parent, key)) {
       global = node.name;
@@ -170,7 +207,13 @@ function scanModule(id, code, allowedLoaderNames) {
   return found;
 }
 
+/**
+ * @param {string} label
+ * @param {{ id: string, code: string }[]} modules
+ * @param {ReadonlySet<string>} allowedLoaderNames
+ */
 function scan(label, modules, allowedLoaderNames) {
+  /** @type {string[]} */
   const findings = [];
   let own = 0;
   for (const { id, code } of modules) {
@@ -182,7 +225,10 @@ function scan(label, modules, allowedLoaderNames) {
   return { findings, own };
 }
 
-/** An entry that re-exports everything except the sync exports. */
+/**
+ * An entry that re-exports everything except the sync exports.
+ * @param {string} entry
+ */
 async function strictEntry(entry) {
   const names = Object.keys(await import(pathToFileURL(resolve(root, entry)).href));
   const kept = names.filter((name) => !SYNC_EXPORTS.has(name));
@@ -192,8 +238,8 @@ async function strictEntry(entry) {
     plugins: [
       {
         name: "strict-entry",
-        resolveId: (source) => (source === id ? id : null),
-        load: (source) =>
+        resolveId: (/** @type {string} */ source) => (source === id ? id : null),
+        load: (/** @type {string} */ source) =>
           source === id
             ? `export { ${kept.join(", ")} } from ${JSON.stringify(resolve(root, entry))};`
             : null,
@@ -202,6 +248,7 @@ async function strictEntry(entry) {
   };
 }
 
+/** @type {string[]} */
 const findings = [];
 for (const entry of entries) {
   const full = await bundle(resolve(root, entry), entry);

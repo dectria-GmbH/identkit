@@ -29,6 +29,8 @@ const REQUIRED_FILES = [
 // Protocols that a consumer cannot resolve from the registry. pnpm pack rewrites workspace: and
 // catalog:; link: and file: point to a local path.
 const NON_REGISTRY = /^(workspace|catalog|link|file):/;
+/** @typedef {[major: number, minor: number, patch: number]} Version */
+
 const DEPENDENCY_FIELDS = [
   "dependencies",
   "devDependencies",
@@ -36,17 +38,30 @@ const DEPENDENCY_FIELDS = [
   "optionalDependencies",
 ];
 
+/**
+ * @param {string} flags
+ * @param {string} file
+ * @param {string[]} members
+ */
 const tar = (flags, file, ...members) =>
   execFileSync("tar", [flags, file, ...members], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 
-/** The file targets of an `exports` map, in any nesting of conditions. */
+/**
+ * The file targets of an `exports` map, in any nesting of conditions.
+ * @param {unknown} value
+ * @returns {string[]}
+ */
 function exportTargets(value) {
   if (typeof value === "string") return [value];
   if (value && typeof value === "object") return Object.values(value).flatMap(exportTargets);
   return [];
 }
 
-/** The ranges of the `identkit` dependency in the items of a registry.json text. */
+/**
+ * The ranges of the `identkit` dependency in the items of a registry.json text.
+ * @param {string} registryText
+ * @returns {{ items: number, ranges: string[] }}
+ */
 export function registryRanges(registryText) {
   const prefix = `${NAME}@`;
   const items = JSON.parse(registryText).items;
@@ -59,9 +74,23 @@ export function registryRanges(registryText) {
   return { items: items.length, ranges };
 }
 
-const parse = (text, pattern) => pattern.exec(text)?.slice(1).map(Number);
+/**
+ * @param {string} text
+ * @param {RegExp} pattern
+ * @returns {Version | undefined}
+ */
+const parse = (text, pattern) => {
+  const match = pattern.exec(text);
+  if (!match) return undefined;
+  const [, major, minor, patch] = match;
+  return [Number(major), Number(minor), Number(patch)];
+};
 
-/** True if a caret range `^X.Y.Z` admits the version. Other range forms are not admitted. */
+/**
+ * True if a caret range `^X.Y.Z` admits the version. Other range forms are not admitted.
+ * @param {string} range
+ * @param {string} version
+ */
 function caretAdmits(range, version) {
   const floor = parse(range, /^\^(\d+)\.(\d+)\.(\d+)$/);
   const actual = parse(version, /^(\d+)\.(\d+)\.(\d+)$/);
@@ -71,10 +100,15 @@ function caretAdmits(range, version) {
   return compare(actual, floor) >= 0 && sameLine;
 }
 
+/**
+ * @param {Version} left
+ * @param {Version} right
+ */
 function compare(left, right) {
-  return left.reduce((result, part, index) => result || part - right[index], 0);
+  return left.reduce((result, part, index) => result || part - (right[index] ?? 0), 0);
 }
 
+/** @param {string} file */
 function readTarball(file) {
   const entries = new Set(
     tar("-tzf", file)
@@ -85,12 +119,18 @@ function readTarball(file) {
   return { file, manifest, entries };
 }
 
-/** Problems of the release tarballs, as messages. */
+/**
+ * Problems of the release tarballs, as messages.
+ * @param {ReturnType<typeof readTarball>[]} tarballs
+ * @param {string} [registryText]
+ * @returns {string[]}
+ */
 export function releaseProblems(tarballs, registryText) {
-  if (tarballs.length !== 1) {
+  const tarball = tarballs[0];
+  if (tarballs.length !== 1 || tarball === undefined) {
     return [`expected exactly one tarball, found ${tarballs.length}`];
   }
-  const [{ file, manifest, entries }] = tarballs;
+  const { file, manifest, entries } = tarball;
   const problems = [];
   if (manifest.name !== NAME) problems.push(`${file} holds ${manifest.name}, expected ${NAME}`);
   const label = `${manifest.name}@${manifest.version}`;
