@@ -76,7 +76,8 @@ jobs:
       - name: gates leave the tree clean (warn)
         if: ${{ !cancelled() }}
         run: |
-          changed=$(git status --porcelain --untracked-files=no | sed 's/%/%25/g' | tr '\n' ' ')
+          status=$(git status --porcelain --untracked-files=no) || true
+          changed=$(printf '%s' "$status" | sed 's/%/%25/g' | tr '\n' ' ')
           if [ -n "$changed" ]; then
             echo "::warning title=Gates changed tracked files::A gate rewrote tracked files: $changed"
           fi
@@ -130,7 +131,8 @@ jobs:
       - name: gates leave the tree clean (warn)
         if: ${{ !cancelled() }}
         run: |
-          changed=$(git status --porcelain --untracked-files=no | sed 's/%/%25/g' | tr '\n' ' ')
+          status=$(git status --porcelain --untracked-files=no) || true
+          changed=$(printf '%s' "$status" | sed 's/%/%25/g' | tr '\n' ' ')
           if [ -n "$changed" ]; then
             echo "::warning title=Gates changed tracked files::A gate rewrote tracked files: $changed"
           fi
