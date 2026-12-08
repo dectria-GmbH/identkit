@@ -475,7 +475,7 @@ describe("device session refresh", () => {
       token,
       proof: { challenge: c1.challenge, signature: flippedSignature(signature) },
     });
-    expect(bad.status).toBe("refused");
+    expect(bad).toEqual({ status: "refused", reason: "proof_failed" });
     const c2 = await t.ik.devices.challenge(token);
     if (!c2) throw new Error("no challenge");
     const signature2 = await key.prove(session.id, c2.challenge);
