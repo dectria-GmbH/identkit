@@ -16,8 +16,8 @@ function failSink(audit: RecordingAuditSink, type: string) {
 }
 
 describe("oauth purge", () => {
-  it("deletes expired grants, codes and access tokens and old registration counts", async () => {
-    const { ik, clock, audit, account } = oauthSetup({
+  it("deletes expired grants, codes and tokens, and leaves registration counts", async () => {
+    const { ik, store, clock, audit, account } = oauthSetup({
       oauth: { grantSeconds: 3 * DAY, refreshTokenSeconds: 3600, accessTokenSeconds: 600 },
     });
     const client = await createOAuthTestClient(ik.oauth);
@@ -27,16 +27,15 @@ describe("oauth purge", () => {
     const empty = { clients: 0, grants: 0, codes: 0, accessTokens: 0, registrationWindows: 0 };
     expect(await ik.oauth.purge()).toEqual(empty);
     clock.advanceSeconds(DAY);
-    // The access token and the code expired; the grant lives; the registration was yesterday.
-    expect(await ik.oauth.purge()).toEqual({
-      ...empty,
-      codes: 1,
-      accessTokens: 1,
-      registrationWindows: 1,
-    });
+    // The access token and the code expired; the grant lives.
+    expect(await ik.oauth.purge()).toEqual({ ...empty, codes: 1, accessTokens: 1 });
     expect(await ik.oauth.listGrants(accountId)).toHaveLength(1);
+    // The registration counts in windowCounts; oauth.purge leaves it.
+    expect(await store.windowCounts.get("oauth:registrations")).toMatchObject({ count: 1 });
     clock.advanceSeconds(2 * DAY);
     expect(await ik.oauth.purge()).toEqual({ ...empty, grants: 1 });
+    expect(await ik.sendLimits.purge()).toBeGreaterThanOrEqual(1);
+    expect(await store.windowCounts.get("oauth:registrations")).toBeNull();
     expect(audit.ofType("oauth.grant_ended")).toEqual([
       expect.objectContaining({ accountId, clientId: client.clientId, reason: "expired" }),
     ]);

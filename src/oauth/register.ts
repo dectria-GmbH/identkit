@@ -15,8 +15,10 @@ import { parseRedirectUri } from "./redirect-uris.js";
 
 const GRANT_TYPES = new Set(["authorization_code", "refresh_token"]);
 const MAX_ADDRESS_KEY_LENGTH = 256;
-/** The count key of the deployment; address keys are hex digests, so they never equal it. */
-const DEPLOYMENT_KEY = "deployment";
+/** The counter key of the deployment in `windowCounts`. */
+const DEPLOYMENT_KEY = "oauth:registrations";
+/** The counter key of one address: a keyed digest of the address key, never the key itself. */
+const addressCounterKey = (digest: string) => `oauth:registrations:address:${digest}`;
 
 const invalidMetadata = (description: string) =>
   errorResult(400, "invalid_client_metadata", description);
@@ -137,13 +139,19 @@ export function createRegister(internals: OAuthInternals) {
       addressKey === undefined
         ? null
         : await ctx.hasher.digest("oauth-registration-address", addressKey);
-    const keys = [
+    const windowStart = utcDayStart(now);
+    const reserved = await ctx.store.windowCounts.reserve([
       ...(addressDigest === null
         ? []
-        : [{ key: addressDigest, max: settings.registration.maxPerAddressPerDay }]),
-      { key: DEPLOYMENT_KEY, max: settings.registration.maxPerDay },
-    ];
-    const reserved = await store.reserveRegistration({ keys, windowStart: utcDayStart(now) });
+        : [
+            {
+              key: addressCounterKey(addressDigest),
+              windowStart,
+              max: settings.registration.maxPerAddressPerDay,
+            },
+          ]),
+      { key: DEPLOYMENT_KEY, windowStart, max: settings.registration.maxPerDay },
+    ]);
     if (reserved !== "reserved") {
       const reason = reserved.limitReached === DEPLOYMENT_KEY ? "daily_limit" : "address_limit";
       await ctx.emit({
@@ -155,7 +163,7 @@ export function createRegister(internals: OAuthInternals) {
         429,
         "temporarily_unavailable",
         "Too many client registrations. Try again later.",
-        { "Retry-After": String(secondsUntil(now, addSeconds(utcDayStart(now), 86_400))) },
+        { "Retry-After": String(secondsUntil(now, addSeconds(windowStart, 86_400))) },
       );
     }
 

@@ -4,6 +4,7 @@ import {
   OAuthClientRolledBackError,
   OperationRolledBackError,
 } from "../src/index.js";
+import { tracingStore } from "./helpers.js";
 import { oauthSetup, registration } from "./oauth-helpers.js";
 
 const CLIENT_ID = /^ikc_[A-Za-z0-9_-]{22}$/;
@@ -113,12 +114,31 @@ describe("oauth dynamic client registration", () => {
     expect(result.httpStatus).toBe(400);
     expect(result.body).toEqual({ error, error_description: expect.any(String) });
     // An invalid request reserves no registration.
+    expect(await store.windowCounts.get("oauth:registrations")).toBeNull();
+  });
+
+  it("counts a registration in windowCounts per address and deployment, per UTC day", async () => {
+    const { store, log } = tracingStore();
+    const { ik, clock } = oauthSetup({ store });
+    const address = "198.51.100.7";
     expect(
-      await store.oauth?.reserveRegistration({
-        keys: [{ key: "deployment", max: 1 }],
-        windowStart: new Date("2030-01-01T00:00:00.000Z"),
-      }),
-    ).toBe("reserved");
+      (await ik.oauth.register({ body: registration(), addressKey: address })).httpStatus,
+    ).toBe(201);
+    // windowCounts.reserve or oauth.reserveRegistration: only the first may count.
+    const counted = log.filter((entry) => /\.reserve/.test(entry.call));
+    expect(counted.map((entry) => entry.call)).toEqual(["windowCounts.reserve"]);
+    const keys = counted[0]?.args[0] as { key: string; windowStart: Date; max: number }[];
+    const now = clock.now();
+    const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    expect(keys).toEqual([
+      {
+        key: expect.stringMatching(/^oauth:registrations:address:[0-9a-f]{64}$/),
+        windowStart: day,
+        max: 30,
+      },
+      { key: "oauth:registrations", windowStart: day, max: 1000 },
+    ]);
+    expect(JSON.stringify(keys)).not.toContain(address);
   });
 
   it("refuses a body above maxBodyBytes, counted in UTF-8 bytes", async () => {
