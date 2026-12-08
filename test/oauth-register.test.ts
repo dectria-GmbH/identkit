@@ -117,7 +117,7 @@ describe("oauth dynamic client registration", () => {
     expect(await store.windowCounts.get("oauth:registrations")).toBeNull();
   });
 
-  it("counts a registration in windowCounts per address and deployment, per UTC day", async () => {
+  it("stores registration counters under namespaced, hashed keys", async () => {
     const { store, log } = tracingStore();
     const { ik, clock } = oauthSetup({ store });
     const address = "198.51.100.7";
@@ -139,6 +139,24 @@ describe("oauth dynamic client registration", () => {
       { key: "oauth:registrations", windowStart: day, max: 1000 },
     ]);
     expect(JSON.stringify(keys)).not.toContain(address);
+  });
+
+  it("opens the limit again on the next UTC day; a purge keeps the running window", async () => {
+    const { ik, clock } = oauthSetup({ oauth: { registration: { maxPerAddressPerDay: 2 } } });
+    const register = () => ik.oauth.register({ body: registration(), addressKey: "192.0.2.9" });
+    clock.advanceSeconds(3600);
+    expect((await register()).httpStatus).toBe(201);
+    expect((await register()).httpStatus).toBe(201);
+    const refused = await register();
+    expect(refused.httpStatus).toBe(429);
+    // Until the next UTC midnight.
+    expect(refused.headers["Retry-After"]).toBe(String(86_400 - 3600));
+    clock.advanceSeconds(86_400 - 3600 - 1);
+    await ik.sendLimits.purge();
+    await ik.oauth.purge();
+    expect((await register()).httpStatus).toBe(429);
+    clock.advanceSeconds(2);
+    expect((await register()).httpStatus).toBe(201);
   });
 
   it("refuses a body above maxBodyBytes, counted in UTF-8 bytes", async () => {
