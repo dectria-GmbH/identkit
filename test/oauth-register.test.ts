@@ -147,10 +147,10 @@ describe("oauth dynamic client registration", () => {
     clock.advanceSeconds(3600);
     expect((await register()).httpStatus).toBe(201);
     expect((await register()).httpStatus).toBe(201);
-    const refused = await register();
-    expect(refused.httpStatus).toBe(429);
+    const blocked = await register();
+    expect(blocked.httpStatus).toBe(429);
     // Until the next UTC midnight.
-    expect(refused.headers["Retry-After"]).toBe(String(86_400 - 3600));
+    expect(blocked.headers["Retry-After"]).toBe(String(86_400 - 3600));
     clock.advanceSeconds(86_400 - 3600 - 1);
     await ik.sendLimits.purge();
     await ik.oauth.purge();
