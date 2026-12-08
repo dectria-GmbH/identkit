@@ -69,7 +69,12 @@ export interface OAuthPurgeResult {
   grants: number;
   codes: number;
   accessTokens: number;
-  /** Registration counts of earlier UTC days. */
+  /**
+   * Registration counts of earlier UTC days, in the table of an earlier release. Registrations
+   * count in `windowCounts` now, and `sendLimits.purge` deletes those.
+   *
+   * @deprecated 0 once those rows are gone. Removed in 1.0.
+   */
   registrationWindows: number;
 }
 

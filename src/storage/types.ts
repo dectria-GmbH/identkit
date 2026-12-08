@@ -611,6 +611,11 @@ export interface OAuthPurgeStoreResult {
   grants: OAuthGrantRecord[];
   codes: number;
   accessTokens: number;
+  /**
+   * Rows deleted from the registration counts of `reserveRegistration`.
+   *
+   * @deprecated Counts only rows that an earlier release wrote. Removed in 1.0.
+   */
   registrationWindows: number;
 }
 
@@ -1097,9 +1102,9 @@ export interface IdentkitStore {
     purge(options: { before: Date; limit: number }): Promise<number>;
   };
   /**
-   * Fixed-window counters, one row per key: the send limits and the attempt budget of e-mail
-   * codes. Required since 0.6.0; `createIdentkit` throws `NotConfiguredError("store.windowCounts")`
-   * for a store without it.
+   * Fixed-window counters, one row per key: the send limits, the attempt budget of e-mail codes
+   * and the OAuth registration limit. Required since 0.6.0; `createIdentkit` throws
+   * `NotConfiguredError("store.windowCounts")` for a store without it.
    */
   windowCounts: {
     /**
@@ -1161,6 +1166,9 @@ export interface IdentkitStore {
      * `windowStart`. Stops at the first key whose count is at `max` already and returns it;
      * the keys before it keep their count. No key ever exceeds its `max`, also under
      * concurrent calls.
+     *
+     * @deprecated identkit counts registrations in `windowCounts` and no longer calls this.
+     * Removed in 1.0.
      */
     reserveRegistration(input: {
       keys: readonly { key: string; max: number }[];
