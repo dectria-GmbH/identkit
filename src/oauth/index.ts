@@ -72,7 +72,8 @@ export interface OAuthPurgeResult {
   accessTokens: number;
   /**
    * Ended fixed-window counters: the registration counts of earlier days and the other ended
-   * counters of `windowCounts` (send limits, attempt budgets), at most 10000 per call.
+   * counters of `windowCounts` (send limits, attempt budgets), at most 10000 ended window
+   * counters per call.
    * `sendLimits.purge` deletes the same `windowCounts` rows.
    */
   registrationWindows: number;

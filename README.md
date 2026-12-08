@@ -3177,9 +3177,9 @@ limits. No change in the API, no migration:
    to twice its daily maximum, because the two releases count in different tables. identkit does
    not carry the old counts over.
 3. Purge: `oauth.purge` deletes the old rows in `identkit_oauth_registration_counts` and the
-   ended counters in `identkit_window_counts`, send counters included (at most 10000 per call),
-   and adds both to `registrationWindows`. `sendLimits.purge` deletes the same `windowCounts`
-   rows, so a schedule of either call keeps the table small.
+   ended counters in `identkit_window_counts`, send counters included (at most 10000 ended window
+   counters per call), and adds both to `registrationWindows`. `sendLimits.purge` deletes the
+   same `windowCounts` rows, so a schedule of either call keeps the table small.
 4. Store contract: `oauth.reserveRegistration` is deprecated; identkit no longer calls it. A
    custom store keeps it until 1.0; a new store may implement it as
    `() => Promise.reject(new Error("not used"))`.
