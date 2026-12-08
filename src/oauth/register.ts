@@ -1,13 +1,13 @@
-import { addSeconds, secondsUntil } from "../clock.js";
+import { addSeconds, secondsUntil, windowStartAt } from "../clock.js";
 import { randomId, randomToken } from "../crypto.js";
 import { InvalidArgumentError, NotConfiguredError, OAuthClientRolledBackError } from "../errors.js";
 import { isRecord } from "../records.js";
 import type { OAuthClientAuthMethod, OAuthClientRecord } from "../storage/types.js";
+import { MAX_WINDOW_SECONDS } from "../window-counts.js";
 import {
   endpointResult,
   errorResult,
   sanitizeClientName,
-  utcDayStart,
   type OAuthEndpointResult,
   type OAuthInternals,
 } from "./common.js";
@@ -139,7 +139,8 @@ export function createRegister(internals: OAuthInternals) {
       addressKey === undefined
         ? null
         : await ctx.hasher.digest("oauth-registration-address", addressKey);
-    const windowStart = utcDayStart(now);
+    // One UTC day: windows aligned to the epoch start at UTC midnight.
+    const windowStart = windowStartAt(now, MAX_WINDOW_SECONDS);
     const reserved = await ctx.store.windowCounts.reserve([
       ...(addressDigest === null
         ? []
@@ -163,7 +164,7 @@ export function createRegister(internals: OAuthInternals) {
         429,
         "temporarily_unavailable",
         "Too many client registrations. Try again later.",
-        { "Retry-After": String(secondsUntil(now, addSeconds(windowStart, 86_400))) },
+        { "Retry-After": String(secondsUntil(now, addSeconds(windowStart, MAX_WINDOW_SECONDS))) },
       );
     }
 

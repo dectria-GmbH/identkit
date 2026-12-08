@@ -2,8 +2,9 @@ import { addSeconds } from "./clock.js";
 import type { Context } from "./context.js";
 
 /**
- * The longest fixed window in `windowCounts`: send limits, the attempt budget of e-mail codes and
- * the OAuth registration limit all count in windows of at most one day.
+ * The longest fixed window in `windowCounts`. Every counter there (send limits, the attempt
+ * budget of e-mail codes, the OAuth registration limit) takes its window bound from this
+ * constant: `purgeEndedWindows` deletes rows of every key and relies on it.
  */
 export const MAX_WINDOW_SECONDS = 86_400;
 
