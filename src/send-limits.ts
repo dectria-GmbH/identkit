@@ -5,8 +5,8 @@ import { InvalidArgumentError } from "./errors.js";
 import { isRecord } from "./records.js";
 import type { IdentkitStore } from "./storage/types.js";
 import { boundedLimit } from "./token-parts.js";
+import { MAX_WINDOW_SECONDS, purgeEndedWindows } from "./window-counts.js";
 
-const DAY_SECONDS = 86_400;
 const MAX_SEND_KEY_LENGTH = 256;
 const DEFAULT_PURGE_LIMIT = 1000;
 const MAX_PURGE_LIMIT = 10_000;
@@ -15,7 +15,7 @@ const MAX_PURGE_LIMIT = 10_000;
 const windowLimitSchema = z
   .object({
     max: z.number().int().min(1).max(10_000),
-    windowSeconds: z.number().int().min(60).max(DAY_SECONDS),
+    windowSeconds: z.number().int().min(60).max(MAX_WINDOW_SECONDS),
   })
   .strict();
 
@@ -290,9 +290,7 @@ export function createSendLimits(
         throw new InvalidArgumentError("purge options must be an object");
       }
       const limit = boundedLimit(options?.limit, DEFAULT_PURGE_LIMIT, MAX_PURGE_LIMIT);
-      // Windows last at most one day, so a running window never started this long ago.
-      const before = addSeconds(ctx.clock.now(), -DAY_SECONDS);
-      return counts.purge({ before, limit });
+      return purgeEndedWindows(ctx, limit);
     },
   };
 

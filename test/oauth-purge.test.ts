@@ -16,7 +16,7 @@ function failSink(audit: RecordingAuditSink, type: string) {
 }
 
 describe("oauth purge", () => {
-  it("deletes expired grants, codes and tokens, and leaves registration counts", async () => {
+  it("deletes expired grants, codes, tokens and ended counters, never a running one", async () => {
     const { ik, store, clock, audit, account } = oauthSetup({
       oauth: { grantSeconds: 3 * DAY, refreshTokenSeconds: 3600, accessTokenSeconds: 600 },
     });
@@ -30,12 +30,16 @@ describe("oauth purge", () => {
     // The access token and the code expired; the grant lives.
     expect(await ik.oauth.purge()).toEqual({ ...empty, codes: 1, accessTokens: 1 });
     expect(await ik.oauth.listGrants(accountId)).toHaveLength(1);
-    // The registration counts in windowCounts; oauth.purge leaves it.
+    // The registration window started one day ago, not more: it stays.
     expect(await store.windowCounts.get("oauth:registrations")).toMatchObject({ count: 1 });
     clock.advanceSeconds(2 * DAY);
-    expect(await ik.oauth.purge()).toEqual({ ...empty, grants: 1 });
-    expect(await ik.sendLimits.purge()).toBeGreaterThanOrEqual(1);
+    // A send counter in its window, as a mail host writes it.
+    const sendKey = "mail:client:running";
+    await store.windowCounts.reserve([{ key: sendKey, windowStart: clock.now(), max: 5 }]);
+    // Without any sendLimits.purge, oauth.purge deletes the ended registration counter.
+    expect(await ik.oauth.purge()).toEqual({ ...empty, grants: 1, registrationWindows: 1 });
     expect(await store.windowCounts.get("oauth:registrations")).toBeNull();
+    expect(await store.windowCounts.get(sendKey)).toMatchObject({ count: 1 });
     expect(audit.ofType("oauth.grant_ended")).toEqual([
       expect.objectContaining({ accountId, clientId: client.clientId, reason: "expired" }),
     ]);
