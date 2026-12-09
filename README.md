@@ -3119,7 +3119,8 @@ identkit leaves these to the consumer:
   expects the isolation level READ COMMITTED, the PostgreSQL default. Under REPEATABLE READ or
   SERIALIZABLE, the `lastUsedAt` write of `apiTokens.verify` treats a serialization failure or a
   deadlock (SQLSTATE 40001 or 40P01) as a lost race: no write, no event, and `verify` still
-  returns `valid`.
+  returns `valid`. `challenges.consumeByDigest` runs once more after such a failure and answers
+  null after a second one, so the ceremony fails and the challenge stays until it expires.
 
 - Pass the client IP or its IPv6 /64 as `clientKey` to `emailSignIn.requestCode` and
   `requestLink` (see "Send limits"). identkit then limits sign-in mails per client and per
@@ -3230,8 +3231,8 @@ removed them with their own job. No migration: the index on `expires_at` exists 
 5. PostgreSQL store: under a `REPEATABLE READ` or `SERIALIZABLE` default,
    `challenges.consumeByDigest` runs once more after a serialization failure or deadlock (SQLSTATE
    40001 or 40P01) instead of throwing. It answers null if a concurrent call deleted the row, else
-   it returns the row. After a second such failure it answers null, and the challenge stays until
-   it expires.
+   it returns the row. After a second such failure it answers null; the challenge stays, and a
+   later call can consume it until it expires.
 
 ## Upgrade to 0.9.0
 
