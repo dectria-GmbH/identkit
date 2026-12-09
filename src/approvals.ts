@@ -469,11 +469,15 @@ export function createApprovals(
     });
     if (!verified) return failed("assertion", input.payloadHash, session.accountId, level);
 
-    // The proof is valid as of `verifiedAt`: the passkey is checked again at that moment, so a
-    // revocation that raced with the ceremony yields no proof.
+    // The proof is valid as of `verifiedAt`: the passkey and the session are checked again at
+    // that moment, so a removal of the passkey or a revocation of the session that raced with the
+    // ceremony yields no proof.
     const verifiedAt = clock.now();
     if (!(await core.isStillCurrent(verified.credential))) {
       return failed("credential_revoked", input.payloadHash, session.accountId, level);
+    }
+    if (!(await internals.loadById(session.id, "complete"))) {
+      return failed("session_gone", input.payloadHash, session.accountId, level);
     }
     const origin = readClientField(input.response.response.clientDataJSON, "origin") ?? "";
     const evidence: ApprovalProof = {

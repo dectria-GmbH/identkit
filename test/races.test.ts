@@ -186,6 +186,26 @@ describe("races with a concurrent revocation", () => {
     });
   });
 
+  it("approval: a session revocation during the ceremony yields no proof", async () => {
+    const { inner, store, hooks } = hookedStore();
+    const t = setup({ store });
+    const user = await t.userWithPasskey("person@example.org");
+    const payloadHash = hashPayload("release 1");
+    const start = await t.ik.approvals.start({ sessionToken: user.token, payloadHash });
+    if (start.status !== "ok" || start.level !== "signature") throw new Error("denied");
+    const response = t.authenticator.assert(start.options);
+    hooks.afterCounterUpdate = async () => {
+      await inner.sessions.revoke(user.session.id, t.clock.now(), "test");
+    };
+    expect(
+      await t.ik.approvals.verify({ sessionToken: user.token, payloadHash, response }),
+    ).toEqual({
+      status: "failed",
+      reason: "invalid",
+    });
+    expect(t.audit.ofType("approval.verified")).toHaveLength(0);
+  });
+
   it("e-mail sign-in: a first passkey registered meanwhile makes the second factor due", async () => {
     const { inner, store, hooks } = hookedStore();
     const t = setup({

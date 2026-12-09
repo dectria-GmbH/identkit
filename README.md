@@ -3197,6 +3197,13 @@ limits. No change in the API, no migration:
    `() => Promise.reject(new Error("not used"))`.
 5. 1.0 removes `oauth.reserveRegistration` and drops `identkit_oauth_registration_counts`.
 
+0.10.0 checks the account status and the session again in more places. Some calls that
+succeeded before now refuse. A custom store needs no change.
+
+1. `approvals.verify` with a passkey signature checks the session again after the assertion, as
+   the code confirmation does. A session that ended during the ceremony yields `failed`
+   (`invalid`), and `approval.failed` records the reason `session_gone`.
+
 ## Upgrade to 0.9.0
 
 0.9.0 adds the entries `identkit/web` (Fetch handler), `identkit/web/contract` and
