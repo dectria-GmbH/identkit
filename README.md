@@ -897,9 +897,9 @@ Secret storage and rotation:
   for every account with a TOTP factor; it opens with the old key and seals with the active one
   in the `v2` form (compare-and-set). `reseal` moves only the active factor. A pending enrolment
   that was never confirmed keeps its old value; after `totp.enrolmentTtlSeconds` it can no longer
-  be confirmed, but its row stays until it is purged. Purge abandoned pending enrolments with
-  `totp.purge`, then, when no stored value starts with `v1.<oldKeyId>.` or `v2.<oldKeyId>.`,
-  drop the old key.
+  be confirmed, but identkit does not delete its row. Delete abandoned pending enrolments with
+  your scheduled job (see "Storage"), then, when no stored value starts with `v1.<oldKeyId>.` or
+  `v2.<oldKeyId>.`, drop the old key.
   identkit does not run this job for you.
 - The plaintext secret leaves identkit only in the result of `startEnrolment`. It is not in
   any later result, error, audit event or log (identkit writes no logs); a test scans every
