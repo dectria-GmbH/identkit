@@ -13,6 +13,7 @@ import {
   createRecordingAuditSink,
   createRecordingMailSender,
   createTestSealer,
+  type TestSealer,
 } from "../src/testing/index.js";
 import { emailFirstPolicy, testConfig } from "./helpers.js";
 
@@ -32,6 +33,7 @@ export interface OAuthSetupOptions {
   oauth?: Partial<OAuthOptions>;
   store?: IdentkitStore;
   hasher?: SecretHasher;
+  sealer?: TestSealer;
   apiTokens?: { prefix: string; allowedScopes: string[] };
 }
 
@@ -41,7 +43,7 @@ export function oauthSetup(options: OAuthSetupOptions = {}) {
   const clock = createFakeClock();
   const audit = createRecordingAuditSink();
   const hasher = options.hasher ?? createHmacHasher(new Uint8Array(randomBytes(32)));
-  const sealer = createTestSealer();
+  const sealer = options.sealer ?? createTestSealer();
   const ik = createIdentkit({
     config: testConfig,
     policy: emailFirstPolicy,

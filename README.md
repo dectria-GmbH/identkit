@@ -1780,9 +1780,14 @@ Rules:
   `127.0.0.1` do not match each other. `code_challenge_method` must be `S256`. `resource`
   (RFC 8707) must be one of `resources`; without it the grant is for the first. The request's
   `scope` only marks opt-in scopes as requested (`requestedOptInScopes`); the consent decides.
-  `approve` and `deny` redirect with `iss` (RFC 9207) and the `state` that was sent.
-- The consent ticket is sealed with the sealer (context `identkit/oauth/consent/v1`) and bound to
-  the account. It is the form's CSRF token too: an attacker can get one only for an own account.
+  `approve` and `deny` redirect with `iss` (RFC 9207) and the `state` that was sent. A `state`
+  over 1024 characters or with a control character is `invalid_request`. A request whose consent
+  ticket would be over 8192 characters (many long opt-in scopes and a long redirect URI) is
+  `invalid_request` at `begin`, so the person never approves a ticket that cannot open.
+- The consent ticket is sealed with the sealer (context `identkit/oauth/consent/v1`, a NUL and
+  the issuer) and bound to the account. A ticket of a server with another issuer does not open,
+  also with the same sealer keys. It is the form's CSRF token too: an attacker can get one only
+  for an own account.
   It is not single use; a second approve issues another code for the same client, which equals
   a second click. Tickets sealed with a key you remove from the sealer's `keys` fail as
   `invalid_ticket`, so remove an old key no earlier than `consentSeconds` after the switch.
@@ -3208,6 +3213,13 @@ limits. No change in the API, no migration:
    before the switch kept its refresh chain (up to `refresh.maxChainSeconds`). Such a device now
    keeps its session until the fixed end, then signs in again and calls `create` with a key. A
    `switch` over `RefreshDeviceSessionRefusal` needs the new case.
+2. The OAuth consent ticket is bound to the issuer. Tickets that 0.9.0 sealed do not open after
+   the upgrade: a consent page open during the deployment answers `invalid_ticket`, and the
+   client starts again. Deploy at low traffic, as for a sealer key change.
+3. OAuth `authorize.begin` answers `invalid_request` for a `state` with a control character
+   (U+0000 to U+001F, U+007F to U+009F), and for a request whose consent ticket would be over
+   8192 characters. Before, `begin` returned such a ticket and `approve` refused it as
+   `invalid_ticket`.
 
 ## Upgrade to 0.9.0
 
