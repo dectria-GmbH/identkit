@@ -52,6 +52,16 @@ function oauthStore() {
 
 const tag = () => randomBytes(6).toString("hex");
 
+/** A Kysely instance whose sessions default to REPEATABLE READ, as a role setting can do. */
+function repeatableReadDb(): Kysely<IdentkitDatabase> {
+  if (!url) throw new Error("no DATABASE_URL");
+  const pool = new pg.Pool({ connectionString: url, max: 4, options: `-c search_path=${schema}` });
+  pool.on("connect", (client) => {
+    void client.query("SET default_transaction_isolation = 'repeatable read'");
+  });
+  return new Kysely<IdentkitDatabase>({ dialect: new PostgresDialect({ pool }) });
+}
+
 /** A connection outside the store's pool, with explicit BEGIN and COMMIT. */
 async function connection(): Promise<pg.Client> {
   if (!url) throw new Error("no DATABASE_URL");
@@ -900,17 +910,7 @@ describe.skipIf(!url)("postgresql", () => {
     expect(await revoking).toBe(1);
   });
   it("oidc links: exclusive inserts keep one link per account under a REPEATABLE READ default", async () => {
-    if (!url) throw new Error("no DATABASE_URL");
-    // A pool whose sessions default to REPEATABLE READ, as a role or database setting can do.
-    const pool = new pg.Pool({
-      connectionString: url,
-      max: 4,
-      options: `-c search_path=${schema}`,
-    });
-    pool.on("connect", (client) => {
-      void client.query("SET default_transaction_isolation = 'repeatable read'");
-    });
-    const rr = new Kysely<IdentkitDatabase>({ dialect: new PostgresDialect({ pool }) });
+    const rr = repeatableReadDb();
     try {
       const shown = await sql<{
         default_transaction_isolation: string;
@@ -958,6 +958,61 @@ describe.skipIf(!url)("postgresql", () => {
       const results = await Promise.all(inserts);
       expect(results.toSorted()).toEqual(["account_has_link", "inserted"]);
       expect(await links.listByAccount(accountId)).toHaveLength(1);
+    } finally {
+      await rr.destroy();
+    }
+  });
+
+  it("challenges: a purge and a consume of one row both settle under a REPEATABLE READ default", async () => {
+    const rr = repeatableReadDb();
+    try {
+      const shown = await sql<{
+        default_transaction_isolation: string;
+      }>`SHOW default_transaction_isolation`.execute(rr);
+      expect(shown.rows[0]?.default_transaction_isolation).toBe("repeatable read");
+      const challenges = createPostgresStore(rr).challenges;
+      const purge = challenges.purge?.bind(challenges);
+      if (!purge) throw new Error("store has no challenges.purge");
+      // Older than every other case's rows, so the purge below counts only this one.
+      const expiresAt = new Date("2000-01-01T00:00:00.000Z");
+      const digest = `pg-rr-chal-${tag()}`;
+      await challenges.insert({
+        id: `pg-rr-cid-${tag()}`,
+        challengeDigest: digest,
+        purpose: "sign_in",
+        accountId: null,
+        sessionId: null,
+        enrollmentTokenDigest: null,
+        payloadHash: null,
+        nonce: null,
+        createdAt: expiresAt,
+        expiresAt,
+      });
+
+      // Hold the row lock, so both statements take their snapshot before either deletes.
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      let lockTaken!: () => void;
+      const locked = new Promise<void>((resolve) => (lockTaken = resolve));
+      const holder = rr.transaction().execute(async (trx) => {
+        await trx
+          .selectFrom("identkit_challenges")
+          .select("id")
+          .where("challenge_digest", "=", digest)
+          .forUpdate()
+          .executeTakeFirst();
+        lockTaken();
+        await released;
+      });
+      await locked;
+      const purging = purge({ before: new Date(expiresAt.getTime() + 1000), limit: 10 });
+      const consuming = challenges.consumeByDigest(digest, "sign_in");
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      release();
+      await holder;
+      const [purged, consumed] = await Promise.all([purging, consuming]);
+      expect(purged + (consumed === null ? 0 : 1)).toBe(1);
+      expect(await challenges.consumeByDigest(digest, "sign_in")).toBeNull();
     } finally {
       await rr.destroy();
     }

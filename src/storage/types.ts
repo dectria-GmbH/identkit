@@ -769,6 +769,14 @@ export interface IdentkitStore {
      * of another purpose stays, so one ceremony cannot destroy another one's challenge.
      */
     consumeByDigest(digest: string, purpose: ChallengePurpose): Promise<ChallengeRecord | null>;
+    /**
+     * Deletes at most `limit` challenges of any purpose whose `expiresAt` is before `before`.
+     * Returns how many it deleted. A purge that races with `consumeByDigest` of the same
+     * challenge throws in neither call, and exactly one of them removes the row. Optional, so a store written for an earlier release still
+     * fits the type; `passkeys.purge` throws `NotConfiguredError("store.challenges.purge")` for
+     * a store without it. The built-in stores implement it.
+     */
+    purge?(options: { before: Date; limit: number }): Promise<number>;
   };
   totp: {
     insert(factor: TotpFactorRecord): Promise<void>;

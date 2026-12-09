@@ -1212,13 +1212,40 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
           .execute();
       },
       async consumeByDigest(digest, purpose) {
-        const r = await db
-          .deleteFrom("identkit_challenges")
-          .where("challenge_digest", "=", digest)
-          .where("purpose", "=", purpose)
-          .returningAll()
-          .executeTakeFirst();
-        return r ? toChallenge(r) : null;
+        try {
+          const r = await db
+            .deleteFrom("identkit_challenges")
+            .where("challenge_digest", "=", digest)
+            .where("purpose", "=", purpose)
+            .returningAll()
+            .executeTakeFirst();
+          return r ? toChallenge(r) : null;
+        } catch (error) {
+          // Under a REPEATABLE READ default, a concurrent consume or purge deleted the row.
+          if (isLostRace(error)) return null;
+          throw error;
+        }
+      },
+      async purge({ before, limit }) {
+        // Bounded: the ids first, then one DELETE that checks the rule again. READ COMMITTED,
+        // so a row that a concurrent consume deleted is skipped, also under another default.
+        const result = await db
+          .transaction()
+          .setIsolationLevel("read committed")
+          .execute((trx) =>
+            trx
+              .deleteFrom("identkit_challenges")
+              .where("id", "in", (eb) =>
+                eb
+                  .selectFrom("identkit_challenges")
+                  .select("id")
+                  .where("expires_at", "<", before)
+                  .limit(limit),
+              )
+              .where("expires_at", "<", before)
+              .executeTakeFirst(),
+          );
+        return Number(result.numDeletedRows);
       },
     },
 
