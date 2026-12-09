@@ -109,7 +109,12 @@ export const jwtOptionsSchema = z
   .object({
     /** The `iss` claim: 1 to 256 visible ASCII characters, for example `https://example.com`. */
     issuer: z.string().regex(VISIBLE, "issuer must be 1 to 256 visible ASCII characters"),
-    /** Holds the signing keys. See `createWebCryptoJwtSigner`. */
+    /**
+     * Holds the signing keys. See `createWebCryptoJwtSigner`. `issue` and `sign` throw if
+     * `publicKeys()` does not list the active `kid` once, with its `alg`, as a public key that
+     * imports. They do not check that the listed key belongs to the private key: a signer that
+     * lists a wrong public key for the active `kid` still issues tokens that no `verify` accepts.
+     */
     signer: z.custom<JwtSigner>(
       (value: unknown) =>
         isRecord(value) &&
@@ -515,7 +520,8 @@ export function createJwt(
     if (typeof kid !== "string" || !KEY_ID.test(kid) || (alg !== "EdDSA" && alg !== "ES256")) {
       throw new InvalidArgumentError("jwt: signer.activeKey() returned an invalid kid or alg");
     }
-    // A token that `verify` and the JWKS cannot check is never signed.
+    // The active key must be published. This checks the listing only, not that the listed key
+    // belongs to the private key that signs.
     const published = await verificationKey(kid);
     if (published?.alg !== alg) {
       throw new Error(`jwt: signer.publicKeys() does not publish the active key "${kid}" (${alg})`);

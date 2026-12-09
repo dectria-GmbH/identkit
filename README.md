@@ -2119,19 +2119,21 @@ Make a key with OpenSSL: `openssl genpkey -algorithm ed25519` (EdDSA) or
 `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256` (ES256). Keep it in your secret
 store, never in the repository.
 
-To keep keys in an external key service, implement `JwtSigner`: `activeKey()` returns the `kid`
-and `alg` that sign, `sign(kid, data)` returns the 64-byte JWS signature (for ES256 `r || s`, not
-DER), `publicKeys()` returns the public JWKs. identkit publishes only the public members of what
+To keep keys in an external key service, implement `JwtSigner`: `activeKey()` returns the `kid` and
+`alg` that sign, `sign(kid, data)` returns the 64-byte JWS signature (for ES256 `r || s`, not DER),
+`publicKeys()` returns the public JWKs. identkit publishes only the public members of what
 `publicKeys()` returns. identkit calls `publicKeys()` on every `issue`, `sign`, `verify` and
 `jwks()`, so it must be cheap: cache the list in your implementation, do not call the key service
 each time. `createWebCryptoJwtSigner` builds its list once. `issue` and `sign` throw, and sign
 nothing, if `publicKeys()` does not list the active key exactly once as a valid public key of its
-`alg`: such a token would fail every `verify`. `jwks()` leaves out a key without a valid `kid` or
-`alg`, a key that is not a public key of its `alg` (for example an `x` that is not 32 bytes or not
-canonical base64url), a key that does not import (for example a P-256 point off the curve), and
-every entry of a `kid` that is listed more than once. It passes an error for each to the option
-`onKeyError` and serves the other keys. `verify` refuses these keys
-as `unknown_key` too, so the JWKS never lists a key that identkit itself does not accept.
+`alg`: such a token would fail every `verify`. This checks the listing, not the key material: a
+signer that lists a wrong public key for the active `kid` still issues tokens that no `verify`
+accepts. `jwks()` leaves out a key without a valid `kid` or `alg`, a key that is not a public key of
+its `alg` (for example an `x` that is not 32 bytes or not canonical base64url), a key that does not
+import (for example a P-256 point off the curve), and every entry of a `kid` that is listed more
+than once. It passes an error for each to the option `onKeyError` and serves the other keys. Set
+`onKeyError` in production: without it, a left-out key is silent. `verify` refuses these keys as
+`unknown_key` too, so the JWKS never lists a key that identkit itself does not accept.
 
 ### Key rotation
 
@@ -3236,10 +3238,12 @@ limits. No change in the API, no migration:
    `invalid_ticket`.
 4. `jwt.issue` and `jwt.sign` throw if `signer.publicKeys()` does not list the active key exactly
    once as a valid public key of its `alg`. Before, they returned a token that every `verify`
-   refused. An external `JwtSigner` must publish its active key.
+   refused. An external `JwtSigner` must publish its active key. The check covers the listing
+   only: a wrong public key under the active `kid` still gives tokens that no `verify` accepts.
 5. `jwt.jwks()` no longer throws for a malformed or twice listed key. It leaves the key out and
    serves the others; the new option `onKeyError` receives an error for each. Before, one bad key
-   made every `jwks()` call throw.
+   made every `jwks()` call throw. Set `onKeyError` in production, so that a left-out key is
+   logged.
 
 ## Upgrade to 0.9.0
 
