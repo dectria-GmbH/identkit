@@ -33,6 +33,50 @@ describe("google address authority", () => {
     expect(result.account.id).toBe(existing.account.id);
   });
 
+  it("rule: hd compares with the address domain without regard to case", async () => {
+    const t = await oidcSetup();
+    const existing = await t.ik.accounts.create({ email: "bob@corp.example" });
+    if (existing.status !== "created") throw new Error(existing.status);
+    const result = await t.signInWith(
+      "google",
+      google("bob@corp.example", "g-11", { hd: "CORP.EXAMPLE" }),
+    );
+    if (result.status !== "signed_in") throw new Error(result.status);
+    expect(result.account.id).toBe(existing.account.id);
+  });
+
+  it("rule: hd of a parent or a sub domain of the address does not bind", async () => {
+    const t = await oidcSetup();
+    expect(
+      await t.signInWith("google", google("bob@corp.example", "g-12", { hd: "example" })),
+    ).toEqual({ status: "refused", reason: "unhosted_address" });
+    expect(
+      await t.signInWith("google", google("bob@sub.corp.example", "g-13", { hd: "corp.example" })),
+    ).toEqual({ status: "refused", reason: "unhosted_address" });
+    expect(
+      await t.signInWith("google", google("bob@corp.example", "g-14", { hd: "sub.corp.example" })),
+    ).toEqual({ status: "refused", reason: "unhosted_address" });
+  });
+
+  it("rule: a gmail.com domain with a trailing dot is not a hosted address", async () => {
+    const t = await oidcSetup();
+    expect(await t.signInWith("google", google("bob@gmail.com.", "g-15"))).toEqual({
+      status: "refused",
+      reason: "unhosted_address",
+    });
+  });
+
+  it("rule: a token without an email claim does not bind, also with hd", async () => {
+    const t = await oidcSetup();
+    expect(
+      await t.signInWith("google", {
+        sub: "g-16",
+        email_verified: true,
+        hd: "corp.example",
+      }),
+    ).toEqual({ status: "refused", reason: "unverified_address" });
+  });
+
   it("rule: a verified address without hd outside gmail.com does not bind", async () => {
     const t = await oidcSetup();
     const existing = await t.ik.accounts.create({ email: "bob@corp.example" });

@@ -474,8 +474,11 @@ export interface GoogleProviderOptions extends CommonOptions {
 /**
  * True if Google hosts the address and so is authoritative for it: a `@gmail.com` address, or a
  * Google Workspace account (`hd` claim) of the address's own domain. Google's guide
- * (https://developers.google.com/identity/gsi/web/guides/verify-google-id-token): "When `email`
- * does not contain a `@gmail.com` suffix and `hd` is absent, Google is not authoritative".
+ * (https://developers.google.com/identity/gsi/web/guides/verify-google-id-token): "`email_verified`
+ * is true and `hd` is set, this is a Google Workspace account", and "When `email` does not contain
+ * a `@gmail.com` suffix and `hd` is absent, Google is not authoritative". identkit is stricter:
+ * `hd` must equal the address's domain, so a Workspace account binds only addresses of its own
+ * domain; a user on a secondary domain is refused if Google reports another domain in `hd`.
  * `googlemail.com` does not count: Google does not name it there.
  */
 function googleHostsAddress(email: string, hd: unknown): boolean {
