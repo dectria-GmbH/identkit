@@ -887,17 +887,19 @@ Secret storage and rotation:
   many seals that anonymous sign-in starts trigger do not count against the keys of the stored
   TOTP secrets. NIST SP 800-38D (section 8.3) limits a key with random IVs to 2^32 encryptions.
   The OIDC transaction context and the consent ticket context still have one key each per key
-  id, and anonymous callers drive their seals; a key rotation resets that budget. The sealed form is `v2.<keyId>.<iv>.<ciphertext>.<tag>`; key id and context are authenticated. A
-  wrong key, a changed value or another context rejects with `SealedSecretError`, which carries
-  no data. A TOTP check that cannot open the secret fails closed and throws.
+  id, and anonymous callers drive their seals; a key rotation resets that budget. The sealed
+  form is `v2.<keyId>.<iv>.<ciphertext>.<tag>`; key id and context are authenticated. A wrong
+  key, a changed value or another context rejects with `SealedSecretError`, which carries no
+  data. A TOTP check that cannot open the secret fails closed and throws.
 - Values in the form `v1.<keyId>.` (identkit before 0.10.0, the configured key directly) still
   open. `totp.reseal(accountId)` seals such a secret again in the `v2` form.
 - Rotation: add the new key and make it active, keeping the old one. Call `totp.reseal(accountId)`
   for every account with a TOTP factor; it opens with the old key and seals with the active one
   in the `v2` form (compare-and-set). `reseal` moves only the active factor. A pending enrolment
   that was never confirmed keeps its old value; after `totp.enrolmentTtlSeconds` it can no longer
-  be confirmed, but its row stays until it is purged. Purge abandoned pending enrolments, then,
-  when no stored value starts with `v1.<oldKeyId>.` or `v2.<oldKeyId>.`, drop the old key.
+  be confirmed, but its row stays until it is purged. Purge abandoned pending enrolments with
+  `totp.purge`, then, when no stored value starts with `v1.<oldKeyId>.` or `v2.<oldKeyId>.`,
+  drop the old key.
   identkit does not run this job for you.
 - The plaintext secret leaves identkit only in the result of `startEnrolment`. It is not in
   any later result, error, audit event or log (identkit writes no logs); a test scans every
