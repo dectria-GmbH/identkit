@@ -811,15 +811,23 @@ describe("jwt: keys", () => {
     });
   });
 
-  it("jwks leaves out a malformed key and both entries of a twice listed kid, and reports them", async () => {
+  it("jwks leaves out a key that verify refuses and both entries of a twice listed kid, and reports them", async () => {
     const inner = signerA();
     const twice = keyPair("EdDSA").publicJwk;
+    // Valid base64url coordinates of 32 bytes, but not a point on P-256.
+    const offCurve = {
+      x: Buffer.alloc(32, 1).toString("base64url"),
+      y: Buffer.alloc(32, 2).toString("base64url"),
+    };
     const listed = [
       ...(await inner.publicKeys()),
       { kty: "OKP", crv: "Ed25519", x: "AAAA", kid: "b", alg: "EdDSA", use: "sig" },
       { kty: "OKP", crv: "Ed25519", x: twice.x, kid: "c", alg: "EdDSA", use: "sig" },
       { kty: "OKP", crv: "Ed25519", x: twice.x, kid: "c", alg: "EdDSA", use: "sig" },
       { kty: "OKP", crv: "Ed25519", x: twice.x, alg: "EdDSA" },
+      { kty: "EC", crv: "P-256", ...offCurve, kid: "e", alg: "ES256", use: "sig" },
+      { kty: "OKP", crv: "Ed25519", x: twice.x, kid: "d", alg: "RS256", use: "sig" },
+      { kty: "OKP", crv: "Ed25519", x: twice.x, kid: "d", alg: "EdDSA", use: "sig" },
     ] as PublicJwk[];
     const signer: JwtSigner = {
       activeKey: () => inner.activeKey(),
@@ -836,8 +844,17 @@ describe("jwt: keys", () => {
       expect.stringContaining('"b"'),
       expect.stringContaining('"c" twice'),
       expect.stringContaining("without a valid kid or alg"),
+      expect.stringContaining('"e"'),
+      expect.stringContaining('"d" twice'),
     ]);
     expect(JSON.stringify(reported.map(String))).not.toContain(twice.x);
+    expect(JSON.stringify(reported.map(String))).not.toContain(offCurve.x);
+    expect(
+      await t.ik.jwt.verify(
+        `${b64({ alg: "ES256", typ: "JWT", kid: "e" })}.${b64({})}.${Buffer.alloc(64).toString("base64url")}`,
+        { audience: "sync" },
+      ),
+    ).toEqual({ status: "refused", reason: "unknown_key" });
 
     const throwing = jwtSetup({
       ...baseJwt(signer),

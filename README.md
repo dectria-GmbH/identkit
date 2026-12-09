@@ -2128,8 +2128,9 @@ each time. `createWebCryptoJwtSigner` builds its list once. `issue` and `sign` t
 nothing, if `publicKeys()` does not list the active key exactly once as a valid public key of its
 `alg`: such a token would fail every `verify`. `jwks()` leaves out a key without a valid `kid` or
 `alg`, a key that is not a public key of its `alg` (for example an `x` that is not 32 bytes or not
-canonical base64url), and every entry of a `kid` that is listed more than once. It passes an
-error for each to the option `onKeyError` and serves the other keys. `verify` refuses these keys
+canonical base64url), a key that does not import (for example a P-256 point off the curve), and
+every entry of a `kid` that is listed more than once. It passes an error for each to the option
+`onKeyError` and serves the other keys. `verify` refuses these keys
 as `unknown_key` too, so the JWKS never lists a key that identkit itself does not accept.
 
 ### Key rotation
