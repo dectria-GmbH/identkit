@@ -961,7 +961,7 @@ One account per person:
   for the vendor to report success again.
 - A success links no person if the account is no longer active (disabled or deleted after
   `start`) or the person key is blank: the verification ends as `failed` with the reason
-  `account_not_active` or `invalid_person_key`. identkit cannot detect a key that is the same for
+  `account_disabled`, `no_account` or `invalid_person_key`. identkit cannot detect a key that is the same for
   every person; derive it from the person in your adapter.
 
 ## Sign-in links
@@ -3230,8 +3230,8 @@ succeeded before now refuse. A custom store needs no change.
    work after a re-enable: issue a new one. `AllSessionsRevokedHookError` gains the field
    `enrollmentRevocationError`.
 3. Identity verification: a vendor success for an account that is no longer active, or with a
-   blank `personKey`, ends as `failed` (reason `account_not_active` or `invalid_person_key`) and
-   links no person.
+   blank `personKey`, ends as `failed` (reason `account_disabled`, `no_account` or
+   `invalid_person_key`) and links no person.
 4. `apiTokens.create` and `apiTokens.import` read the account status again after the insert. If
    a parallel `accounts.disable` ran, they delete the new token and return `account_disabled`.
 5. `oidc.importLink` returns `account_disabled` for an account that is not active, also for a

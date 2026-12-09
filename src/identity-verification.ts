@@ -127,7 +127,8 @@ export function createIdentityVerification(ctx: Context): IdentityVerification {
       return "invalid_person_key";
     }
     const account = await store.accounts.findById(record.accountId);
-    return account?.status === "active" ? null : "account_not_active";
+    if (!account) return "no_account";
+    return account.status === "active" ? null : "account_disabled";
   }
 
   /** Links the person and moves a `processing` verification to its final state. */

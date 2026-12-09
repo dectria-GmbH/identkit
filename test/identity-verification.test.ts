@@ -95,12 +95,12 @@ describe("identity verification", () => {
     await t.ik.accounts.disable(user.account.id);
     expect(await t.ik.identityVerification.refresh(verificationId)).toMatchObject({
       status: "failed",
-      failureReason: "account_not_active",
+      failureReason: "account_disabled",
     });
     await t.store.accounts.setStatus(user.account.id, "active");
     expect((await t.ik.accounts.get(user.account.id))?.identityVerified).toBe(false);
     expect(t.audit.ofType("identity_verification.failed")).toEqual([
-      expect.objectContaining({ verificationId, reason: "account_not_active" }),
+      expect.objectContaining({ verificationId, reason: "account_disabled" }),
     ]);
     expect(t.audit.ofType("identity_verification.completed")).toHaveLength(0);
   });
