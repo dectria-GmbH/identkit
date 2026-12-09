@@ -556,9 +556,9 @@ describe("device session refresh", () => {
     const created = await before.ik.devices.create({ sessionToken: user.token, deviceId: "old" });
     if (created.status !== "created") throw new Error(created.status);
     const t0 = created.token;
-    const refreshed = await before.ik.devices.refresh({ token: t0 });
-    if (refreshed.status !== "refreshed") throw new Error(refreshed.status);
-    const t1 = refreshed.token;
+    const first = await before.ik.devices.refresh({ token: t0 });
+    if (first.status !== "refreshed") throw new Error(first.status);
+    const t1 = first.token;
 
     const after = setup({
       store,
