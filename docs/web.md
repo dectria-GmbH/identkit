@@ -289,7 +289,8 @@ In this order, for every request:
 2. The path must be a route. Else 404.
 3. The method must match the route. Else 405. Only `/session` and `/oidc/callback` answer GET.
 4. Your `rateLimit` runs for every POST route. For `GET /oidc/callback` it runs in the route,
-   before the code exchange; a refusal redirects to `errorUrl?error=oidc_failed`.
+   before the code exchange; a refusal redirects to `errorUrl?error=oidc_failed`, and so does a
+   `rateLimit` that throws (`onError` gets the error).
 5. The body must be at most `maxBodyBytes`, `application/json` and valid for the route's schema.
 
 Two GET routes have an effect:

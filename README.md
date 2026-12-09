@@ -3251,7 +3251,8 @@ limits. No change in the API, no migration:
    steps: see "Secret storage and rotation".
 6. `identkit/web`: the handler now calls your `rateLimit` also for `GET /oidc/callback`, with
    the route `oidcCallback`, before the code exchange with the provider. A refusal there
-   redirects (303) to `errorUrl?error=oidc_failed` and clears the transaction cookie. A
+   redirects (303) to `errorUrl?error=oidc_failed` and clears the transaction cookie; a
+   `rateLimit` that throws there goes to `onError` and redirects the same way. A
    `rateLimit` that limits every route it sees now also limits this callback; add
    `oidcCallback` to a list of limited routes.
 

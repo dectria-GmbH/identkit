@@ -347,6 +347,38 @@ describe("rateLimit", () => {
     expect(b.jar.has(COOKIES.session)).toBe(false);
     expect(recorder.calls).toEqual([]);
   });
+
+  it("error: a rateLimit that throws on the OIDC callback is reported and redirects to the error page", async () => {
+    const recorder = recordCalls();
+    const reported: unknown[] = [];
+    const limiterDown = new Error("limiter store unreachable");
+    const f = await fixture({
+      wrap: recorder.wrap,
+      handler: {
+        rateLimit: ({ route }) => {
+          if (route === "oidcCallback") throw limiterDown;
+          return null;
+        },
+        onError: (error) => void reported.push(error),
+      },
+    });
+    const b = f.browser();
+    const begun = await b.post("/oidc/begin", { provider: "google" });
+    const { authorizationUrl } = begun.body as { authorizationUrl: string };
+    const params = await f.google.authorize(authorizationUrl, {
+      sub: "4005",
+      email: "limiter@example.com",
+      email_verified: true,
+    });
+    recorder.calls.length = 0;
+    const callback = await b.get(`/oidc/callback?${params.toString()}`);
+    expect(callback.status).toBe(303);
+    expect(callback.headers.get("location")).toBe("/sign-in?error=oidc_failed");
+    expect(b.jar.has(COOKIES.oidc)).toBe(false);
+    expect(b.jar.has(COOKIES.session)).toBe(false);
+    expect(recorder.calls).toEqual([]);
+    expect(reported).toEqual([limiterDown]);
+  });
 });
 
 describe("duplicate cookies", () => {
