@@ -272,13 +272,19 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
   if (onAllSessionsRevoked !== null && typeof onAllSessionsRevoked !== "function") {
     throw new TypeError("onAllSessionsRevoked must be a function");
   }
+  const apiTokenPrefixes =
+    options.apiTokens?.prefix === undefined ? [] : [options.apiTokens.prefix];
+  const oauthPrefixes = options.oauth
+    ? Object.values(parseOAuthOptions(options.oauth).prefixes)
+    : [];
+  if (oauthPrefixes.some((p) => apiTokenPrefixes.some((api) => prefixesOverlap([p, api])))) {
+    throw new InvalidArgumentError("oauth: prefixes must not overlap apiTokens.prefix");
+  }
   // Checked before the sessions, which need `endOnCredentialChange`.
   const deviceSettings = options.devices ? parseDeviceOptions(options.devices) : null;
+  const devicePrefixes = deviceSettings ? [deviceSettings.prefix] : [];
   if (deviceSettings) {
-    const others = [
-      ...(options.apiTokens?.prefix === undefined ? [] : [options.apiTokens.prefix]),
-      ...(options.oauth ? Object.values(parseOAuthOptions(options.oauth).prefixes) : []),
-    ];
+    const others = [...apiTokenPrefixes, ...oauthPrefixes];
     if (others.some((other) => prefixesOverlap([deviceSettings.prefix, other]))) {
       throw new InvalidArgumentError(
         "devices: prefix must not overlap apiTokens.prefix or an OAuth prefix",
@@ -287,11 +293,7 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
   }
   const agentSettings = options.agents ? parseAgentOptions(options.agents) : null;
   if (agentSettings) {
-    const others = [
-      ...(options.apiTokens?.prefix === undefined ? [] : [options.apiTokens.prefix]),
-      ...(options.oauth ? Object.values(parseOAuthOptions(options.oauth).prefixes) : []),
-      ...(deviceSettings ? [deviceSettings.prefix] : []),
-    ];
+    const others = [...apiTokenPrefixes, ...oauthPrefixes, ...devicePrefixes];
     if (others.some((other) => prefixesOverlap([agentSettings.prefix, other]))) {
       throw new InvalidArgumentError(
         "agents: prefix must not overlap apiTokens.prefix, an OAuth prefix or devices.prefix",
@@ -306,8 +308,8 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
   // Checked here, so invalid options fail at `createIdentkit`, not at the first call.
   const apiTokens = options.apiTokens ? createApiTokens(ctx, options.apiTokens) : null;
   const foreignPrefixes = [
-    ...(options.apiTokens?.prefix === undefined ? [] : [options.apiTokens.prefix]),
-    ...(deviceSettings ? [deviceSettings.prefix] : []),
+    ...apiTokenPrefixes,
+    ...devicePrefixes,
     ...(agentSettings ? [agentSettings.prefix] : []),
   ];
   const oauth = options.oauth ? createOAuth(ctx, options.oauth, foreignPrefixes) : null;

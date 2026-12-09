@@ -203,8 +203,8 @@ export function createTokenEndpoint(internals: OAuthInternals) {
   /**
    * True if a verifier of the option `legacy` may see the token: a string of a sane length that
    * starts with no identkit prefix (OAuth, API token, device session or agent), is not shaped
-   * like an interactive session token (the only identkit credential without a prefix), and is
-   * seen before `legacy.until`.
+   * like an interactive session token (the only identkit credential without a prefix) unless
+   * the host opted in, and is seen before `legacy.until`.
    */
   function legacyCandidate(token: unknown): token is string {
     const until = settings.legacy?.until;
@@ -213,7 +213,7 @@ export function createTokenEndpoint(internals: OAuthInternals) {
       token.length > 0 &&
       token.length <= MAX_LEGACY_TOKEN_LENGTH &&
       !ownPrefixes.some((p) => token.startsWith(p)) &&
-      !isTokenShaped(token) &&
+      (settings.legacy?.acceptSessionShapedTokens === true || !isTokenShaped(token)) &&
       (until === undefined || clock.now().getTime() < until.getTime())
     );
   }

@@ -218,7 +218,8 @@ export const oauthOptionsSchema = z
      * connected clients keep working after a move to identkit. identkit calls a verifier only
      * for a token that starts with none of its own prefixes (OAuth, `apiTokens.prefix`,
      * `devices.prefix` and `agents.prefix`), that is not shaped like an interactive session
-     * token (43 base64url characters), and only before `until`. The verifier checks its own signature and expiry and returns what the
+     * token (43 base64url characters, unless `acceptSessionShapedTokens` is set), and only
+     * before `until`. The verifier checks its own signature and expiry and returns what the
      * token names, or null for a token it does not recognise (also one of the other kind: a
      * revocation tries the refresh verifier first, then the access verifier); identkit then
      * checks the grant, the account, the audience and the client as for its own tokens. A
@@ -246,6 +247,13 @@ export const oauthOptionsSchema = z
             message: "legacy.until must be a valid date",
           })
           .optional(),
+        /**
+         * Let a token of exactly 43 base64url characters reach the verifiers. Default false: that
+         * is the shape of an interactive session token, so a live session token would reach host
+         * verifier code. Set it only if your earlier system issued tokens of that shape; if not,
+         * clients that hold such a token must authorize again.
+         */
+        acceptSessionShapedTokens: z.boolean().default(false),
       })
       .strict()
       .optional(),

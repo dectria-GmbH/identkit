@@ -249,8 +249,9 @@ export function unconfiguredOAuth(): OAuth {
 }
 
 /**
- * Checks the `oauth` option, the sealer and the store, and that no OAuth prefix overlaps the
- * prefix of another credential (`foreignPrefixes`). Throws before any call is made.
+ * Checks the `oauth` option, the sealer and the store. `foreignPrefixes` are the prefixes of the
+ * other credentials of identkit: a legacy verifier never sees a token that starts with one.
+ * Throws before any call is made.
  */
 export function createOAuth(
   ctx: Context,
@@ -261,15 +262,6 @@ export function createOAuth(
   if (!ctx.sealer) throw new NotConfiguredError("sealer");
   const store = ctx.store.oauth;
   if (!store) throw new NotConfiguredError("store.oauth");
-  if (
-    foreignPrefixes.some((foreign) =>
-      Object.values(settings.prefixes).some((p) => prefixesOverlap([p, foreign])),
-    )
-  ) {
-    throw new InvalidArgumentError(
-      "oauth: prefixes must not overlap apiTokens.prefix, devices.prefix or agents.prefix",
-    );
-  }
   const internals: OAuthInternals = {
     ctx,
     settings,
