@@ -812,6 +812,18 @@ describe("oidc import", () => {
     expect(t.audit.ofType("oidc.link_imported")).toHaveLength(0);
   });
 
+  it("rule: import refuses a disabled account also for a link that exists already", async () => {
+    const t = await oidcSetup();
+    const created = await t.ik.accounts.create({ email: "relinked@example.org" });
+    if (created.status !== "created") throw new Error("no account");
+    const accountId = created.account.id;
+    const link = { accountId, provider: "google", subject: "google-sub-3" } as const;
+    expect((await t.ik.oidc.importLink(link)).status).toBe("imported");
+    await t.ik.accounts.disable(accountId);
+    expect(await t.ik.oidc.importLink(link)).toEqual({ status: "account_disabled" });
+    expect(t.audit.ofType("oidc.link_imported")).toHaveLength(1);
+  });
+
   it("rule: import refuses a link that no configured provider can sign in", async () => {
     const t = await oidcSetup();
     const created = await t.ik.accounts.create({ email: "issuer@example.org" });
