@@ -10,6 +10,7 @@ import {
 } from "../src/index.js";
 import { mfaPolicy, setup, testConfig, testOidcConfig } from "./helpers.js";
 import {
+  ACME,
   googleClaims,
   guid,
   msClaims,
@@ -795,6 +796,62 @@ describe("oidc import", () => {
     if (result.status !== "signed_in") throw new Error(result.status);
     expect(result.account.id).toBe(legacy.account.id);
     expect(result.linkCreated).toBe(false);
+  });
+
+  it("rule: import refuses a disabled account and stores no link", async () => {
+    const t = await oidcSetup();
+    const created = await t.ik.accounts.create({ email: "disabled@example.org" });
+    if (created.status !== "created") throw new Error("no account");
+    const accountId = created.account.id;
+    await t.ik.accounts.disable(accountId);
+    expect(
+      await t.ik.oidc.importLink({ accountId, provider: "google", subject: "google-sub-2" }),
+    ).toEqual({ status: "account_disabled" });
+    await t.store.accounts.setStatus(accountId, "active");
+    expect(await t.ik.oidc.listLinks(accountId)).toEqual([]);
+    expect(t.audit.ofType("oidc.link_imported")).toHaveLength(0);
+  });
+
+  it("rule: import refuses a link that no configured provider can sign in", async () => {
+    const t = await oidcSetup();
+    const created = await t.ik.accounts.create({ email: "issuer@example.org" });
+    if (created.status !== "created") throw new Error("no account");
+    const accountId = created.account.id;
+    await expect(
+      t.ik.oidc.importLink({
+        accountId,
+        provider: "oidc",
+        issuer: "https://idp.other.example",
+        subject: "s",
+      }),
+    ).rejects.toThrow(new InvalidArgumentError("no configured provider signs in this link"));
+    expect(
+      (
+        await t.ik.oidc.importLink({
+          accountId,
+          provider: "oidc",
+          issuer: ACME.issuer,
+          subject: "s",
+        })
+      ).status,
+    ).toBe("imported");
+
+    const googleOnly = setup({
+      policy: oidcPolicy,
+      config: { ...testConfig, oidc: testOidcConfig },
+      oidc: { providers: [provider()] },
+    });
+    const other = await googleOnly.ik.accounts.create({ email: "google-only@example.org" });
+    if (other.status !== "created") throw new Error("no account");
+    await expect(
+      googleOnly.ik.oidc.importLink({
+        accountId: other.account.id,
+        provider: "microsoft",
+        tenantId: TENANT,
+        objectId: guid(),
+      }),
+    ).rejects.toThrow(new InvalidArgumentError("no configured provider signs in this link"));
+    expect(await googleOnly.ik.oidc.listLinks(other.account.id)).toEqual([]);
   });
 
   it("rule: import refuses malformed input", async () => {

@@ -1427,8 +1427,13 @@ Migration from your own provider sign-in:
   `{ accountId, provider: "google", subject }` or
   `{ accountId, provider: "oidc", issuer, subject }`. It is idempotent:
   `imported`, `already_linked`, `linked_elsewhere` (the subject belongs to another account),
-  `account_has_link` (with `linksPerAccount: "one"`) or `no_account`. Run it before you switch
-  the sign-in over.
+  `account_has_link` (with `linksPerAccount: "one"`), `no_account` or `account_disabled` (the
+  account is not active; nothing is stored). It throws `InvalidArgumentError` if no configured
+  provider signs in the link: none of its kind, or for `oidc` none with its issuer. Run it before
+  you switch the sign-in over. It trusts its caller: it does not ask `mayBind` and does not apply
+  a provider's tenant or domain rules (`tenant`, `allowedTenants`, `hostedDomains`), so a link
+  that these rules refuse at the token check never signs in. A link of an account that you
+  disable later stays and signs in again once you enable the account, like a link bound at sign-in.
 - `oidc.removeLink(accountId, linkId)` removes a link and revokes every session of the account.
   The subject can then bind again by its address, so use `mayBind` if a reset must not allow
   that at once.
@@ -3224,6 +3229,11 @@ succeeded before now refuse. A custom store needs no change.
    links no person.
 4. `apiTokens.create` and `apiTokens.import` read the account status again after the insert. If
    a parallel `accounts.disable` ran, they delete the new token and return `account_disabled`.
+5. `oidc.importLink` returns `account_disabled` for an account that is not active, also for a
+   link that exists already. `OidcImportResult` gains `{ status: "account_disabled" }`: an
+   exhaustive `switch` over it stops compiling. It throws `InvalidArgumentError` if no configured
+   provider signs in the link (none of its kind, or for `oidc` none with its issuer): configure
+   the provider before the import.
 
 ## Upgrade to 0.9.0
 
