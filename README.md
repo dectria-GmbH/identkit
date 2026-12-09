@@ -1542,7 +1542,9 @@ Accounts and sessions:
   the option `apiTokens` is not set, if the store has `apiTokens`. And `verify` refuses a token
   whose account is not active. `create` and `import` read the account status again after the
   insert and delete the new token if the account is no longer active (`account_disabled`), so a
-  parallel disable leaves no token that a later re-enable brings back.
+  parallel disable leaves no token that a later re-enable brings back. If that delete throws,
+  they revoke the token as best effort and the delete's error goes up. If the revocation fails
+  too, the token stands until `accounts.disable` runs again.
   If the token revocation throws (for example on a schema without the token table),
   `accounts.disable` still revokes the sessions, offers its events to the sink and runs
   `onAllSessionsRevoked`. The error that goes up, in this order:

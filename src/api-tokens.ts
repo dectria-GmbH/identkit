@@ -334,12 +334,20 @@ export function createApiTokens(ctx: Context, options: ApiTokenOptions): ApiToke
    * Checks the account again after the insert and deletes the new token if the account is no
    * longer active. `accounts.disable` sets the status before it revokes the tokens: a disable
    * that ran between the first check and the insert missed this token, and this read sees its
-   * status. If the delete fails, its error goes up; `verify` refuses the token while the
-   * account is disabled.
+   * status. If the delete fails, the token is revoked as best effort, so a later re-enable does
+   * not bring it back, and the delete's error goes up.
    */
   async function withdrawIfInactive(record: ApiTokenRecord) {
     const refused = await accountState(record.accountId);
-    if (refused) await store.delete(record.id, record.accountId);
+    if (!refused) return null;
+    try {
+      await store.delete(record.id, record.accountId);
+    } catch (error) {
+      await store
+        .revoke(record.id, record.accountId, clock.now(), "account_disabled")
+        .catch(() => undefined);
+      throw error;
+    }
     return refused;
   }
 

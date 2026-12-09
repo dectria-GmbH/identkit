@@ -1219,11 +1219,18 @@ function disablingStore() {
   const memory = createMemoryStore();
   const tokens = memory.apiTokens;
   if (!tokens) throw new Error("memory store has apiTokens");
-  const hooks: { beforeInsert: (() => Promise<void>) | null } = { beforeInsert: null };
+  const hooks: { beforeInsert: (() => Promise<void>) | null; failDelete: boolean } = {
+    beforeInsert: null,
+    failDelete: false,
+  };
   const store: IdentkitStore = {
     ...memory,
     apiTokens: {
       ...tokens,
+      delete: async (...args) => {
+        if (hooks.failDelete) throw new Error("connection reset");
+        return tokens.delete(...args);
+      },
       insert: async (...args) => {
         const hook = hooks.beforeInsert;
         hooks.beforeInsert = null;
@@ -1270,5 +1277,28 @@ describe("api tokens: a disable that runs during create or import", () => {
         });
       }
     }
+  });
+
+  it("rule: if the withdraw delete fails, import revokes the token and the delete error goes up", async () => {
+    const { store, hooks } = disablingStore();
+    const t = tokenSetup({ store });
+    const accountId = await t.account();
+    hooks.beforeInsert = () => t.ik.accounts.disable(accountId);
+    hooks.failDelete = true;
+    const plaintext = randomShaped();
+    await expect(
+      t.ik.apiTokens.import({
+        accountId,
+        name: "ci",
+        scopes: ["read:items"],
+        expiresAt: new Date(t.clock.now().getTime() + 10 * DAY * 1000),
+        token: plaintext,
+      }),
+    ).rejects.toThrow("connection reset");
+    await store.accounts.setStatus(accountId, "active");
+    expect(await t.ik.apiTokens.verify(plaintext)).toEqual({
+      status: "refused",
+      reason: "revoked",
+    });
   });
 });
