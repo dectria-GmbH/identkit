@@ -149,11 +149,25 @@ export const jwtOptionsSchema = z
         message: "onAuditError must be a function",
       })
       .optional(),
+    /**
+     * Receives an error for each key that `jwks()` leaves out: a key of `signer.publicKeys()`
+     * without a valid `kid` or `alg`, not a public key of its `alg`, or with a `kid` listed more
+     * than once. Without this option the error is dropped. identkit does not await the call and
+     * drops what it throws.
+     */
+    onKeyError: z
+      .custom<JwtKeyErrorHandler>((value) => typeof value === "function", {
+        message: "onKeyError must be a function",
+      })
+      .optional(),
   })
   .strict();
 
 /** See the option `onAuditError`. */
 export type JwtAuditErrorHandler = (error: unknown, event: AuditEvent) => void | Promise<void>;
+
+/** See the option `onKeyError`. */
+export type JwtKeyErrorHandler = (error: Error) => void | Promise<void>;
 
 export type JwtOptions = z.input<typeof jwtOptionsSchema>;
 export type JwtAudienceRule = z.input<typeof audienceRuleSchema>;
@@ -501,6 +515,11 @@ export function createJwt(
     if (typeof kid !== "string" || !KEY_ID.test(kid) || (alg !== "EdDSA" && alg !== "ES256")) {
       throw new InvalidArgumentError("jwt: signer.activeKey() returned an invalid kid or alg");
     }
+    // A token that `verify` and the JWKS cannot check is never signed.
+    const published = await verificationKey(kid);
+    if (published?.alg !== alg) {
+      throw new Error(`jwt: signer.publicKeys() does not publish the active key "${kid}" (${alg})`);
+    }
     const jwtId = randomId();
     const header = { alg, typ: input.rule.typ, kid };
     // Custom claims first; identkit's claims after them. Reserved names are refused before.
@@ -593,19 +612,45 @@ export function createJwt(
     return listed;
   }
 
-  /** The signer's public keys, each rebuilt from its public members only. Throws for a bad key. */
+  /** Hands a left-out key to `onKeyError`. A throwing handler must not change the JWKS. */
+  function reportKeyError(error: Error): void {
+    try {
+      const result: unknown = settings.onKeyError?.(error);
+      if (result instanceof Promise) result.catch(() => {});
+    } catch {
+      // The host's logging failed. The JWKS is still served.
+    }
+  }
+
+  /**
+   * The signer's public keys, each rebuilt from its public members only. A key that `verify`
+   * refuses (no valid `kid` or `alg`, not a public key of its `alg`, or a `kid` listed twice) is
+   * left out and reported, so one bad key does not take the other keys down.
+   */
   async function publishedKeys(): Promise<PublicJwk[]> {
     const listed = await listedKeys();
-    const seen = new Set<string>();
-    return listed.map((entry: unknown) => {
-      const kid: unknown = isRecord(entry) ? entry["kid"] : undefined;
+    const kids = listed.map((entry: unknown) => (isRecord(entry) ? entry["kid"] : undefined));
+    return listed.flatMap((entry: unknown, index) => {
+      const kid = kids[index];
       const alg: unknown = isRecord(entry) ? entry["alg"] : undefined;
       if (typeof kid !== "string" || !KEY_ID.test(kid) || (alg !== "EdDSA" && alg !== "ES256")) {
-        throw new Error("jwt: signer.publicKeys() returned a key without a valid kid or alg");
+        reportKeyError(
+          new Error("jwt: signer.publicKeys() returned a key without a valid kid or alg"),
+        );
+        return [];
       }
-      if (seen.has(kid)) throw new Error(`jwt: signer.publicKeys() lists key "${kid}" twice`);
-      seen.add(kid);
-      return publicJwkOf(kid, alg, entry);
+      if (kids.indexOf(kid) !== kids.lastIndexOf(kid)) {
+        if (kids.indexOf(kid) === index) {
+          reportKeyError(new Error(`jwt: signer.publicKeys() lists key "${kid}" twice`));
+        }
+        return [];
+      }
+      try {
+        return [publicJwkOf(kid, alg, entry)];
+      } catch (error) {
+        reportKeyError(error instanceof Error ? error : new Error(String(error)));
+        return [];
+      }
     });
   }
 

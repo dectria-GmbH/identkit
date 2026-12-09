@@ -2094,6 +2094,7 @@ Options (configurable). Which values come from a standard and which are design c
 | `maxClaimsBytes`            | 4096                    | 256 to 16384                                                         | design choice                                                 |
 | `auditIssued`               | `"strict"`              | `"strict"` or `"best_effort"`; there is no setting without the event | design choice                                                 |
 | `onAuditError`              | none                    | a function; used with `best_effort`                                  | design choice                                                 |
+| `onKeyError`                | none                    | a function; receives each key that `jwks()` leaves out               | design choice                                                 |
 
 Algorithms: `EdDSA` (Ed25519, RFC 8037) and `ES256` (ECDSA P-256 with SHA-256, RFC 7518). There is
 no `none`, no HMAC and no RSA. Both run on Node 22.12 and later and in workerd without
@@ -2121,10 +2122,15 @@ store, never in the repository.
 To keep keys in an external key service, implement `JwtSigner`: `activeKey()` returns the `kid`
 and `alg` that sign, `sign(kid, data)` returns the 64-byte JWS signature (for ES256 `r || s`, not
 DER), `publicKeys()` returns the public JWKs. identkit publishes only the public members of what
-`publicKeys()` returns. identkit calls `publicKeys()` on every `verify` and every `jwks()`, so it
-must be cheap: cache the list in your implementation, do not call the key service each time.
-`createWebCryptoJwtSigner` builds its list once. `jwks()` throws if a returned key is not a
-public key of its `alg` (for example an `x` that is not 32 bytes or not canonical base64url).
+`publicKeys()` returns. identkit calls `publicKeys()` on every `issue`, `sign`, `verify` and
+`jwks()`, so it must be cheap: cache the list in your implementation, do not call the key service
+each time. `createWebCryptoJwtSigner` builds its list once. `issue` and `sign` throw, and sign
+nothing, if `publicKeys()` does not list the active key exactly once as a valid public key of its
+`alg`: such a token would fail every `verify`. `jwks()` leaves out a key without a valid `kid` or
+`alg`, a key that is not a public key of its `alg` (for example an `x` that is not 32 bytes or not
+canonical base64url), and every entry of a `kid` that is listed more than once. It passes an
+error for each to the option `onKeyError` and serves the other keys. `verify` refuses these keys
+as `unknown_key` too, so the JWKS never lists a key that identkit itself does not accept.
 
 ### Key rotation
 
@@ -2150,8 +2156,8 @@ same rules. `verify`:
   the header. The header's `alg` must name the key's algorithm, so `none`, HMAC with the public key
   as secret, and an algorithm swap are refused (`bad_signature` or `malformed`). It reads and
   imports only the key named by `kid`; if that key is listed twice or is not a valid public key,
-  it refuses `unknown_key`. A signer bug in the active key therefore shows as `unknown_key` on
-  every `verify` of a token it signed and as a throw in `jwks()`. It keeps up to 64 imported
+  it refuses `unknown_key`. A signer bug in the active key therefore shows as a throw in `issue`
+  and `sign`, and as a key that `jwks()` leaves out. It keeps up to 64 imported
   keys per identkit instance;
 - refuses a segment that is not canonical base64url (padding, `+` or `/`, or set unused bits) as
   `malformed`, so one token has one string;
@@ -3220,6 +3226,12 @@ limits. No change in the API, no migration:
    (U+0000 to U+001F, U+007F to U+009F), and for a request whose consent ticket would be over
    8192 characters. Before, `begin` returned such a ticket and `approve` refused it as
    `invalid_ticket`.
+4. `jwt.issue` and `jwt.sign` throw if `signer.publicKeys()` does not list the active key exactly
+   once as a valid public key of its `alg`. Before, they returned a token that every `verify`
+   refused. An external `JwtSigner` must publish its active key.
+5. `jwt.jwks()` no longer throws for a malformed or twice listed key. It leaves the key out and
+   serves the others; the new option `onKeyError` receives an error for each. Before, one bad key
+   made every `jwks()` call throw.
 
 ## Upgrade to 0.9.0
 
