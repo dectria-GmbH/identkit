@@ -44,7 +44,12 @@ export interface ProviderIdentity {
     | { ok: true; email: string }
     | {
         ok: false;
-        reason: "unverified_address" | "consumer_tenant" | "guest_account" | "unclassified_idp";
+        reason:
+          | "unverified_address"
+          | "unhosted_address"
+          | "consumer_tenant"
+          | "guest_account"
+          | "unclassified_idp";
       };
 }
 
@@ -456,8 +461,29 @@ function isPersonalMicrosoftIdp(idp: unknown): boolean {
 export interface GoogleProviderOptions extends CommonOptions {
   /** If set, only accounts of these Google Workspace domains (`hd` claim) may sign in. */
   hostedDomains?: string[];
+  /**
+   * Bind a verified address that Google does not host (not `@gmail.com`, and no `hd` claim of
+   * the address's domain). Default false. Risk: Google verified such an address once, so a former
+   * holder of the mailbox can sign in to the identkit account of its current owner.
+   */
+  trustUnhostedVerifiedEmail?: boolean;
   /** Default none; for example `select_account`. */
   prompt?: string | null;
+}
+
+/**
+ * True if Google hosts the address and so is authoritative for it: a `@gmail.com` address, or a
+ * Google Workspace account (`hd` claim) of the address's own domain. Google's guide
+ * (https://developers.google.com/identity/gsi/web/guides/verify-google-id-token): "When `email`
+ * does not contain a `@gmail.com` suffix and `hd` is absent, Google is not authoritative".
+ * `googlemail.com` does not count: Google does not name it there.
+ */
+function googleHostsAddress(email: string, hd: unknown): boolean {
+  const at = email.lastIndexOf("@");
+  if (at < 0) return false;
+  const domain = email.slice(at + 1).toLowerCase();
+  if (domain === "gmail.com") return true;
+  return typeof hd === "string" && hd.toLowerCase() === domain;
 }
 
 /** Google. The link key is the subject (`sub`), which Google keeps for the life of the account. */
@@ -471,6 +497,10 @@ export function googleProvider(options: GoogleProviderOptions): OidcProvider {
       throw new InvalidArgumentError("hostedDomains must be domain names");
     }
     domains = new Set(options.hostedDomains.map((d) => d.toLowerCase()));
+  }
+  const trustUnhosted = options.trustUnhostedVerifiedEmail ?? false;
+  if (typeof trustUnhosted !== "boolean") {
+    throw new InvalidArgumentError("trustUnhostedVerifiedEmail must be a boolean");
   }
   return register(
     { ...options, id: options.id ?? "google" },
@@ -497,6 +527,14 @@ export function googleProvider(options: GoogleProviderOptions): OidcProvider {
           return { status: "organization_not_allowed" };
         }
         const email = emailClaim(claims);
+        let address: ProviderIdentity["address"];
+        if (email === null || !claimTrue(claims["email_verified"])) {
+          address = { ok: false, reason: "unverified_address" };
+        } else if (trustUnhosted || googleHostsAddress(email, hd)) {
+          address = { ok: true, email };
+        } else {
+          address = { ok: false, reason: "unhosted_address" };
+        }
         return {
           status: "ok",
           identity: {
@@ -505,10 +543,7 @@ export function googleProvider(options: GoogleProviderOptions): OidcProvider {
             issuer: GOOGLE_ISSUER,
             subject: sub,
             tenantId: null,
-            address:
-              email !== null && claimTrue(claims["email_verified"])
-                ? { ok: true, email }
-                : { ok: false, reason: "unverified_address" },
+            address,
           },
         };
       },

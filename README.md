@@ -1243,9 +1243,13 @@ Providers:
   limits sign-in to those tenant ids. `allowGuests` (default false) lets a guest, and a subject
   whose `idp` identkit cannot classify, bind by address, but never a personal account; see the
   binding rules.
-- `googleProvider({ clientId, clientSecret, redirectUri, hostedDomains?, prompt? })`: issuer
-  `https://accounts.google.com` (also accepted without `https://`, as Google documents).
-  `hostedDomains` limits sign-in to those Workspace domains (`hd` claim).
+- `googleProvider({ clientId, clientSecret, redirectUri, hostedDomains?, trustUnhostedVerifiedEmail?, prompt? })`:
+  issuer `https://accounts.google.com` (also accepted without `https://`, as Google documents).
+  `hostedDomains` limits sign-in to those Workspace domains (`hd` claim). A first sign-in binds
+  only an address that Google hosts (see binding rule 4). `trustUnhostedVerifiedEmail` (default
+  false) also binds a verified address that Google does not host. Risk: a former holder of such
+  a mailbox, who still has a Google account with that address, can then sign in to the identkit
+  account of its current owner.
 - `oidcProvider({ id, issuer, authorizationEndpoint, tokenEndpoint, jwksUri, clientId, clientSecret,
   redirectUri, scopes?, tokenEndpointAuthMethod?, algorithms?, prompt? })`:
   any other provider. No discovery request: you give the endpoints. `iss` must equal `issuer`.
@@ -1287,8 +1291,8 @@ The flow:
   which on Workers means one per request.
 - Results: `signed_in` (with `accountCreated` and `linkCreated`), `second_factor_required`,
   `second_factor_unavailable`, `refused` with a reason (`organization_not_allowed`,
-  `consumer_tenant`, `guest_account`, `unclassified_idp`, `unverified_address`, `no_account`,
-  `account_disabled`, `account_has_link`, `refused_by_hook`) or `failed` with a reason
+  `consumer_tenant`, `guest_account`, `unclassified_idp`, `unverified_address`,
+  `unhosted_address`, `no_account`, `account_disabled`, `account_has_link`, `refused_by_hook`) or `failed` with a reason
   (`invalid_transaction`, `transaction_expired`, `state_mismatch`, `provider_error` with the
   provider's `error` code if it is a plain word, `missing_code`, `token_request_failed`,
   `keys_unavailable`, `invalid_id_token`). Only the person who completed the provider's
@@ -1384,7 +1388,21 @@ First binding (no link for the subject yet), in this order:
    (Microsoft does not document that Entra allows such an Issuer URI).
 
 4. The address must be verified by the provider (`unverified_address` otherwise): Google and
-   other providers by `email_verified` true. Microsoft by `email` with the optional claim
+   other providers by `email_verified` true. For Google, the address must also be one that
+   Google hosts (`unhosted_address` otherwise): it ends in `@gmail.com` (case ignored), or the
+   token has an `hd` claim equal to the address's domain (a Google Workspace account). Google's
+   guide (https://developers.google.com/identity/gsi/web/guides/verify-google-id-token): "When
+   `email` does not contain a `@gmail.com` suffix and `hd` is absent, Google is not
+   authoritative", and `email_verified` "can also be true as Google initially verified the
+   user". So a former holder of a third-party mailbox could still carry a verified address.
+   `googlemail.com` does not count, because Google does not name it there. A person with an
+   unhosted address signs in with an e-mail code first; a link you import for them still signs
+   in. `trustUnhostedVerifiedEmail: true` turns this check off; `email_verified` stays required.
+   Limit: a Workspace user whose address is on another domain than `hd` (for example a
+   secondary domain, if Google reports the primary domain in `hd`) is refused too. For
+   `oidcProvider`, identkit cannot tell which addresses the provider is authoritative for: it
+   trusts `email_verified`, so use such a provider only if it verifies addresses for you, or
+   refuse others in `mayBind`. Microsoft by `email` with the optional claim
    `xms_edov` true (add the optional claims `email` and `xms_edov` to the app registration). With
    `upnAsAddress: true`, Microsoft also binds a member by `preferred_username` when `xms_edov` is
    missing (never a guest, an unclassified subject, or one that only `acct` 0 admits, see rule 3).
@@ -3196,6 +3214,17 @@ limits. No change in the API, no migration:
    custom store keeps it until 1.0; a new store may implement it as
    `() => Promise.reject(new Error("not used"))`.
 5. 1.0 removes `oauth.reserveRegistration` and drops `identkit_oauth_registration_counts`.
+
+Google sign-in binds only an address that Google hosts:
+
+1. Behaviour change: a first Google sign-in with a verified address that does not end in
+   `@gmail.com` and has no `hd` claim of its domain is refused with `unhosted_address` (before:
+   it bound to the account of that address, or created one with `createAccountOnFirstSignIn`).
+   A subject that already has a link signs in as before. To keep the old behaviour, set
+   `trustUnhostedVerifiedEmail: true` on `googleProvider`, and read the risk under binding rule 4
+   first.
+2. `OidcRefusal` and `ProviderIdentity["address"]` gain `unhosted_address`. An exhaustive
+   `switch` over them needs the new case.
 
 ## Upgrade to 0.9.0
 

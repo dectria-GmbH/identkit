@@ -128,6 +128,7 @@ export type OidcRefusal =
   | "guest_account"
   | "unclassified_idp"
   | "unverified_address"
+  | "unhosted_address"
   | "no_account"
   | "account_disabled"
   | "account_has_link"
