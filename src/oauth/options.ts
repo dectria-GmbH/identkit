@@ -216,8 +216,9 @@ export const oauthOptionsSchema = z
     /**
      * Checks tokens of an earlier system for grants imported with `oauth.importGrant`, so that
      * connected clients keep working after a move to identkit. identkit calls a verifier only
-     * for a token that starts with none of its own prefixes (OAuth and `apiTokens.prefix`), and
-     * only before `until`. The verifier checks its own signature and expiry and returns what the
+     * for a token that starts with none of its own prefixes (OAuth, `apiTokens.prefix`,
+     * `devices.prefix` and `agents.prefix`), that is not shaped like an interactive session
+     * token (43 base64url characters), and only before `until`. The verifier checks its own signature and expiry and returns what the
      * token names, or null for a token it does not recognise (also one of the other kind: a
      * revocation tries the refresh verifier first, then the access verifier); identkit then
      * checks the grant, the account, the audience and the client as for its own tokens. A

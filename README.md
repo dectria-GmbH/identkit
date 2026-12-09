@@ -1945,9 +1945,13 @@ connected clients working:
   system's own tokens: its signature and expiry. They return
   `{ grantId, audience, expiresAt, scopes? }` or `{ grantId, generation, expiresAt }`, or null to
   refuse. identkit calls them only for a token of at most 4096 characters that starts with none
-  of its prefixes (the OAuth prefixes and `apiTokens.prefix`, so a verifier never sees an API
-  token), and only before `legacy.until`; set `until` to the latest legacy refresh expiry, so the
-  path ends by itself.
+  of its prefixes (the OAuth prefixes, `apiTokens.prefix`, `devices.prefix` and `agents.prefix`)
+  and is not shaped like an interactive session token (exactly 43 base64url characters, the one
+  identkit credential without a prefix), and only before `legacy.until`; set `until` to the
+  latest legacy refresh expiry, so the path ends by itself. So a verifier never sees an API
+  token, a device session token, an agent token or a session token. A token of the earlier
+  system that has exactly that shape never reaches a verifier either: give such tokens a prefix
+  or another length before the move.
   Then identkit checks the rest as for its own tokens: the grant exists, was imported (a legacy
   token never reaches a grant that identkit created), is live, the account is active, the
   audience is the grant's `resource` (and the one asked for), and at refresh the client is the

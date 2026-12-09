@@ -250,29 +250,32 @@ export function unconfiguredOAuth(): OAuth {
 
 /**
  * Checks the `oauth` option, the sealer and the store, and that no OAuth prefix overlaps the
- * API token prefix. Throws before any call is made.
+ * prefix of another credential (`foreignPrefixes`). Throws before any call is made.
  */
 export function createOAuth(
   ctx: Context,
   options: OAuthOptions,
-  apiTokenPrefix: string | null,
+  foreignPrefixes: readonly string[],
 ): OAuth {
   const settings = parseOAuthOptions(options);
   if (!ctx.sealer) throw new NotConfiguredError("sealer");
   const store = ctx.store.oauth;
   if (!store) throw new NotConfiguredError("store.oauth");
   if (
-    apiTokenPrefix !== null &&
-    Object.values(settings.prefixes).some((p) => prefixesOverlap([p, apiTokenPrefix]))
+    foreignPrefixes.some((foreign) =>
+      Object.values(settings.prefixes).some((p) => prefixesOverlap([p, foreign])),
+    )
   ) {
-    throw new InvalidArgumentError("oauth: prefixes must not overlap apiTokens.prefix");
+    throw new InvalidArgumentError(
+      "oauth: prefixes must not overlap apiTokens.prefix, devices.prefix or agents.prefix",
+    );
   }
   const internals: OAuthInternals = {
     ctx,
     settings,
     store,
     sealer: ctx.sealer,
-    apiTokenPrefix,
+    foreignPrefixes,
   };
 
   return {

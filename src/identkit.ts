@@ -305,9 +305,12 @@ export function createIdentkit(options: IdentkitOptions): Identkit {
   const totpEngine = createTotpEngine(ctx);
   // Checked here, so invalid options fail at `createIdentkit`, not at the first call.
   const apiTokens = options.apiTokens ? createApiTokens(ctx, options.apiTokens) : null;
-  const oauth = options.oauth
-    ? createOAuth(ctx, options.oauth, options.apiTokens?.prefix ?? null)
-    : null;
+  const foreignPrefixes = [
+    ...(options.apiTokens?.prefix === undefined ? [] : [options.apiTokens.prefix]),
+    ...(deviceSettings ? [deviceSettings.prefix] : []),
+    ...(agentSettings ? [agentSettings.prefix] : []),
+  ];
+  const oauth = options.oauth ? createOAuth(ctx, options.oauth, foreignPrefixes) : null;
   const devices = deviceSettings ? createDevices(ctx, internals, deviceSettings) : null;
   const agents = agentSettings ? createAgents(ctx, sessions, agentSettings) : null;
   const signInLinks = options.signInLinks ? parseSignInLinkOptions(options.signInLinks) : null;

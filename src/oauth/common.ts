@@ -13,8 +13,11 @@ export interface OAuthInternals {
   settings: OAuthSettings;
   store: OAuthStore;
   sealer: SecretSealer;
-  /** The prefix of personal API tokens, if that option is set. */
-  apiTokenPrefix: string | null;
+  /**
+   * The prefixes of the other credentials of identkit that are configured: API tokens, device
+   * sessions and agents.
+   */
+  foreignPrefixes: readonly string[];
 }
 
 /** The raw parameters of a request: `URLSearchParams` lets identkit refuse duplicates. */
