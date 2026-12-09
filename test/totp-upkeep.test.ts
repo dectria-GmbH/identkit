@@ -9,6 +9,8 @@ import {
   type IdentkitStore,
   type SecretSealer,
 } from "../src/index.js";
+import { sealContext } from "../src/totp.js";
+import { base32Encode } from "../src/totp-core.js";
 import { setup, STEP, testConfig } from "./helpers.js";
 
 const TTL = testConfig.totp.enrolmentTtlSeconds;
@@ -24,24 +26,50 @@ async function abandonEnrolment(t: T, email: string) {
   return { user, start };
 }
 
-/** A memory store whose next `loseNext` compare-and-sets of a sealed secret lose. */
+/**
+ * A memory store whose next `loseNext` compare-and-sets of a sealed secret lose to a concurrent
+ * reseal: if `expected` is still stored, the competitor replaces it with a freshly sealed value
+ * first. The call returns false either way.
+ */
 function losingResealStore() {
   const inner = createMemoryStore();
-  const state = { loseNext: 0 };
+  const state = {
+    loseNext: 0,
+    competing: [] as string[],
+    sealAgain: (_sealed: string): Promise<string> => {
+      throw new Error("sealAgain is not set");
+    },
+  };
   const store: IdentkitStore = {
     ...inner,
     totp: {
       ...inner.totp,
-      replaceSealedSecret: async (...args) => {
+      replaceSealedSecret: async (id, expected, next) => {
         if (state.loseNext > 0) {
           state.loseNext -= 1;
+          const competing = await state.sealAgain(next);
+          if (await inner.totp.replaceSealedSecret(id, expected, competing)) {
+            state.competing.push(competing);
+          }
           return false;
         }
-        return inner.totp.replaceSealedSecret(...args);
+        return inner.totp.replaceSealedSecret(id, expected, next);
       },
     },
   };
   return { store, state };
+}
+
+/** Lets the competitor of `losingResealStore` seal the account's TOTP secret again. */
+function armCompetitor(
+  t: T,
+  state: ReturnType<typeof losingResealStore>["state"],
+  factorId: string,
+  accountId: string,
+) {
+  const context = sealContext(factorId, accountId);
+  state.sealAgain = async (sealed) => t.sealer.seal(await t.sealer.open(sealed, context), context);
+  return context;
 }
 
 describe("totp.purge", () => {
@@ -137,18 +165,27 @@ describe("totp.reseal", () => {
     const t = setup({ store });
     const user = await t.signIn("person@example.org");
     expect(await t.ik.totp.reseal(user.account.id)).toBe(false);
-    await t.enrolTotp(user.token);
+    const { factorId, secret } = await t.enrolTotp(user.token);
+    const context = armCompetitor(t, state, factorId, user.account.id);
+    const before = (await t.store.totp.findActive(user.account.id))?.sealedSecret;
 
     state.loseNext = 2;
     expect(await t.ik.totp.reseal(user.account.id)).toBe(true);
+    expect(state.loseNext).toBe(0);
     expect(t.audit.ofType("totp.resealed")).toHaveLength(1);
+    const after = (await t.store.totp.findActive(user.account.id))?.sealedSecret ?? "";
+    expect(after).not.toBe(before);
+    expect(state.competing).toHaveLength(2);
+    expect(state.competing).not.toContain(after);
+    expect(base32Encode(await t.sealer.open(after, context))).toBe(secret);
   });
 
   it("error: a compare-and-set lost on every attempt throws totp_reseal_conflict", async () => {
     const { store, state } = losingResealStore();
     const t = setup({ store });
     const user = await t.signIn("person@example.org");
-    await t.enrolTotp(user.token);
+    const { factorId } = await t.enrolTotp(user.token);
+    armCompetitor(t, state, factorId, user.account.id);
 
     state.loseNext = 3;
     const error = await t.ik.totp.reseal(user.account.id).catch((caught: unknown) => caught);
