@@ -156,7 +156,7 @@ describe("revoke-all hook failures", () => {
     expect(await t.ik.totp.get(a.account.id)).not.toBeNull();
   });
 
-  it("rule: hook last - totp.remove records the removal before a failing hook; revokeAll re-runs it", async () => {
+  it("rule: hook last - totp.remove records the removal before a failing hook; a retry re-runs it", async () => {
     const { state, hook } = toggledHook();
     const t = setup({ onAllSessionsRevoked: hook });
     const a = await t.signIn("person@example.org");
@@ -172,16 +172,15 @@ describe("revoke-all hook failures", () => {
     expect(await t.ik.totp.get(a.account.id)).toBeNull();
     expect(await t.ik.sessions.validate(other.token)).toBeNull();
 
-    // A retried remove answers not_found; the error names the call that re-runs the hook.
+    // A retried remove answers not_found and re-runs the hook, as passkeys.remove does.
     state.failing = false;
     const before = state.calls.length;
     expect(await t.ik.totp.remove(granted.token)).toEqual({
       status: "denied",
       reason: "not_found",
     });
-    const { accountId, revokeAllOptions } = error as AllSessionsRevokedHookError;
-    await t.ik.sessions.revokeAll(accountId, revokeAllOptions);
     expect(state.calls).toHaveLength(before + 1);
+    expect(t.audit.ofType("totp.removed")).toHaveLength(1);
     expect(await t.ik.sessions.validate(granted.token)).not.toBeNull();
   });
 
@@ -884,7 +883,7 @@ describe("a store that fails the session revocation of an operation that cannot 
     expect(t.audit.ofType("totp.removed")).toHaveLength(1);
   });
 
-  it("rule: no dead end - after SessionsNotRevokedError from totp.remove, revokeAll finishes the revocation", async () => {
+  it("rule: no dead end - after SessionsNotRevokedError from totp.remove, a retry finishes the revocation", async () => {
     const { state, hook } = toggledHook();
     const { store, hooks } = hookedTotpStore();
     const t = setup({ store, onAllSessionsRevoked: hook });
@@ -898,16 +897,16 @@ describe("a store that fails the session revocation of an operation that cannot 
     const before = state.calls.length;
     const error = await caught(t.ik.totp.remove(granted.token));
     expect(error).toBeInstanceOf(SessionsNotRevokedError);
-    const { accountId, revokeAllOptions } = error as SessionsNotRevokedError;
-    expect(revokeAllOptions).toEqual({ exceptSessionId: a.session.id });
+    expect((error as SessionsNotRevokedError).revokeAllOptions).toEqual({
+      exceptSessionId: a.session.id,
+    });
     expect(state.calls.slice(before)).toEqual([]);
     expect(await t.ik.sessions.validate(other.token)).not.toBeNull();
-    // A retried remove is a dead end; the error's revokeAll call is not.
+    // A retried remove finishes the revocation, as passkeys.remove does.
     expect(await t.ik.totp.remove(granted.token)).toEqual({
       status: "denied",
       reason: "not_found",
     });
-    expect(await t.ik.sessions.revokeAll(accountId, revokeAllOptions)).toBe(1);
     expect(await t.ik.sessions.validate(other.token)).toBeNull();
     expect(await t.ik.sessions.validate(granted.token)).not.toBeNull();
     expect(state.calls.slice(before)).toEqual([

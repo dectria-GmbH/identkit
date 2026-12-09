@@ -771,9 +771,10 @@ TOTP:
   of them for `revoke`). If that revocation fails, enrolment removes the factor again and ends
   every session; `revoke` ends all sessions also when it finds no factor, so a retry after an
   error completes it. Removal retries once. If the retry fails too, the factor stays removed and
-  `remove` throws `SessionsNotRevokedError`: a retried `remove` answers `not_found` (within the
-  step-up window; after it, `step_up_required`), so finish
-  with `sessions.revokeAll(error.accountId, error.revokeAllOptions)`, which also runs the hook.
+  `remove` throws `SessionsNotRevokedError`. A retried `remove` within the step-up window
+  answers `not_found` and still revokes the other sessions, as `passkeys.remove` does; after the
+  window it answers `step_up_required`, so finish with
+  `sessions.revokeAll(error.accountId, error.revokeAllOptions)`, which also runs the hook.
   With recovery codes on, the cleanup of the codes still runs. If it fails too, the `cause` of
   `SessionsNotRevokedError` is an `AggregateError` of the revocation error and the cleanup error,
   in this order; otherwise the cause is the revocation error. This cause aggregates any failure of
@@ -3196,6 +3197,13 @@ limits. No change in the API, no migration:
    custom store keeps it until 1.0; a new store may implement it as
    `() => Promise.reject(new Error("not used"))`.
 5. 1.0 removes `oauth.reserveRegistration` and drops `identkit_oauth_registration_counts`.
+
+0.10.0 changes TOTP upkeep. No change in the types:
+
+1. `totp.remove` revokes the other sessions of the account also when it answers `not_found`, as
+   `passkeys.remove` does. A retry after `SessionsNotRevokedError` now completes the revocation.
+   A call on an account without a TOTP factor (after a fresh step-up) now also ends its other
+   sessions and runs the recovery code cleanup.
 
 ## Upgrade to 0.9.0
 
