@@ -2289,6 +2289,10 @@ challenge or a wrong signature is `proof_failed`. A challenge is used by every a
 failed one. `createSoftwareDeviceKey()` from `identkit/testing` makes a key pair for tests. A
 proof per request (DPoP, RFC 9449) is not built.
 
+With `requireKey`, `refresh` of a session without a key answers `key_required`, also for a
+session that `create` made before `requireKey` was turned on. The refusal ends nothing: the
+session works until its fixed end. Then the device signs in again and calls `create` with a key.
+
 Lost response and reuse. The session keeps the digest of the token before the current one
 (the previous token), the time the current token was first used, and the digest of every token it
 gave up at a refresh (retired tokens), for its whole life:
@@ -3196,6 +3200,14 @@ limits. No change in the API, no migration:
    custom store keeps it until 1.0; a new store may implement it as
    `() => Promise.reject(new Error("not used"))`.
 5. 1.0 removes `oauth.reserveRegistration` and drops `identkit_oauth_registration_counts`.
+
+0.10.0 tightens device session refresh, the OAuth consent ticket and the JWT keys:
+
+1. `devices.refresh` answers the new refusal `key_required` when `requireKey` is on and the
+   session has no key. Before, only `create` checked `requireKey`, and a keyless session from
+   before the switch kept its refresh chain (up to `refresh.maxChainSeconds`). Such a device now
+   keeps its session until the fixed end, then signs in again and calls `create` with a key. A
+   `switch` over `RefreshDeviceSessionRefusal` needs the new case.
 
 ## Upgrade to 0.9.0
 
