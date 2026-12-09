@@ -36,25 +36,33 @@ const originSchema = z.string().refine(
 );
 
 /**
- * Failure counting with escalating locks, shared by e-mail codes and TOTP. Two limits apply:
- * `maxFailures` per window, and `maxConsecutiveFailures` since the last success, across
- * windows. After the consecutive limit, each lock lets one attempt through.
+ * Upper bound for `totp.lockout.maxLockSeconds`. Anyone with the first factor can trigger the
+ * TOTP lock, so one lock keeps the owner out for at most a day.
  */
-const lockoutSchema = z
-  .object({
-    maxFailures: z.number().int().min(1).max(MAX_ADDRESS_FAILURES),
-    windowSeconds: seconds(60, DAY),
-    maxConsecutiveFailures: z.number().int().min(1).max(MAX_ADDRESS_FAILURES),
-    lockSeconds: seconds(60, DAY),
-    maxLockSeconds: seconds(60, 30 * DAY),
-  })
-  .strict()
-  .refine((value) => value.maxLockSeconds >= value.lockSeconds, {
-    message: "maxLockSeconds must be at least lockSeconds",
-  })
-  .refine((value) => value.maxConsecutiveFailures >= value.maxFailures, {
-    message: "maxConsecutiveFailures must be at least maxFailures",
-  });
+export const MAX_TOTP_LOCK_SECONDS = DAY;
+
+/**
+ * Failure counting with escalating locks, for e-mail codes, TOTP and recovery codes. Two limits
+ * apply: `maxFailures` per window, and `maxConsecutiveFailures` since the last success, across
+ * windows. After the consecutive limit, each lock lets one attempt through. `maxLock` is the
+ * upper bound of `maxLockSeconds`.
+ */
+const lockoutSchema = (maxLock: number) =>
+  z
+    .object({
+      maxFailures: z.number().int().min(1).max(MAX_ADDRESS_FAILURES),
+      windowSeconds: seconds(60, DAY),
+      maxConsecutiveFailures: z.number().int().min(1).max(MAX_ADDRESS_FAILURES),
+      lockSeconds: seconds(60, DAY),
+      maxLockSeconds: seconds(60, maxLock),
+    })
+    .strict()
+    .refine((value) => value.maxLockSeconds >= value.lockSeconds, {
+      message: "maxLockSeconds must be at least lockSeconds",
+    })
+    .refine((value) => value.maxConsecutiveFailures >= value.maxFailures, {
+      message: "maxConsecutiveFailures must be at least maxFailures",
+    });
 
 /** RFC 6238 section 5.2 recommends at most one time step of tolerance. */
 export const MAX_TOTP_DRIFT_STEPS = 1;
@@ -76,7 +84,7 @@ export const identkitConfigSchema = z
          * Failed codes per address and requesting client for sign-in, per address for step-up.
          * A success resets only that counter.
          */
-        lockout: lockoutSchema,
+        lockout: lockoutSchema(30 * DAY),
         /**
          * Code checks per address and purpose, from every client, per fixed window. A success
          * does not reset it; an unlock does. Bounds the guesses of an attacker with many clients.
@@ -165,9 +173,10 @@ export const identkitConfigSchema = z
         approvalTtlSeconds: seconds(30, 600),
         /**
          * Failed codes per account, across sign-in, step-up and approval. Anyone with the first
-         * factor can trigger the lock; `maxLockSeconds` bounds how long one lock lasts.
+         * factor can trigger the lock; `maxLockSeconds` bounds how long one lock lasts, at most
+         * `MAX_TOTP_LOCK_SECONDS` (one day).
          */
-        lockout: lockoutSchema,
+        lockout: lockoutSchema(MAX_TOTP_LOCK_SECONDS),
       })
       .strict(),
     /**
@@ -205,7 +214,7 @@ export const identkitConfigSchema = z
         /** Lifetime of the enrollment token that a redeemed code yields. */
         enrollmentTtlSeconds: seconds(60, 3600),
         /** Failed codes per account. */
-        lockout: lockoutSchema,
+        lockout: lockoutSchema(30 * DAY),
       })
       .strict()
       .optional(),

@@ -355,11 +355,11 @@ confirmed by a standard or an owner decision; choose your own from your risk ana
 | `totp.lockout.maxConsecutiveFailures`     | 100                                 | 1 to 100, at least `maxFailures`                                              | Failures since the last success, across windows. Upper bound taken from NIST SP 800-63B-4 (at most 100 consecutive failed attempts per authenticator). Value: assumption. |
 | `totp.lockout.windowSeconds`              | 900                                 | 60 to 86400                                                                   | Assumption                                                                                                                                                                |
 | `totp.lockout.lockSeconds`                | 900                                 | 60 to 86400                                                                   | Assumption                                                                                                                                                                |
-| `totp.lockout.maxLockSeconds`             | 86400                               | 60 to 30 days, at least `lockSeconds`                                         | Assumption                                                                                                                                                                |
+| `totp.lockout.maxLockSeconds`             | 86400                               | 60 to 86400 (1 day), at least `lockSeconds`                                   | Bound: owner decision, because anyone with the first factor can trigger the lock. Value: assumption.                                                                      |
 | `recoveryCodes.count`                     | 10                                  | 1 to 20                                                                       | Codes per set. Assumption.                                                                                                                                                |
 | `recoveryCodes.length`                    | 24                                  | 23 to 32 Crockford base32 characters (5 bits each)                            | Lower bound: 115 bits. OWASP ASVS 5.0.0 6.5.2 allows a standard hash for a lookup secret of 112 bits or more. Value: assumption (6 groups of 4).                          |
 | `recoveryCodes.enrollmentTtlSeconds`      | 600                                 | 60 to 3600                                                                    | Lifetime of the enrollment token that a code yields. Assumption.                                                                                                          |
-| `recoveryCodes.lockout.*`                 | as `totp.lockout`                   | as `totp.lockout`                                                             | Failed codes per account. Assumption.                                                                                                                                     |
+| `recoveryCodes.lockout.*`                 | as `totp.lockout`                   | as `totp.lockout`, but `maxLockSeconds` up to 30 days                         | Failed codes per account. Assumption.                                                                                                                                     |
 | `oidc.transactionTtlSeconds`              | 600                                 | 60 to 1800                                                                    | Time between `begin` and `finish`. Assumption.                                                                                                                            |
 | `oidc.clockSkewSeconds`                   | 60                                  | 0 to 300                                                                      | Tolerance for `exp`, `nbf` and `iat`. Assumption.                                                                                                                         |
 | `oidc.jwksCacheSeconds`                   | 3600                                | 60 to 86400                                                                   | How long provider keys are used before a new fetch. Assumption.                                                                                                           |
@@ -763,7 +763,7 @@ TOTP:
   code approval by the owner) gives a guesser `maxConsecutiveFailures` new attempts, and a
   persistent guesser keeps TOTP locked; `accounts.unlock(accountId)` lifts the lock. One lock
   covers sign-in, step-up and code approvals alike and lasts up to
-  `totp.lockout.maxLockSeconds` (the schema allows 30 days). A passkey and a recovery code still
+  `totp.lockout.maxLockSeconds`, at most one day. A passkey and a recovery code still
   work while TOTP is locked. See "Operator duties".
 - Adding or removing a second factor needs a fresh step-up with the strongest factor the
   account has: passkey, else TOTP; with no factor, any fresh step-up. So a first passkey on an
@@ -3111,7 +3111,7 @@ identkit leaves these to the consumer:
   they are and then calls `accounts.unlock(accountId)`, and offer a passkey or recovery codes as
   a second way in. Recovery codes have their own lock, which the same person can trigger; a
   passkey has none. Choose `totp.lockout.maxLockSeconds` from how fast that path answers: it
-  bounds how long one lock keeps the owner out. A shorter value also lets a persistent guesser
+  bounds how long one lock keeps the owner out, and identkit refuses more than one day. A shorter value also lets a persistent guesser
   try more often after `maxConsecutiveFailures`, one attempt per lock end.
 - Restrict `accounts.unlock` and `accounts.unlockAddress` to an operator role, like every other
   administrative call.
@@ -3233,7 +3233,7 @@ limits. No change in the API, no migration:
    `() => Promise.reject(new Error("not used"))`.
 5. 1.0 removes `oauth.reserveRegistration` and drops `identkit_oauth_registration_counts`.
 
-0.10.0 changes TOTP upkeep and the rate limit of the OIDC callback:
+0.10.0 changes TOTP upkeep, the TOTP lock and the rate limit of the OIDC callback:
 
 1. `totp.remove` revokes the other sessions of the account also when it answers `not_found`, as
    `passkeys.remove` does. A retry after `SessionsNotRevokedError` now completes the revocation.
@@ -3260,6 +3260,12 @@ limits. No change in the API, no migration:
    `rateLimit` that throws there goes to `onError` and redirects the same way. A
    `rateLimit` that limits every route it sees now also limits this callback; add
    `oidcCallback` to a list of limited routes.
+7. Breaking: `totp.lockout.maxLockSeconds` accepts at most 86400 (1 day, exported as
+   `MAX_TOTP_LOCK_SECONDS`), down from 30 days.
+   Anyone with the first factor can trigger the TOTP lock, so it must not keep the owner out
+   longer. A config above 86400 now fails at `createIdentkit` with a `ZodError` on
+   `totp.lockout.maxLockSeconds`; lower it before the upgrade. The e-mail code and recovery code
+   locks keep their bound of 30 days.
 
 ## Upgrade to 0.9.0
 
