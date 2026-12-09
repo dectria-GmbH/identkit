@@ -133,7 +133,8 @@ const session = await identkit.sessions.validate(tokenFromCookie);
   `revoke(accountId, id)`, `issueEnrollmentToken(accountId)`, `revokeEnrollmentTokens(accountId)`.
 - `totp`: `startEnrolment(sessionToken)`, `confirmEnrolment(sessionToken, { factorId, code })`,
   `verifySecondFactor(pendingToken, { code })`, `get(accountId)`, `remove(sessionToken)`,
-  `revoke(accountId)` (also deletes pending enrolments), `reseal(accountId)`.
+  `revoke(accountId)` (also deletes pending enrolments), `reseal(accountId)`,
+  `purge({ limit? })`.
 - `recoveryCodes`: `generate(sessionToken)`, `remaining(sessionToken)`, `redeem(grant, { code })`,
   `status(accountId)`, `revoke(accountId)`. Only with the option `recoveryCodes`; see "Recovery
   codes" under "How the rules work".
@@ -179,7 +180,7 @@ const session = await identkit.sessions.validate(tokenFromCookie);
 Administrative calls take bare ids and trust their caller. Expose them only to privileged code, or
 check ownership yourself before you pass client input: all of `accounts`, `passkeys.list`,
 `passkeys.revoke`, `passkeys.issueEnrollmentToken`, `passkeys.revokeEnrollmentTokens`, `totp.get`,
-`totp.revoke`, `totp.reseal`, `recoveryCodes.status`, `recoveryCodes.revoke`,
+`totp.revoke`, `totp.reseal`, `totp.purge`, `recoveryCodes.status`, `recoveryCodes.revoke`,
 `sessions.revokeById`, `sessions.revokeAll`,
 `identityVerification.start`, `identityVerification.refresh`, `identityVerification.get`,
 `oidc.importLink`, `oidc.listLinks`, `oidc.removeLink`, every `apiTokens` call except `verify`, and
@@ -886,10 +887,18 @@ Secret storage and rotation:
   `v1.<keyId>.<iv>.<ciphertext>.<tag>`; key id and context are authenticated. A wrong key, a
   changed value or another context rejects with `SealedSecretError`, which carries no data. A
   TOTP check that cannot open the secret fails closed and throws.
-- Rotation: add the new key and make it active, keeping the old one. Call `totp.reseal(accountId)`
-  for every account with a TOTP factor; it opens with the old key and seals with the active one
-  (compare-and-set). When no stored value starts with `v1.<oldKeyId>.`, drop the old key.
-  identkit does not run this job for you.
+- Rotation, in this order (identkit does not run this job for you):
+  1. Add the new key and make it active, keeping the old one.
+  2. Wait `totp.enrolmentTtlSeconds` plus five minutes. Every enrolment started under the old
+     key is then confirmed or expired, so no pending factor sealed with it can still become
+     active.
+  3. Call `totp.reseal(accountId)` for every account with a TOTP factor; it opens with the old
+     key and seals with the active one (compare-and-set). It returns false only if the account
+     has no active factor. If the secret changes during each of its attempts, it throws an
+     `IdentkitError` with the code `totp_reseal_conflict`; call it again.
+  4. Call `totp.purge()` until it returns 0. It deletes the expired pending factors, the only
+     rows that `reseal` does not reach.
+  5. When no stored value starts with `v1.<oldKeyId>.`, drop the old key.
 - The plaintext secret leaves identkit only in the result of `startEnrolment`. It is not in
   any later result, error, audit event or log (identkit writes no logs); a test scans every
   emitted event, error and console call. identkit wipes its own buffer copies after use;
@@ -2740,9 +2749,9 @@ schema with `public` second on the path and finds every table in that schema and
 `public`.
 
 identkit does not delete expired rows, except through its purge calls (see "Operator duties").
-Remove expired challenges and sessions, pending
-credentials older than the challenge lifetime, and pending TOTP factors (`activated_at` null)
-older than `totp.enrolmentTtlSeconds`, with a scheduled job if you need to.
+`totp.purge` deletes pending TOTP factors (`activated_at` null) that expired more than five
+minutes ago. Remove expired challenges and sessions, and pending credentials older than the
+challenge lifetime, with a scheduled job if you need to.
 
 Migration `0002_totp.sql` adds the TOTP factor table and widens two check constraints (step-up
 method `totp`, challenge purpose `approval_code`). It does not change `0001_initial.sql`.
@@ -2895,6 +2904,16 @@ supersedes across clients and uses the old cooldown and lockout keys; rely on th
 every instance runs this release. The sign-in lockout keys of earlier releases
 (`otp:sign_in:<address>`) are no longer read: a lock that runs at the upgrade ends early, and
 `emailSignIn.purge` deletes those rows.
+
+Migration `0014_totp_pending_purge.sql` (D1: `0011_totp_pending_purge.sql`) adds a partial index
+on `created_at` of the pending rows of `identkit_totp_factors`, for `totp.purge`. It changes
+nothing else, so the previous release runs on the new schema; `totp.purge` also works before it,
+with a scan of the table.
+
+A custom store needs the method `totp.purgePending({ createdBefore, limit })` for `totp.purge`.
+It is optional in the type; `totp.purge` throws `NotConfiguredError("store.totp.purgePending")`
+without it, and every other call runs. It deletes only pending factors and keeps one that a
+concurrent `activate` activated.
 
 Migration `0013_recovery_codes.sql` (D1: `0010_recovery_codes.sql`) adds the table
 `identkit_recovery_codes`, with a foreign key to the account that deletes the codes with it. It
@@ -3053,10 +3072,11 @@ identkit leaves these to the consumer:
   lockout keys by the rule below with `N` of one day plus `emailOtp.lockout.windowSeconds` (the
   address count bounds their guesses). Call
   `invitations.purge()` on a schedule, if you use invitations; it deletes invitations accepted,
-  ended or expired `retentionDays` ago. Each `passkeys.startSignIn` and each
-  `emailSignIn.requestCode` or `requestLink` writes rows without authentication (a challenge; a
-  flow, a send gate per address and client, and a mail, in both recipient modes), so without a
-  scheduled job these tables grow with every call.
+  ended or expired `retentionDays` ago. Call `totp.purge()` on a schedule, if you use TOTP; it
+  deletes pending enrolments that expired more than five minutes ago. Each
+  `passkeys.startSignIn` and each `emailSignIn.requestCode` or `requestLink` writes rows without
+  authentication (a challenge; a flow, a send gate per address and client, and a mail, in both
+  recipient modes), so without a scheduled job these tables grow with every call.
 - Purge `identkit_throttles` only by this rule, or not at all. A deleted row resets the failure
   counts and the lock length of its address or account, and gives an attacker a fresh set of
   guesses. The rule deletes rows that are idle: their last window started and their last lock
@@ -3198,12 +3218,27 @@ limits. No change in the API, no migration:
    `() => Promise.reject(new Error("not used"))`.
 5. 1.0 removes `oauth.reserveRegistration` and drops `identkit_oauth_registration_counts`.
 
-0.10.0 changes TOTP upkeep. No change in the types:
+0.10.0 changes TOTP upkeep:
 
 1. `totp.remove` revokes the other sessions of the account also when it answers `not_found`, as
    `passkeys.remove` does. A retry after `SessionsNotRevokedError` now completes the revocation.
    A call on an account without a TOTP factor (after a fresh step-up) now also ends its other
    sessions and runs the recovery code cleanup.
+2. New `totp.purge({ limit? })` deletes pending enrolments that expired more than five minutes
+   ago (default 1000 per call, at most 10000). Call it on a schedule; a job of your own on
+   `identkit_totp_factors` can stay or go. `Totp` gains the method `purge`: a type that
+   implements `Totp` by hand needs it.
+3. Store contract: the optional method `totp.purgePending({ createdBefore, limit })`. A custom
+   store of 0.9.0 still compiles and runs; only `totp.purge` throws
+   `NotConfiguredError("store.totp.purgePending")` until the store has it. The built-in stores
+   implement it.
+4. Migrations: PostgreSQL `0014_totp_pending_purge.sql`, D1 `0011_totp_pending_purge.sql`. One
+   partial index, additive; apply it before or after the deploy.
+5. `totp.reseal` reads the factor again after a lost compare-and-set, up to three times, and
+   returns false only if the account has no active factor. Before, it returned false also for a
+   lost compare-and-set. If every attempt loses, it throws an `IdentkitError` with the code
+   `totp_reseal_conflict`. Key rotation has a new order of steps: see "Secret storage and
+   rotation".
 
 ## Upgrade to 0.9.0
 

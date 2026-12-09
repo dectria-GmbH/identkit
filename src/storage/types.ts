@@ -795,6 +795,14 @@ export interface IdentkitStore {
     deleteAllForAccount(accountId: string): Promise<number>;
     /** Compare-and-set of the sealed secret, for key rotation. */
     replaceSealedSecret(id: string, expected: string, next: string): Promise<boolean>;
+    /**
+     * Deletes at most `limit` pending factors (`activatedAt` null) whose `createdAt` is before
+     * `createdBefore`, and returns how many it deleted. An active factor stays, also one that a
+     * concurrent `activate` activated. Optional, so a store written for an earlier release
+     * still fits the type; `totp.purge` throws `NotConfiguredError("store.totp.purgePending")`
+     * for a store without it. The built-in stores implement it.
+     */
+    purgePending?(options: { createdBefore: Date; limit: number }): Promise<number>;
   };
   enrollment: {
     /**

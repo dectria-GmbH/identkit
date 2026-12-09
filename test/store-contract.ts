@@ -301,6 +301,20 @@ function invitation(overrides: Partial<InvitationRecord> = {}): InvitationRecord
   };
 }
 
+/**
+ * The store's `totp.purgePending`, after it deleted every pending factor of earlier cases: a
+ * database store is shared by the cases of this file, so later counts see only the case's rows.
+ */
+async function drainedTotpPurge(store: IdentkitStore) {
+  const purge = store.totp.purgePending?.bind(store.totp);
+  if (!purge) throw new Error("store has no totp.purgePending");
+  const everything = { createdBefore: addSeconds(T0, 10_000 * 86_400), limit: 1000 };
+  for (let round = 0; (await purge(everything)) > 0; round += 1) {
+    if (round === 100) throw new Error("totp.purgePending never reaches 0");
+  }
+  return purge;
+}
+
 /** Behaviour every `IdentkitStore` implementation must show. */
 export function runStoreContract(
   name: string,
@@ -1354,6 +1368,52 @@ export function runStoreContract(
       const after = await store.totp.findActive(a.id);
       expect(after?.lastUsedStep).toBe(102);
       expect(after?.lastUsedAt?.getTime()).toBe(addSeconds(T0, 30).getTime());
+    });
+
+    it("totp: purgePending deletes old pending factors up to its limit, never an active one", async () => {
+      const store = await factory();
+      const purge = await drainedTotpPurge(store);
+      const a = account();
+      await store.accounts.insert(a);
+      const createdBefore = addSeconds(T0, 3600);
+      const insert = async (createdAt: Date) => {
+        const f = totpFactor(a.id, { createdAt });
+        await store.totp.insert(f);
+        return f;
+      };
+      const old = [
+        await insert(addSeconds(createdBefore, -60)),
+        await insert(addSeconds(createdBefore, -60)),
+        await insert(addSeconds(createdBefore, -1)),
+      ];
+      const atCutoff = await insert(createdBefore);
+      const recent = await insert(addSeconds(createdBefore, 600));
+      const active = await insert(T0);
+      expect(await store.totp.activate(active.id, a.id, 1, T0)).toBe(true);
+
+      expect(await purge({ createdBefore, limit: 2 })).toBe(2);
+      expect(await purge({ createdBefore, limit: 2 })).toBe(1);
+      expect(await purge({ createdBefore, limit: 2 })).toBe(0);
+      for (const f of old) expect(await store.totp.findPending(f.id)).toBeNull();
+      expect((await store.totp.findPending(atCutoff.id))?.id).toBe(atCutoff.id);
+      expect((await store.totp.findPending(recent.id))?.id).toBe(recent.id);
+      expect((await store.totp.findActive(a.id))?.id).toBe(active.id);
+    });
+
+    it("totp: a purge and an activation of one old pending factor never both succeed", async () => {
+      const store = await factory();
+      const purge = await drainedTotpPurge(store);
+      const a = account();
+      await store.accounts.insert(a);
+      const createdBefore = addSeconds(T0, 3600);
+      const f = totpFactor(a.id, { createdAt: T0 });
+      await store.totp.insert(f);
+      const [purged, activated] = await Promise.all([
+        purge({ createdBefore, limit: 1000 }),
+        store.totp.activate(f.id, a.id, 1, T0),
+      ]);
+      expect(purged + (activated ? 1 : 0)).toBe(1);
+      expect((await store.totp.findActive(a.id))?.id ?? null).toBe(activated ? f.id : null);
     });
 
     it("totp: delete is scoped to the account; the sealed secret changes by compare-and-set", async () => {

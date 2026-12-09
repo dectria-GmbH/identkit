@@ -632,6 +632,17 @@ export function createMemoryStore(): IdentkitStore {
         found.sealedSecret = next;
         return Promise.resolve(true);
       },
+      purgePending({ createdBefore, limit }) {
+        let deleted = 0;
+        for (const [id, factor] of totpFactors) {
+          if (deleted >= limit) break;
+          if (factor.activatedAt === null && factor.createdAt.getTime() < createdBefore.getTime()) {
+            totpFactors.delete(id);
+            deleted += 1;
+          }
+        }
+        return Promise.resolve(deleted);
+      },
     },
     enrollment: {
       issue(token) {
