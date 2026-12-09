@@ -3197,6 +3197,27 @@ identkit leaves these to the consumer:
   the principal's current rights on every agent request; identkit knows only `allowedScopes`.
   Decide whether a sign-out everywhere ends agents, and call `agents.revokeAll` there if it
   should. Apply the migration (PostgreSQL 0008, D1 0006) before you deploy.
+- D1 with device sessions: run these two queries on a schedule, for example daily. Each must
+  return no rows. The first finds more than one live device session for one account and device,
+  the second finds two sessions with the same previous token. On PostgreSQL unique indexes hold
+  both rules. On D1 the indexes are plain, because a unique index on an existing table is not
+  additive, and additive D1 migrations let the previous Worker version run during a rolling
+  deploy. The D1 store keeps both rules in its batches; the queries check them. If a query
+  returns a row, revoke the sessions it names.
+
+  ```sql
+  SELECT account_id, device_id, COUNT(*) AS sessions
+  FROM identkit_sessions
+  WHERE revoked_at IS NULL AND kind = 'device'
+  GROUP BY account_id, device_id
+  HAVING COUNT(*) > 1;
+
+  SELECT previous_token_digest, COUNT(*) AS sessions
+  FROM identkit_sessions
+  WHERE previous_token_digest IS NOT NULL
+  GROUP BY previous_token_digest
+  HAVING COUNT(*) > 1;
+  ```
 
 ## Upgrade to 0.10.0
 
