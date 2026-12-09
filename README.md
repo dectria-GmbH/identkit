@@ -2303,7 +2303,11 @@ proof per request (DPoP, RFC 9449) is not built.
 
 With `requireKey`, `refresh` of a session without a key answers `key_required`, also for a
 session that `create` made before `requireKey` was turned on. The refusal ends nothing: the
-session works until its fixed end. Then the device signs in again and calls `create` with a key.
+session works until its fixed or idle end. Then the device signs in again and calls `create` with
+a key. A device that lost the answer of its last refresh holds only the previous token, which
+`validate` refuses, so it signs in again at once. Reuse detection still runs first: a retired
+token answers `reused` and ends the session. To end keyless sessions at once, call
+`devices.list` per account and `devices.revoke` each session whose `keyAlgorithm` is `null`.
 
 Lost response and reuse. The session keeps the digest of the token before the current one
 (the previous token), the time the current token was first used, and the digest of every token it
@@ -3218,8 +3222,11 @@ limits. No change in the API, no migration:
 1. `devices.refresh` answers the new refusal `key_required` when `requireKey` is on and the
    session has no key. Before, only `create` checked `requireKey`, and a keyless session from
    before the switch kept its refresh chain (up to `refresh.maxChainSeconds`). Such a device now
-   keeps its session until the fixed end, then signs in again and calls `create` with a key. A
-   `switch` over `RefreshDeviceSessionRefusal` needs the new case.
+   keeps its session until the fixed or idle end, then signs in again and calls `create` with a
+   key. A device that lost the answer of a refresh made before the switch holds only the previous
+   token, which `validate` refuses: it signs in again at once. To end keyless sessions at once,
+   call `devices.list` per account and `devices.revoke` each session whose `keyAlgorithm` is
+   `null`. A `switch` over `RefreshDeviceSessionRefusal` needs the new case.
 2. The OAuth consent ticket is bound to the issuer. Tickets that 0.9.0 sealed do not open after
    the upgrade: a consent page open during the deployment answers `invalid_ticket`, and the
    client starts again. Deploy at low traffic, as for a sealer key change.
