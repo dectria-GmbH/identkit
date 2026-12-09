@@ -570,9 +570,9 @@ Sessions:
   (see below). Some calls cannot be repeated (a finished
   passkey registration or TOTP enrolment, a `totp.remove` whose factor is gone), so re-run the
   hook with `sessions.revokeAll(error.accountId, error.revokeAllOptions)`. One exception: if
-  the error's `tokenRevocationError`, `grantRevocationError` or `agentRevocationError` is set
-  (only `accounts.disable` sets them), call `accounts.disable` again instead; it also runs the
-  hook again (see "Personal API tokens").
+  the error's `tokenRevocationError`, `grantRevocationError`, `agentRevocationError` or
+  `enrollmentRevocationError` is set (only `accounts.disable` sets them), call
+  `accounts.disable` again instead; it also runs the hook again (see "Personal API tokens").
   `revokeAll` is idempotent and calls the hook also when no session was live. Make the hook
   idempotent too. On such a re-run `revokedSessionIds` is empty, because the sessions are already
   revoked: do not depend on it to find the sessions to end.
@@ -667,11 +667,15 @@ Passkeys:
   removing a passkey revokes the other sessions of the account.
 - Enrollment tokens can be revoked. A new token revokes every earlier token of the account, and
   so do `passkeys.revoke`, `passkeys.revokeEnrollmentTokens`, `totp.revoke`,
-  `recoveryCodes.revoke`, and, only with the option `recoveryCodes`, the removal of the account's
-  last second factor. A registration that is using a token at that moment fails its next check
-  after the insert and its passkey goes. A registration that passed its last check before the
+  `recoveryCodes.revoke`, `accounts.disable` (`enrollment.revoked`, reason `account_disabled`),
+  and, only with the option `recoveryCodes`, the removal of the account's last second factor. A
+  registration that is using a token at that moment fails its next check after the insert and
+  its passkey goes. A registration that passed its last check before the
   revocation keeps its passkey, so list the account's passkeys after a revocation. For a
-  recovery, revoke the lost factor first, then issue the token.
+  recovery, revoke the lost factor first, then issue the token. If the revocation in
+  `accounts.disable` throws, the sessions still end and its error goes up after the token, grant
+  and agent store errors (see "Personal API tokens"); `AllSessionsRevokedHookError` carries it as
+  `enrollmentRevocationError`. Call `accounts.disable` again until it succeeds.
 - Every challenge is single use, bound to its purpose, and expires. The challenges of
   registration, second factor, step-up and approval are also bound to a session. The challenge
   of the discoverable sign-in (`startSignIn`) has no session: any client can complete it with a
@@ -2519,10 +2523,10 @@ Accounts and sessions:
   agent of the account (reason `account_disabled`), also when the option `agents` is not set, if
   the store has `agents`. `validate` refuses agents of an account that is not active, also one
   that a parallel `create` stored after the revocation. The order in `disable`: API tokens,
-  OAuth grants, agents, then sessions. If the agent revocation throws, the sessions still end;
-  the error goes up by the rules under "Personal API tokens" (after the token and grant store
-  errors), and `AllSessionsRevokedHookError` carries it as `agentRevocationError`. Call
-  `accounts.disable` again until it succeeds.
+  OAuth grants, agents, passkey enrollment tokens, then sessions. If the agent revocation
+  throws, the sessions still end; the error goes up by the rules under "Personal API tokens"
+  (after the token and grant store errors), and `AllSessionsRevokedHookError` carries it as
+  `agentRevocationError`. Call `accounts.disable` again until it succeeds.
 - `sessions.revokeAll` (sign-out everywhere) does not end agents, as it does not end API tokens
   and OAuth grants, and `onAllSessionsRevoked` is not called for them. Call
   `agents.revokeAll(accountId)` where a sign-out everywhere must also end agents, after
@@ -3203,6 +3207,10 @@ succeeded before now refuse. A custom store needs no change.
 1. `approvals.verify` with a passkey signature checks the session again after the assertion, as
    the code confirmation does. A session that ended during the ceremony yields `failed`
    (`invalid`), and `approval.failed` records the reason `session_gone`.
+2. `accounts.disable` revokes the account's passkey enrollment tokens and records
+   `enrollment.revoked` with reason `account_disabled`. A token issued before the disable does not
+   work after a re-enable: issue a new one. `AllSessionsRevokedHookError` gains the field
+   `enrollmentRevocationError`.
 
 ## Upgrade to 0.9.0
 

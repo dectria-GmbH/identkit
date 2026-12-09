@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { newAccountRecord } from "../src/accounts.js";
-import { createMemoryStore } from "../src/index.js";
+import { AllSessionsRevokedHookError, createMemoryStore } from "../src/index.js";
 import type { IdentkitStore, ThrottleRule } from "../src/storage/types.js";
 import { windowStartAt } from "../src/clock.js";
 import { attemptBudgetKey, lockoutKey } from "../src/otp-keys.js";
@@ -189,5 +189,93 @@ describe("accounts.unlock", () => {
       expect(await t.store.throttle.peek(key, t.clock.now()), name).not.toBeNull();
     }
     expect(await budgets(), "attempt budgets").toEqual([1, 1]);
+  });
+});
+
+/** A memory store whose enrollment token revocation throws while its flag is on. */
+function brokenEnrollmentStore() {
+  const memory = createMemoryStore();
+  const broken = { enrollment: true };
+  const store: IdentkitStore = {
+    ...memory,
+    enrollment: {
+      ...memory.enrollment,
+      revokeAllForAccount: (...args) =>
+        broken.enrollment
+          ? Promise.reject(new Error("no such table: identkit_enrollment_tokens"))
+          : memory.enrollment.revokeAllForAccount(...args),
+    },
+  };
+  return { store, broken };
+}
+
+describe("accounts.disable revokes passkey enrollment tokens", () => {
+  it("disable revokes the open token and records it; a re-enable brings none back", async () => {
+    const t = setup();
+    const user = await t.signIn("disable-enrollment@example.org");
+    const { token } = await t.ik.passkeys.issueEnrollmentToken(user.account.id);
+    await t.ik.accounts.disable(user.account.id);
+    expect(t.audit.ofType("enrollment.revoked")).toEqual([
+      expect.objectContaining({ accountId: user.account.id, reason: "account_disabled" }),
+    ]);
+    await t.store.accounts.setStatus(user.account.id, "active");
+    expect(await t.ik.passkeys.startRegistration({ enrollmentToken: token })).toEqual({
+      status: "denied",
+      reason: "invalid_enrollment",
+    });
+  });
+
+  it("records no enrollment.revoked for an account without an open token", async () => {
+    const t = setup();
+    const user = await t.signIn("no-enrollment@example.org");
+    await t.ik.accounts.disable(user.account.id);
+    expect(t.audit.ofType("enrollment.revoked")).toHaveLength(0);
+  });
+
+  it("a failing enrollment store still revokes the sessions; its error goes up; a retry revokes the token", async () => {
+    const { store, broken } = brokenEnrollmentStore();
+    const t = setup({ store });
+    const user = await t.signIn("broken-enrollment@example.org");
+    const { token } = await t.ik.passkeys.issueEnrollmentToken(user.account.id);
+    await expect(t.ik.accounts.disable(user.account.id)).rejects.toThrow(
+      "no such table: identkit_enrollment_tokens",
+    );
+    expect(await t.ik.sessions.validate(user.token)).toBeNull();
+    expect(t.audit.ofType("account.disabled")).toHaveLength(1);
+    broken.enrollment = false;
+    await t.ik.accounts.disable(user.account.id);
+    expect(t.audit.ofType("enrollment.revoked").map((e) => e.reason)).toEqual(["account_disabled"]);
+    await store.accounts.setStatus(user.account.id, "active");
+    expect(await t.ik.passkeys.startRegistration({ enrollmentToken: token })).toEqual({
+      status: "denied",
+      reason: "invalid_enrollment",
+    });
+  });
+
+  it("rule: hook error wins - it carries the enrollment store error, and the message names the retry", async () => {
+    const hookDown = new Error("hook down");
+    const { store } = brokenEnrollmentStore();
+    const t = setup({
+      store,
+      onAllSessionsRevoked: () => {
+        throw hookDown;
+      },
+    });
+    const user = await t.signIn("hook-enrollment@example.org");
+    await t.ik.passkeys.issueEnrollmentToken(user.account.id);
+    const error = await t.ik.accounts.disable(user.account.id).then(
+      () => null,
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(AllSessionsRevokedHookError);
+    const hookError = error as AllSessionsRevokedHookError;
+    expect(hookError.cause).toBe(hookDown);
+    expect(hookError.enrollmentRevocationError).toEqual(
+      new Error("no such table: identkit_enrollment_tokens"),
+    );
+    expect(hookError.message).toBe(
+      "onAllSessionsRevoked failed after the revocation, and the revocation of the enrollment " +
+        "tokens failed (no such table: identkit_enrollment_tokens); call accounts.disable again",
+    );
   });
 });

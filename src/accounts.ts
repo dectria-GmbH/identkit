@@ -35,9 +35,10 @@ export interface Accounts {
   get(accountId: string): Promise<AccountView | null>;
   findByEmail(email: string): Promise<AccountView | null>;
   /**
-   * Disables the account, revokes all its sessions, personal API tokens and delegated agents,
-   * and ends all its OAuth grants and codes. Records `account.disabled` only if the account was
-   * not disabled yet, so a retry after an error does not record it twice.
+   * Disables the account, revokes all its sessions, personal API tokens, delegated agents and
+   * passkey enrollment tokens, and ends all its OAuth grants and codes. Records
+   * `account.disabled` only if the account was not disabled yet, so a retry after an error does
+   * not record it twice.
    */
   disable(accountId: string): Promise<void>;
   /**
@@ -169,6 +170,19 @@ export function createAccounts(
       } catch (error) {
         agentFailure = { error };
       }
+      // Passkey enrollment tokens next, with the same rule: `startRegistration` refuses a token
+      // of a disabled account anyway, but a re-enable must not bring one back.
+      let enrollmentRevoked = 0;
+      let enrollmentFailure: { error: unknown } | null = null;
+      try {
+        enrollmentRevoked = await store.enrollment.revokeAllForAccount(accountId, clock.now());
+      } catch (error) {
+        enrollmentFailure = { error };
+      }
+      const enrollmentEvent =
+        enrollmentRevoked > 0
+          ? ({ type: "enrollment.revoked", accountId, reason: "account_disabled" } as const)
+          : null;
       let revoked: Revocation;
       try {
         revoked = await revokeAll(accountId);
@@ -185,19 +199,21 @@ export function createAccounts(
         await emitAgentsRevoked(ctx, accountId, agentIds, "account_disabled").catch(
           () => undefined,
         );
+        if (enrollmentEvent) await ctx.emit(enrollmentEvent).catch(() => undefined);
         throw error;
       }
       // Hook last: a throwing hook must not skip the audit events, nor a throwing sink the hook.
       // Which error goes up: the hook's, then the sink's, then the token store's, then the grant
-      // store's, then the agent store's. Only a failed hook leaves something live, and a refused
-      // event is lost for good: a retry of `disable` repeats the token revocation and the end of
-      // the grants, their events and the hook, but records neither `account.disabled` (the
-      // account is disabled already) nor `session.revoked` (the sessions are revoked already). The
-      // tokens and grants stay unusable while the account is disabled, but a retry is the only
-      // call that removes them. The hook's error carries the store errors as
-      // `tokenRevocationError`, `grantRevocationError` and `agentRevocationError`; the sink's
-      // error is not changed, so after it the store errors show only on the retry. With several
-      // store errors and no other, the first in that order goes up.
+      // store's, then the agent store's, then the enrollment store's. Only a failed hook leaves
+      // something live, and a refused event is lost for good: a retry of `disable` repeats the
+      // token revocation and the end of the grants, their events and the hook, but records
+      // neither `account.disabled` (the account is disabled already) nor `session.revoked` (the
+      // sessions are revoked already). The tokens and grants stay unusable while the account is
+      // disabled, but a retry is the only call that removes them. The hook's error carries the
+      // store errors as `tokenRevocationError`, `grantRevocationError`, `agentRevocationError`
+      // and `enrollmentRevocationError`; the sink's error is not changed, so after it the store
+      // errors show only on the retry. With several store errors and no other, the first in that
+      // order goes up.
       const finished = finishThenRunHook(revoked, async () => {
         let failure: { error: unknown } | null = null;
         try {
@@ -220,9 +236,14 @@ export function createAccounts(
         } catch (error) {
           failure ??= { error };
         }
+        try {
+          if (enrollmentEvent) await ctx.emit(enrollmentEvent);
+        } catch (error) {
+          failure ??= { error };
+        }
         if (failure) throw failure.error;
       });
-      const storeFailure = tokenFailure ?? grantFailure ?? agentFailure;
+      const storeFailure = tokenFailure ?? grantFailure ?? agentFailure ?? enrollmentFailure;
       if (!storeFailure) return finished;
       try {
         await finished;
@@ -234,6 +255,7 @@ export function createAccounts(
           ...(tokenFailure ? { tokenRevocationError: tokenFailure.error } : {}),
           ...(grantFailure ? { grantRevocationError: grantFailure.error } : {}),
           ...(agentFailure ? { agentRevocationError: agentFailure.error } : {}),
+          ...(enrollmentFailure ? { enrollmentRevocationError: enrollmentFailure.error } : {}),
         });
       }
       throw storeFailure.error;
