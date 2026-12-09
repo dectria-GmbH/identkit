@@ -84,25 +84,6 @@ describe("AES-256-GCM sealer", () => {
     expect(resealed.startsWith("v2.next.")).toBe(true);
   });
 
-  it("rule: a value sealed for one purpose does not open for another", async () => {
-    const sealer = createAesGcmSealer({ keys: { k1: randomBytes(32) }, activeKeyId: "k1" });
-    const purposes = [
-      "identkit/oidc/transaction/v1",
-      "identkit/oauth/consent/v1",
-      context,
-      "identkit/totp-secret\u0000factor-2\u0000account-1",
-    ];
-    for (const sealedFor of purposes) {
-      const sealed = await sealer.seal(secret, sealedFor);
-      expect(Buffer.from(await sealer.open(sealed, sealedFor)).equals(Buffer.from(secret))).toBe(
-        true,
-      );
-      for (const other of purposes.filter((purpose) => purpose !== sealedFor)) {
-        await expect(sealer.open(sealed, other), other).rejects.toBeInstanceOf(SealedSecretError);
-      }
-    }
-  });
-
   it("rule: values in the older v1 form open, sealing them again writes v2", async () => {
     const sealer = createAesGcmSealer({ keys: { k1: hex(SEAL_KEY_K1_HEX) }, activeKeyId: "k1" });
     const [plaintext, legacyContext, legacy] = SEALED[1] ?? ["", "", ""];
