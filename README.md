@@ -130,7 +130,8 @@ const session = await identkit.sessions.validate(tokenFromCookie);
 - `passkeys`: `startRegistration(grant)`, `finishRegistration(grant, response)`,
   `startSignIn()`, `finishSignIn(response)`, `startSecondFactor(pendingToken)`,
   `finishSecondFactor(pendingToken, response)`, `list(accountId)`, `remove(sessionToken, id)`,
-  `revoke(accountId, id)`, `issueEnrollmentToken(accountId)`, `revokeEnrollmentTokens(accountId)`.
+  `revoke(accountId, id)`, `issueEnrollmentToken(accountId)`, `revokeEnrollmentTokens(accountId)`,
+  `purge({ limit? })`.
 - `totp`: `startEnrolment(sessionToken)`, `confirmEnrolment(sessionToken, { factorId, code })`,
   `verifySecondFactor(pendingToken, { code })`, `get(accountId)`, `remove(sessionToken)`,
   `revoke(accountId)` (also deletes pending enrolments), `reseal(accountId)`.
@@ -178,7 +179,8 @@ const session = await identkit.sessions.validate(tokenFromCookie);
 
 Administrative calls take bare ids and trust their caller. Expose them only to privileged code, or
 check ownership yourself before you pass client input: all of `accounts`, `passkeys.list`,
-`passkeys.revoke`, `passkeys.issueEnrollmentToken`, `passkeys.revokeEnrollmentTokens`, `totp.get`,
+`passkeys.revoke`, `passkeys.issueEnrollmentToken`, `passkeys.revokeEnrollmentTokens`,
+`passkeys.purge`, `totp.get`,
 `totp.revoke`, `totp.reseal`, `recoveryCodes.status`, `recoveryCodes.revoke`,
 `sessions.revokeById`, `sessions.revokeAll`,
 `identityVerification.start`, `identityVerification.refresh`, `identityVerification.get`,
@@ -2739,9 +2741,9 @@ schema with `public` second on the path and finds every table in that schema and
 `public`.
 
 identkit does not delete expired rows, except through its purge calls (see "Operator duties").
-Remove expired challenges and sessions, pending
-credentials older than the challenge lifetime, and pending TOTP factors (`activated_at` null)
-older than `totp.enrolmentTtlSeconds`, with a scheduled job if you need to.
+`passkeys.purge` deletes expired challenges. Remove expired sessions, pending credentials older
+than the challenge lifetime, and pending TOTP factors (`activated_at` null) older than
+`totp.enrolmentTtlSeconds`, with a scheduled job if you need to.
 
 Migration `0002_totp.sql` adds the TOTP factor table and widens two check constraints (step-up
 method `totp`, challenge purpose `approval_code`). It does not change `0001_initial.sql`.
@@ -2922,6 +2924,13 @@ The e-mail code rules of 0.6.0 change the store contract:
 - `throttle.purge({ prefix, before, limit })` and `otp.purge({ before, limit })`: see the
   comments of the type `IdentkitStore`. A throttle purge never deletes a running lock.
 
+A custom store needs `challenges.purge({ before, limit })` to use `passkeys.purge`. It deletes
+at most `limit` challenges of any purpose whose `expiresAt` is before `before` and returns how
+many. It is optional in the type, so a custom store from an earlier release still compiles and
+runs; `passkeys.purge` throws `NotConfiguredError("store.challenges.purge")` for a store without
+it. A purge that races with `consumeByDigest` must leave the challenge gone, removed by exactly
+one of them.
+
 A custom store needs the member `oidcLinks` (`insert(link, { exclusive })`, `findByKey`,
 `listByAccount`, `delete`) to use OIDC sign-in. It is optional in the type, so a custom store
 from an earlier release still compiles; `createIdentkit` throws `NotConfiguredError` if the
@@ -3052,10 +3061,16 @@ identkit leaves these to the consumer:
   lockout keys by the rule below with `N` of one day plus `emailOtp.lockout.windowSeconds` (the
   address count bounds their guesses). Call
   `invitations.purge()` on a schedule, if you use invitations; it deletes invitations accepted,
-  ended or expired `retentionDays` ago. Each `passkeys.startSignIn` and each
-  `emailSignIn.requestCode` or `requestLink` writes rows without authentication (a challenge; a
-  flow, a send gate per address and client, and a mail, in both recipient modes), so without a
-  scheduled job these tables grow with every call.
+  ended or expired `retentionDays` ago. Call `passkeys.purge({ limit? })` on a schedule; it
+  deletes challenges of every purpose that expired more than five minutes ago, at most `limit`
+  (default 1000, at most 10000), and returns how many. Call it again while it returns `limit`.
+  It never deletes a live challenge while the clocks of your instances differ by less than five
+  minutes.
+  Each `passkeys.startSignIn` and each `emailSignIn.requestCode` or `requestLink` writes rows
+  without authentication (a challenge; a flow, a send gate per address and client, and a mail, in
+  both recipient modes), so without these scheduled purges the tables grow with every call. Limit
+  these routes too (the `rateLimit` hook of `identkit/web`, or an edge rule): a purge removes
+  rows only after they expire.
 - Purge `identkit_throttles` only by this rule, or not at all. A deleted row resets the failure
   counts and the lock length of its address or account, and gives an attacker a fresh set of
   guesses. The rule deletes rows that are idle: their last window started and their last lock
@@ -3196,6 +3211,24 @@ limits. No change in the API, no migration:
    custom store keeps it until 1.0; a new store may implement it as
    `() => Promise.reject(new Error("not used"))`.
 5. 1.0 removes `oauth.reserveRegistration` and drops `identkit_oauth_registration_counts`.
+
+0.10.0 adds `passkeys.purge({ limit? })`, which deletes expired challenges. Before, an operator
+removed them with their own job. No migration: the index on `expires_at` exists since
+`0001_initial.sql`.
+
+1. Call `passkeys.purge()` on a schedule, as the other purge calls (see "Operator duties"). A job
+   of your own on `identkit_challenges` can stay or go; identkit does not depend on it.
+2. Store contract: the optional method `challenges.purge({ before, limit })`. A custom store of
+   0.9.0 still compiles and runs; only `passkeys.purge` throws
+   `NotConfiguredError("store.challenges.purge")` until the store has it. The built-in stores
+   implement it.
+3. `Passkeys` gains the method `purge`. A type that implements `Passkeys` by hand needs it.
+4. Audit: a device proof whose challenge the purge already deleted (sent more than five minutes
+   after it expired) records `device_session.proof_failed` with reason `unknown_challenge`, not
+   `expired_challenge`. An alert on `unknown_challenge` can fire more often.
+5. PostgreSQL store: `challenges.consumeByDigest` answers null instead of throwing a
+   serialization failure when a concurrent call deleted the row under a `REPEATABLE READ`
+   default.
 
 ## Upgrade to 0.9.0
 
