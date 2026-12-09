@@ -140,7 +140,7 @@ describe("totp.reseal", () => {
     const enrolled = await t.signIn("enrolled@example.org");
     const { secret } = await t.enrolTotp(enrolled.token);
     const { start } = await abandonEnrolment(t, "pending@example.org");
-    expect((await t.store.totp.findPending(start.factorId))?.sealedSecret).toMatch(/^v1\.old\./);
+    expect((await t.store.totp.findPending(start.factorId))?.sealedSecret).toMatch(/^v2\.old\./);
 
     // The steps of "Secret storage and rotation" in the README.
     current = createAesGcmSealer({ keys: { old: oldKey, next: nextKey }, activeKeyId: "next" });
@@ -148,7 +148,7 @@ describe("totp.reseal", () => {
     expect(await t.ik.totp.reseal(enrolled.account.id)).toBe(true);
     expect(await t.ik.totp.purge()).toBe(1);
     expect((await t.store.totp.findActive(enrolled.account.id))?.sealedSecret).toMatch(
-      /^v1\.next\./,
+      /^v2\.next\./,
     );
     expect(await t.store.totp.findPending(start.factorId)).toBeNull();
 
