@@ -62,27 +62,16 @@ function repeatableReadDb(): Kysely<IdentkitDatabase> {
   return new Kysely<IdentkitDatabase>({ dialect: new PostgresDialect({ pool }) });
 }
 
-/** Waits until `count` statements on the challenge table wait for a lock. */
-async function lockWaiters(count: number) {
-  if (!db) throw new Error("db not initialised");
-  for (let round = 0; round < 100; round += 1) {
-    const waiting = await sql<{ n: number }>`
-      SELECT count(*)::int AS n FROM pg_stat_activity
-      WHERE datname = current_database() AND wait_event_type = 'Lock'
-        AND query ILIKE '%identkit_challenges%'`.execute(db);
-    if ((waiting.rows[0]?.n ?? 0) >= count) return;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  throw new Error(`fewer than ${count} statements wait for the challenge row`);
-}
-
 /**
  * Holds the lock of one expired challenge row, starts `first`, then the other call once `first`
- * waits for the lock, and releases when both wait. Both take their snapshot before
- * either deletes, and the lock queue decides that `first` deletes the row.
+ * waits for the lock, and releases when both wait. Both take their snapshot before either
+ * deletes. `first` holds the tuple lock and waits on the holder's transaction; the other waits on
+ * the tuple lock, so `first` deletes the row.
  */
 async function challengeRace(first: "purge" | "consume") {
   const rr = repeatableReadDb();
+  const holder = await connection();
+  const probe = await connection();
   try {
     const shown = await sql<{
       default_transaction_isolation: string;
@@ -107,48 +96,40 @@ async function challengeRace(first: "purge" | "consume") {
       expiresAt,
     });
     const calls = {
-      purge: () => purge({ before: new Date(expiresAt.getTime() + 1000), limit: 10 }),
-      consume: () => challenges.consumeByDigest(digest, "sign_in"),
+      purge: () => settle(purge({ before: new Date(expiresAt.getTime() + 1000), limit: 10 })),
+      consume: () => settle(challenges.consumeByDigest(digest, "sign_in")),
     };
 
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => (release = resolve));
-    let lockTaken!: () => void;
-    const locked = new Promise<void>((resolve) => (lockTaken = resolve));
-    const holder = rr.transaction().execute(async (trx) => {
-      await trx
-        .selectFrom("identkit_challenges")
-        .select("id")
-        .where("challenge_digest", "=", digest)
-        .forUpdate()
-        .executeTakeFirst();
-      lockTaken();
-      await released;
-    });
-    let settled: Promise<[PromiseSettledResult<number>, PromiseSettledResult<unknown>]>;
-    try {
-      await locked;
-      const purgeFirst = first === "purge" ? calls.purge() : null;
-      const consumeFirst = first === "consume" ? calls.consume() : null;
-      await lockWaiters(1);
-      settled = Promise.allSettled([purgeFirst ?? calls.purge(), consumeFirst ?? calls.consume()]);
-      await lockWaiters(2);
-    } finally {
-      release();
-      await holder;
-    }
-    const [purged, consumed] = await settled;
-    if (purged.status === "rejected") throw purged.reason;
-    if (consumed.status === "rejected") throw consumed.reason;
+    await holder.query("BEGIN");
+    await holder.query(
+      "SELECT id FROM identkit_challenges WHERE challenge_digest = $1 FOR UPDATE",
+      [digest],
+    );
+    const holderPid = await backendPid(holder);
+    const purgeFirst = first === "purge" ? calls.purge() : null;
+    const consumeFirst = first === "consume" ? calls.consume() : null;
+    const firstPid = await blockedBy(probe, [holderPid]);
+    const purging = purgeFirst ?? calls.purge();
+    const consuming = consumeFirst ?? calls.consume();
+    await blockedBy(probe, [holderPid, firstPid], [firstPid]);
+    await holder.query("COMMIT");
+
+    const purged = await purging;
+    const consumed = await consuming;
+    if (!("value" in purged)) throw purged.error;
+    if (!("value" in consumed)) throw consumed.error;
     if (first === "purge") {
       expect(purged.value).toBe(1);
       expect(consumed.value).toBeNull();
     } else {
       expect(purged.value).toBe(0);
-      expect(consumed.value).not.toBeNull();
+      expect(consumed.value).toMatchObject({ challengeDigest: digest });
     }
-    expect(await calls.consume()).toBeNull();
+    expect(await challenges.consumeByDigest(digest, "sign_in")).toBeNull();
   } finally {
+    await holder.query("ROLLBACK").catch(() => undefined);
+    await holder.end();
+    await probe.end();
     await rr.destroy();
   }
 }
@@ -1055,7 +1036,11 @@ describe.skipIf(!url)("postgresql", () => {
   });
 
   describe("challenges: a purge and a consume of one row under a REPEATABLE READ default", () => {
-    it("the purge deletes first; the consume answers null", () => challengeRace("purge"));
-    it("the consume deletes first; the purge skips the row", () => challengeRace("consume"));
+    it("the purge deletes first; the consume answers null", () => challengeRace("purge"), 15_000);
+    it(
+      "the consume deletes first; the purge skips the row",
+      () => challengeRace("consume"),
+      15_000,
+    );
   });
 });

@@ -3224,12 +3224,14 @@ removed them with their own job. No migration: the index on `expires_at` exists 
    implement it.
 3. `Passkeys` gains the method `purge`. A type that implements `Passkeys` by hand needs it.
 4. Audit: a device proof whose challenge the purge already deleted (sent more than five minutes
-   after it expired) records `device_session.proof_failed` with reason `unknown_challenge`, not
-   `expired_challenge` (or `wrong_session` for a challenge of another session). An alert on
-   `unknown_challenge` can fire more often.
+   after it expired) records `device_session.proof_failed` with reason `unknown_challenge` where
+   it recorded `expired_challenge` before (or `wrong_session` for a challenge of another
+   session). An alert on `unknown_challenge` can fire more often.
 5. PostgreSQL store: under a `REPEATABLE READ` or `SERIALIZABLE` default,
-   `challenges.consumeByDigest` runs once more after a serialization failure instead of throwing.
-   It answers null if a concurrent call deleted the row, else it returns the row.
+   `challenges.consumeByDigest` runs once more after a serialization failure or deadlock (SQLSTATE
+   40001 or 40P01) instead of throwing. It answers null if a concurrent call deleted the row, else
+   it returns the row. After a second such failure it answers null, and the challenge stays until
+   it expires.
 
 ## Upgrade to 0.9.0
 

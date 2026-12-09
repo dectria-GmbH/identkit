@@ -1219,16 +1219,21 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
             .where("purpose", "=", purpose)
             .returningAll()
             .executeTakeFirst();
-        let r;
-        try {
-          r = await consume();
-        } catch (error) {
-          if (!isLostRace(error)) throw error;
-          // Under a REPEATABLE READ or SERIALIZABLE default. Once more with a new snapshot: it
-          // finds no row if a concurrent consume or purge deleted it, else it takes the row.
-          r = await consume();
-        }
-        return r ? toChallenge(r) : null;
+        /** The deleted row, null if none, or "lost" after a serialization failure or deadlock. */
+        const attempt = async () => {
+          try {
+            return (await consume()) ?? null;
+          } catch (error) {
+            if (isLostRace(error)) return "lost" as const;
+            throw error;
+          }
+        };
+        // Under a REPEATABLE READ or SERIALIZABLE default. Once more with a new snapshot: it finds
+        // no row if a concurrent consume or purge deleted it, else it takes the row. A second
+        // loss answers null: the challenge then stays until it expires.
+        let r = await attempt();
+        if (r === "lost") r = await attempt();
+        return r === "lost" || r === null ? null : toChallenge(r);
       },
       async purge({ before, limit }) {
         // Bounded: the ids first, then one DELETE that checks the rule again. READ COMMITTED,

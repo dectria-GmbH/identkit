@@ -66,8 +66,11 @@ function scriptedStore(answer: Answer) {
   if (!tokens || !oauth || !agents) {
     throw new Error("the PostgreSQL store has apiTokens, oauth and agents");
   }
-  return { tokens, oauth, agents, sqls, steps };
+  return { tokens, oauth, agents, challenges: store.challenges, sqls, steps };
 }
+
+/** How many DELETE statements the driver saw. */
+const deletes = (sqls: string[]) => sqls.filter((s) => s.startsWith("delete")).length;
 
 const sqlError = (code: string) => Object.assign(new Error(`sqlstate ${code}`), { code });
 
@@ -110,6 +113,40 @@ describe("postgresql store without a database", () => {
     await expect(tokens.markUsed("t1", new Date(), new Date())).rejects.toThrow("sqlstate 57P01");
     const won = scriptedStore(() => ({ rows: [{ id: "t1" }] }));
     expect(await won.tokens.markUsed("t1", new Date(), new Date())).toBe(true);
+  });
+
+  it("rule: challenges.consumeByDigest runs once more after a lost race, then answers null", async () => {
+    const at = new Date();
+    const row = {
+      id: "c1",
+      challenge_digest: "d1",
+      purpose: "sign_in",
+      account_id: null,
+      session_id: null,
+      enrollment_token_digest: null,
+      payload_hash: null,
+      nonce: null,
+      created_at: at,
+      expires_at: at,
+    };
+    for (const code of ["40001", "40P01"]) {
+      let calls = 0;
+      const retried = scriptedStore(() => (calls++ === 0 ? sqlError(code) : { rows: [row] }));
+      expect(await retried.challenges.consumeByDigest("d1", "sign_in"), code).toMatchObject({
+        id: "c1",
+        challengeDigest: "d1",
+      });
+      expect(deletes(retried.sqls), code).toBe(2);
+      const lostTwice = scriptedStore(() => sqlError(code));
+      expect(await lostTwice.challenges.consumeByDigest("d1", "sign_in"), code).toBeNull();
+      expect(deletes(lostTwice.sqls), code).toBe(2);
+    }
+    // Every other error still goes up, without a second run.
+    const failed = scriptedStore(() => sqlError("57P01"));
+    await expect(failed.challenges.consumeByDigest("d1", "sign_in")).rejects.toThrow(
+      "sqlstate 57P01",
+    );
+    expect(deletes(failed.sqls)).toBe(1);
   });
 
   it("rule: agents.replaceDigest treats a serialization failure or deadlock as a lost race", async () => {
