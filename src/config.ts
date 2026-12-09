@@ -163,7 +163,10 @@ export const identkitConfigSchema = z
         enrolmentTtlSeconds: seconds(60, 900),
         /** Lifetime of a pending approval that waits for a code confirmation. */
         approvalTtlSeconds: seconds(30, 600),
-        /** Failed codes per account, across sign-in, step-up and approval. */
+        /**
+         * Failed codes per account, across sign-in, step-up and approval. Anyone with the first
+         * factor can trigger the lock; `maxLockSeconds` bounds how long one lock lasts.
+         */
         lockout: lockoutSchema,
       })
       .strict(),

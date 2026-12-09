@@ -761,7 +761,10 @@ TOTP:
   first factor (a pending session) or a session can trigger the lock: a denial of service traded
   for brute-force protection. As for e-mail codes, every success (a second factor, a step-up or a
   code approval by the owner) gives a guesser `maxConsecutiveFailures` new attempts, and a
-  persistent guesser keeps TOTP locked; `accounts.unlock(accountId)` lifts the lock.
+  persistent guesser keeps TOTP locked; `accounts.unlock(accountId)` lifts the lock. One lock
+  covers sign-in, step-up and code approvals alike and lasts up to
+  `totp.lockout.maxLockSeconds` (the schema allows 30 days). A passkey and a recovery code still
+  work while TOTP is locked. See "Operator duties".
 - Adding or removing a second factor needs a fresh step-up with the strongest factor the
   account has: passkey, else TOTP; with no factor, any fresh step-up. So a first passkey on an
   account with only TOTP needs a TOTP step-up. Removing a passkey still needs a passkey step-up.
@@ -3098,6 +3101,13 @@ identkit leaves these to the consumer:
     AND (locked_until IS NULL OR locked_until < now() - interval '30 days');
   ```
 
+- TOTP lock: the failure count is per account and shared by sign-in, step-up and code
+  approvals, so anyone with the first factor (for example access to the owner's mailbox) can
+  lock TOTP for the account. Alert on `totp.locked`. Give owners a support path that checks who
+  they are and then calls `accounts.unlock(accountId)`, and offer a passkey or recovery codes as
+  a second way in. Choose `totp.lockout.maxLockSeconds` from how fast that path answers: it
+  bounds how long one lock keeps the owner out. A shorter value also lets a persistent guesser
+  try more often after `maxConsecutiveFailures`, one attempt per lock end.
 - Restrict `accounts.unlock` and `accounts.unlockAddress` to an operator role, like every other
   administrative call.
 - Recovery codes: alert on `recovery_code.redeemed` and `recovery_code.locked`. After an
