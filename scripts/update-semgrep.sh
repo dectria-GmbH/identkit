@@ -22,11 +22,16 @@ echo "semgrep==${version}" > "${work}/requirements.in"
   --custom-compile-command "scripts/update-semgrep.sh ${version} ${date}" \
   --output-file "${root}/.semgrep/requirements.txt")
 
+# sha256sum is missing on some systems (macOS has shasum). Both print the hash first.
+sha256() {
+  if command -v sha256sum > /dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+
 mkdir -p "${work}/rules"
 : > "${root}/.semgrep/rules.sha256"
 for pack in typescript nodejs secrets; do
   curl --fail --silent --show-error --location \
     --output "${work}/rules/${pack}.yml" "https://semgrep.dev/c/p/${pack}"
-  echo "$(sha256sum "${work}/rules/${pack}.yml" | cut -d' ' -f1)  .semgrep/rules/${pack}.yml" \
+  echo "$(sha256 "${work}/rules/${pack}.yml")  .semgrep/rules/${pack}.yml" \
     >> "${root}/.semgrep/rules.sha256"
 done
