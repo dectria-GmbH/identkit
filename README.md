@@ -3228,7 +3228,7 @@ limits. No change in the API, no migration:
    `() => Promise.reject(new Error("not used"))`.
 5. 1.0 removes `oauth.reserveRegistration` and drops `identkit_oauth_registration_counts`.
 
-0.10.0 changes TOTP upkeep:
+0.10.0 changes TOTP upkeep and the rate limit of the OIDC callback:
 
 1. `totp.remove` revokes the other sessions of the account also when it answers `not_found`, as
    `passkeys.remove` does. A retry after `SessionsNotRevokedError` now completes the revocation.
@@ -3249,6 +3249,11 @@ limits. No change in the API, no migration:
    lost compare-and-set. If every attempt loses, it throws an `IdentkitError` with the code
    `totp_reseal_conflict`. Key rotation has a new order of steps: see "Secret storage and
    rotation".
+6. `identkit/web`: the handler now calls your `rateLimit` also for `GET /oidc/callback`, with
+   the route `oidcCallback`, before the code exchange with the provider. A refusal there
+   redirects (303) to `errorUrl?error=oidc_failed` and clears the transaction cookie. A
+   `rateLimit` that limits every route it sees now also limits this callback; add
+   `oidcCallback` to a list of limited routes.
 
 ## Upgrade to 0.9.0
 

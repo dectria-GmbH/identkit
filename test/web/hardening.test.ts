@@ -312,15 +312,40 @@ describe("onError", () => {
 });
 
 describe("rateLimit", () => {
-  it("is not called for a GET", async () => {
+  it("is called for every route with an effect, the OIDC callback too, but not for the session read", async () => {
     const routes: string[] = [];
     const f = await fixture({ handler: { rateLimit: ({ route }) => (routes.push(route), null) } });
     const b = f.browser();
     await b.get("/session");
-    await b.get("/oidc/callback?code=x&state=y");
     expect(routes).toEqual([]);
+    await b.get("/oidc/callback?code=x&state=y");
     await b.post("/sign-out", {});
-    expect(routes).toEqual(["signOut"]);
+    expect(routes).toEqual(["oidcCallback", "signOut"]);
+  });
+
+  it("refuses an OIDC callback before the code exchange and redirects to the error page", async () => {
+    const recorder = recordCalls();
+    const f = await fixture({
+      wrap: recorder.wrap,
+      handler: {
+        rateLimit: ({ route }) => (route === "oidcCallback" ? { retryAfterSeconds: 60 } : null),
+      },
+    });
+    const b = f.browser();
+    const begun = await b.post("/oidc/begin", { provider: "google" });
+    const { authorizationUrl } = begun.body as { authorizationUrl: string };
+    const params = await f.google.authorize(authorizationUrl, {
+      sub: "4004",
+      email: "limited@example.com",
+      email_verified: true,
+    });
+    recorder.calls.length = 0;
+    const callback = await b.get(`/oidc/callback?${params.toString()}`);
+    expect(callback.status).toBe(303);
+    expect(callback.headers.get("location")).toBe("/sign-in?error=oidc_failed");
+    expect(b.jar.has(COOKIES.oidc)).toBe(false);
+    expect(b.jar.has(COOKIES.session)).toBe(false);
+    expect(recorder.calls).toEqual([]);
   });
 });
 
