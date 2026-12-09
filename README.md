@@ -891,10 +891,14 @@ Secret storage and rotation:
   changed value or another context rejects with `SealedSecretError`, which carries no data. A
   TOTP check that cannot open the secret fails closed and throws.
 - Rotation, in this order (identkit does not run this job for you):
-  1. Add the new key and make it active, keeping the old one.
+  1. Add the new key and make it active, keeping the old one, on every instance. Count the
+     waits of step 2 from when the last instance runs with the new active key: until then, an
+     instance can still seal with the old key.
   2. Wait `totp.enrolmentTtlSeconds` plus five minutes. Every enrolment started under the old
      key is then confirmed or expired, so no pending factor sealed with it can still become
-     active.
+     active. The browser holds sealed values too: if OpenID Connect is on, also wait at least
+     `oidc.transactionTtlSeconds`; if the OAuth server is on, also wait at least
+     `oauth.consentSeconds`. A flow that began under the old key then has ended.
   3. Call `totp.reseal(accountId)` for every account with a TOTP factor; it opens with the old
      key and seals with the active one (compare-and-set). It returns false only if the account
      has no active factor. If the secret changes during each of its attempts, it throws
@@ -3105,7 +3109,8 @@ identkit leaves these to the consumer:
   approvals, so anyone with the first factor (for example access to the owner's mailbox) can
   lock TOTP for the account. Alert on `totp.locked`. Give owners a support path that checks who
   they are and then calls `accounts.unlock(accountId)`, and offer a passkey or recovery codes as
-  a second way in. Choose `totp.lockout.maxLockSeconds` from how fast that path answers: it
+  a second way in. Recovery codes have their own lock, which the same person can trigger; a
+  passkey has none. Choose `totp.lockout.maxLockSeconds` from how fast that path answers: it
   bounds how long one lock keeps the owner out. A shorter value also lets a persistent guesser
   try more often after `maxConsecutiveFailures`, one attempt per lock end.
 - Restrict `accounts.unlock` and `accounts.unlockAddress` to an operator role, like every other
@@ -3233,7 +3238,7 @@ limits. No change in the API, no migration:
 1. `totp.remove` revokes the other sessions of the account also when it answers `not_found`, as
    `passkeys.remove` does. A retry after `SessionsNotRevokedError` now completes the revocation.
    A call on an account without a TOTP factor (after a fresh step-up) now also ends its other
-   sessions and runs the recovery code cleanup.
+   sessions.
 2. New `totp.purge({ limit? })` deletes pending enrolments that expired more than five minutes
    ago (default 1000 per call, at most 10000). Call it on a schedule; a job of your own on
    `identkit_totp_factors` can stay or go. `Totp` gains the method `purge`: a type that
