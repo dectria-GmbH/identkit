@@ -204,6 +204,7 @@ describe("races with a concurrent revocation", () => {
       reason: "invalid",
     });
     expect(t.audit.ofType("approval.verified")).toHaveLength(0);
+    expect(t.audit.ofType("approval.failed").map((e) => e.reason)).toEqual(["session_gone"]);
   });
 
   it("e-mail sign-in: a first passkey registered meanwhile makes the second factor due", async () => {
