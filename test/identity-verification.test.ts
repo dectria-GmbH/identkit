@@ -86,6 +86,41 @@ describe("identity verification", () => {
     });
   });
 
+  it("a success for an account disabled meanwhile fails and links no person", async () => {
+    const t = setup({ idv: { outcome: "succeed", personKey: "person-1" } });
+    const user = await t.signIn("person@example.org");
+    const { verificationId } = await t.ik.identityVerification.start({
+      accountId: user.account.id,
+    });
+    await t.ik.accounts.disable(user.account.id);
+    expect(await t.ik.identityVerification.refresh(verificationId)).toMatchObject({
+      status: "failed",
+      failureReason: "account_not_active",
+    });
+    await t.store.accounts.setStatus(user.account.id, "active");
+    expect((await t.ik.accounts.get(user.account.id))?.identityVerified).toBe(false);
+    expect(t.audit.ofType("identity_verification.failed")).toEqual([
+      expect.objectContaining({ verificationId, reason: "account_not_active" }),
+    ]);
+    expect(t.audit.ofType("identity_verification.completed")).toHaveLength(0);
+  });
+
+  it("a success without a person key fails and links no person", async () => {
+    for (const personKey of ["", "   "]) {
+      const t = setup({ idv: { outcome: "succeed", personKey } });
+      const user = await t.signIn("person@example.org");
+      const { verificationId } = await t.ik.identityVerification.start({
+        accountId: user.account.id,
+      });
+      expect(await t.ik.identityVerification.refresh(verificationId), personKey).toMatchObject({
+        status: "failed",
+        failureReason: "invalid_person_key",
+      });
+      expect((await t.ik.accounts.get(user.account.id))?.identityVerified, personKey).toBe(false);
+      expect(t.audit.ofType("identity_verification.failed"), personKey).toHaveLength(1);
+    }
+  });
+
   it("rejects a callback with a wrong signature", async () => {
     const t = setup();
     const user = await t.signIn("person@example.org");

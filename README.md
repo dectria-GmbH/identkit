@@ -956,6 +956,10 @@ One account per person:
 - A verification reads `verified` only after the person is linked. If the link fails, it reads
   `pending` and the next `refresh` completes it. Such a verification does not time out: it waits
   for the vendor to report success again.
+- A success links no person if the account is no longer active (disabled or deleted after
+  `start`) or the person key is blank: the verification ends as `failed` with the reason
+  `account_not_active` or `invalid_person_key`. identkit cannot detect a key that is the same for
+  every person; derive it from the person in your adapter.
 
 ## Sign-in links
 
@@ -3211,6 +3215,9 @@ succeeded before now refuse. A custom store needs no change.
    `enrollment.revoked` with reason `account_disabled`. A token issued before the disable does not
    work after a re-enable: issue a new one. `AllSessionsRevokedHookError` gains the field
    `enrollmentRevocationError`.
+3. Identity verification: a vendor success for an account that is no longer active, or with a
+   blank `personKey`, ends as `failed` (reason `account_not_active` or `invalid_person_key`) and
+   links no person.
 
 ## Upgrade to 0.9.0
 
