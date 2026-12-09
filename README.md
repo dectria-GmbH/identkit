@@ -3230,17 +3230,20 @@ succeeded before now refuse. A custom store needs no change.
 2. `accounts.disable` revokes the account's passkey enrollment tokens and records
    `enrollment.revoked` with reason `account_disabled`. A token issued before the disable does not
    work after a re-enable: issue a new one. `AllSessionsRevokedHookError` gains the field
-   `enrollmentRevocationError`.
+   `enrollmentRevocationError`. The disable after a failed passkey or TOTP enrolment cleanup
+   revokes them too, and a store error on one step no longer skips the steps after it.
 3. Identity verification: a vendor success for an account that is no longer active, or with a
    blank `personKey`, ends as `failed` (reason `account_disabled`, `no_account` or
    `invalid_person_key`) and links no person.
 4. `apiTokens.create` and `apiTokens.import` read the account status again after the insert. If
-   a parallel `accounts.disable` ran, they delete the new token and return `account_disabled`.
+   a parallel `accounts.disable` ran, they delete the new token and return `account_disabled`,
+   or `no_account` if the account was deleted in between.
 5. `oidc.importLink` returns `account_disabled` for an account that is not active, also for a
    link that exists already. `OidcImportResult` gains `{ status: "account_disabled" }`: an
    exhaustive `switch` over it stops compiling. It throws `InvalidArgumentError` if no configured
    provider signs in the link (none of its kind, or for `oidc` none with its issuer): configure
-   the provider before the import.
+   the provider before the import. A migration that skips disabled accounts must run
+   `importLink` for them again after they are enabled; before 0.10.0 their links were imported.
 
 ## Upgrade to 0.9.0
 
