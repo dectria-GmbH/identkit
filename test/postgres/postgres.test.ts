@@ -66,13 +66,16 @@ function repeatableReadDb(): Kysely<IdentkitDatabase> {
  * Holds the lock of one expired challenge row, starts `first`, then the other call once `first`
  * waits for the lock, and releases when both wait. Both take their snapshot before either
  * deletes. `first` holds the tuple lock and waits on the holder's transaction; the other waits on
- * the tuple lock, so `first` deletes the row.
+ * the tuple lock, so `first` deletes the row. Each order catches one regression: purge first
+ * fails on a consume that throws on a lost race, consume first on a purge outside READ COMMITTED.
  */
 async function challengeRace(first: "purge" | "consume") {
   const rr = repeatableReadDb();
-  const holder = await connection();
-  const probe = await connection();
+  let holder: pg.Client | undefined;
+  let probe: pg.Client | undefined;
   try {
+    holder = await connection();
+    probe = await connection();
     const shown = await sql<{
       default_transaction_isolation: string;
     }>`SHOW default_transaction_isolation`.execute(rr);
@@ -127,9 +130,9 @@ async function challengeRace(first: "purge" | "consume") {
     }
     expect(await challenges.consumeByDigest(digest, "sign_in")).toBeNull();
   } finally {
-    await holder.query("ROLLBACK").catch(() => undefined);
-    await holder.end();
-    await probe.end();
+    await holder?.query("ROLLBACK").catch(() => undefined);
+    await holder?.end();
+    await probe?.end();
     await rr.destroy();
   }
 }

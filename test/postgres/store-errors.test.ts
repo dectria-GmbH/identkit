@@ -137,7 +137,9 @@ describe("postgresql store without a database", () => {
         challengeDigest: "d1",
       });
       expect(deletes(retried.sqls), code).toBe(2);
-      const lostTwice = scriptedStore(() => sqlError(code));
+      // A third run would get the row, so only two runs answer null.
+      let losses = 0;
+      const lostTwice = scriptedStore(() => (losses++ < 2 ? sqlError(code) : { rows: [row] }));
       expect(await lostTwice.challenges.consumeByDigest("d1", "sign_in"), code).toBeNull();
       expect(deletes(lostTwice.sqls), code).toBe(2);
     }
