@@ -425,6 +425,61 @@ describe("passkey registration races", () => {
     );
   });
 
+  it("a cleanup that disables the account also revokes its open enrollment tokens", async () => {
+    const inner = createMemoryStore();
+    let deleteFailures = 0;
+    let afterActivate: (() => Promise<void>) | null = null;
+    const store: IdentkitStore = {
+      ...inner,
+      credentials: {
+        ...inner.credentials,
+        activate: async (...args) => {
+          const result = await inner.credentials.activate(...args);
+          const hook = afterActivate;
+          afterActivate = null;
+          if (hook) await hook();
+          return result;
+        },
+        delete: async (...args) => {
+          if (deleteFailures > 0) {
+            deleteFailures -= 1;
+            throw new Error("connection reset");
+          }
+          return inner.credentials.delete(...args);
+        },
+      },
+    };
+    const t = setup({ store, policy: { ...emailFirstPolicy, createAccountOnFirstSignIn: false } });
+    const created = await t.ik.accounts.create({ email: "staff@example.org" });
+    if (created.status !== "created") throw new Error("not created");
+    const accountId = created.account.id;
+    const { token } = await t.ik.passkeys.issueEnrollmentToken(accountId);
+    const start = await t.ik.passkeys.startRegistration({ enrollmentToken: token });
+    if (start.status !== "ok") throw new Error("denied");
+    let open = "";
+    afterActivate = async () => {
+      await t.ik.passkeys.revokeEnrollmentTokens(accountId);
+      open = (await t.ik.passkeys.issueEnrollmentToken(accountId)).token;
+      deleteFailures = 2;
+    };
+    await expect(
+      t.ik.passkeys.finishRegistration(
+        { enrollmentToken: token },
+        t.authenticator.register(start.options),
+      ),
+    ).rejects.toThrow("connection reset");
+    expect((await t.ik.accounts.get(accountId))?.status).toBe("disabled");
+    expect(t.audit.ofType("enrollment.revoked").map((e) => e.reason)).toEqual([
+      "administrative",
+      "account_disabled",
+    ]);
+    await inner.accounts.setStatus(accountId, "active");
+    expect(await t.ik.passkeys.startRegistration({ enrollmentToken: open })).toEqual({
+      status: "denied",
+      reason: "invalid_enrollment",
+    });
+  });
+
   it("a cleanup that disables the account also revokes its API tokens", async () => {
     for (const label of ["token store works", "token store fails", "grant store fails once"]) {
       const tokenStoreFails = label === "token store fails";
@@ -515,7 +570,8 @@ describe("passkey registration races", () => {
         expect(error, label).toBeInstanceOf(PasskeyCleanupError);
         expect(reasons, label).toContain("cleanup_failed_disable_failed");
         expect(t.audit.ofType("api_token.revoked"), label).toHaveLength(0);
-        expect(t.audit.ofType("oauth.grant_ended"), label).toHaveLength(0);
+        // The steps after the failed one still ran: the grants are ended already.
+        expect(t.audit.ofType("oauth.grant_ended"), label).toHaveLength(1);
         // The operator step from the README: call accounts.disable before the re-enable.
         await t.ik.accounts.disable(accountId);
       } else {

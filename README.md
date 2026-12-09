@@ -695,11 +695,12 @@ Passkeys:
   `OperationRolledBackError`). A crash in between leaves an unusable pending row.
 - If the store fails on both deletes of that passkey, identkit tries twice to disable the
   account, ends all its sessions and throws: the passkey may still be active without a valid
-  grant. The disable, as `accounts.disable`, also revokes the account's API tokens and agents
-  and ends its OAuth grants. The audit event `passkey.registration_failed` says
-  `cleanup_failed_account_disabled` (with an `account.disabled` event, an `api_token.revoked`
-  event per token, an `oauth.grant_ended` event per grant and an `agent.revoked` event per
-  agent) or, if the disable failed too,
+  grant. The disable, as `accounts.disable`, also revokes the account's API tokens, agents and
+  passkey enrollment tokens and ends its OAuth grants. The audit event
+  `passkey.registration_failed` says `cleanup_failed_account_disabled` (with an
+  `account.disabled` event, an `api_token.revoked` event per token, an `oauth.grant_ended` event
+  per grant, an `agent.revoked` event per agent and an `enrollment.revoked` event) or, if the
+  disable failed too,
   `cleanup_failed_disable_failed`. In the second case the account may still be active, so the
   passkey can sign in, or its API tokens or OAuth grants may not be ended;
   `finishRegistration` then throws `PasskeyCleanupError`, which names the account and the
@@ -709,7 +710,7 @@ Passkeys:
   account again in the store; identkit has no call to enable an account. Enabling it first
   brings the passkey back into use. After `cleanup_failed_disable_failed`, the operator also
   calls `accounts.disable(accountId)` until it succeeds before the account is enabled again;
-  otherwise its API tokens and OAuth grants can come back into use.
+  otherwise its API tokens, OAuth grants and enrollment tokens can come back into use.
 - A registration that is already running is cancelled only by revocation, not by a token
   rotation: `rotate` and step-ups keep the session, so a registration started before them
   completes. Use `sessions.revokeById` or `revokeAll` to cut off a stolen session.
@@ -739,17 +740,19 @@ TOTP:
   and then lost its reply. If the store fails on every delete (two tries, then a delete of all
   the account's factors), identkit tries twice to disable the account, ends all its sessions
   and throws: the factor may still be active, and someone without the grant may know its
-  secret. The disable, as `accounts.disable`, also revokes the account's API tokens and agents
-  and ends its OAuth grants. The audit event `totp.enrolment_failed` says
-  `cleanup_failed_account_disabled` (with an `account.disabled` event, an `api_token.revoked`
-  event per token, an `oauth.grant_ended` event per grant and an `agent.revoked` event per
-  agent) or, if the disable failed too,
+  secret. The disable, as `accounts.disable`, also revokes the account's API tokens, agents and
+  passkey enrollment tokens and ends its OAuth grants. The audit event `totp.enrolment_failed`
+  says `cleanup_failed_account_disabled` (with an `account.disabled` event, an
+  `api_token.revoked` event per token, an `oauth.grant_ended` event per grant, an
+  `agent.revoked` event per agent and an `enrollment.revoked` event) or, if the disable failed
+  too,
   `cleanup_failed_disable_failed`: the account may still be active, or its API tokens or OAuth
   grants may not be ended. On the error paths no enrolment grant may have been lost; the account
   is disabled all the same. An operator removes the factor with `totp.revoke(accountId)` and
   enables the account again in the store; identkit has no call to enable an account. After
   `cleanup_failed_disable_failed`, the operator first calls `accounts.disable(accountId)` until
-  it succeeds; otherwise the account's API tokens and OAuth grants can come back into use.
+  it succeeds; otherwise the account's API tokens, OAuth grants and enrollment tokens can come
+  back into use.
 - A code is accepted within `driftSteps` time steps on either side of the current one. All
   candidates are computed and compared in constant time.
 - Replay: the store keeps the latest accepted time step per factor and accepts a step only if

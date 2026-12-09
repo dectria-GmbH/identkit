@@ -1,7 +1,10 @@
 import { toAccountView, type AccountView } from "./account-view.js";
-import { emitAgentsRevoked, revokeAllAgents } from "./agents.js";
-import { emitApiTokensRevoked, revokeAllApiTokens } from "./api-tokens.js";
-import { emitOAuthGrantsEnded, endAllOAuthGrants } from "./oauth/grant-end.js";
+import {
+  emitEndedAccess,
+  endAccountAccess,
+  firstFailure,
+  noEndedAccess,
+} from "./account-disable.js";
 import { addSeconds } from "./clock.js";
 import type { Context } from "./context.js";
 import { randomId } from "./crypto.js";
@@ -19,7 +22,7 @@ import {
   type SessionInternals,
   type Sessions,
 } from "./sessions.js";
-import type { OAuthGrantRecord, SessionRecord, TotpFactorRecord } from "./storage/types.js";
+import type { SessionRecord, TotpFactorRecord } from "./storage/types.js";
 import { totpEnrolmentThrottleKey, totpThrottleKey } from "./throttle-keys.js";
 import {
   base32Encode,
@@ -439,23 +442,16 @@ export function createTotp(
       // ends.
       const remove = async () => store.totp.delete(factor.id, factor.accountId);
       const removeAll = async () => store.totp.deleteAllForAccount(factor.accountId);
-      // As `accounts.disable`: the status, then the account's API tokens, its OAuth grants and
-      // its agents. A token, grant or agent store error counts as a failed disable: an operator
-      // who enables the account again must know that they may still be live. What each attempt
-      // ended is kept across the retry: a retry after a grant store error finds the tokens
-      // revoked already, and their events must still be recorded.
-      const ended: { tokenIds: string[]; grants: OAuthGrantRecord[]; agentIds: string[] } = {
-        tokenIds: [],
-        grants: [],
-        agentIds: [],
-      };
+      // As `accounts.disable`: the status, then the account's API tokens, its OAuth grants, its
+      // agents and its passkey enrollment tokens. A store error on any of them counts as a
+      // failed disable: an operator who enables the account again must know that they may
+      // still be live. What each attempt ended is kept across the retry: a retry after a grant
+      // store error finds the tokens revoked already, and their events must still be recorded.
+      const ended = noEndedAccess();
       const disable = async () => {
         await store.accounts.setStatus(factor.accountId, "disabled");
-        ended.tokenIds.push(
-          ...(await revokeAllApiTokens(ctx, factor.accountId, "account_disabled")),
-        );
-        ended.grants.push(...(await endAllOAuthGrants(ctx, factor.accountId)));
-        ended.agentIds.push(...(await revokeAllAgents(ctx, factor.accountId, "account_disabled")));
+        const failure = firstFailure(await endAccountAccess(ctx, factor.accountId, ended));
+        if (failure) throw failure.error;
       };
       // Removes the factor and revokes every session of the account. Returns the revocation, or
       // null and the store's error if the revocation failed, for `finishRollback`. If the factor
@@ -494,18 +490,7 @@ export function createTotp(
               .catch(() => undefined);
           }
           // Also after a failed disable: what an attempt ended stays ended.
-          await emitApiTokensRevoked(
-            ctx,
-            factor.accountId,
-            ended.tokenIds,
-            "account_disabled",
-          ).catch(() => undefined);
-          await emitOAuthGrantsEnded(ctx, factor.accountId, ended.grants, "account_disabled").catch(
-            () => undefined,
-          );
-          await emitAgentsRevoked(ctx, factor.accountId, ended.agentIds, "account_disabled").catch(
-            () => undefined,
-          );
+          await emitEndedAccess(ctx, factor.accountId, ended).catch(() => undefined);
           cleanupFailure = { error };
         }
         // Always, also after a failed delete: every session of the account ends.
