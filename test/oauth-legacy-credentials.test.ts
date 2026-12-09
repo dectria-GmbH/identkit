@@ -90,20 +90,20 @@ describe("oauth legacy verifiers and other identkit credentials", () => {
   });
 });
 
-describe("oauth legacy verifiers: what reaches them", () => {
-  /** Presents the token at all three call sites and counts the verifier calls. */
-  async function present(token: string, legacy: LegacyOptions = {}) {
-    const { t, verifyAccessToken, verifyRefreshToken } = legacySetup(legacy);
-    const client = await createOAuthTestClient(t.ik.oauth);
-    await t.ik.oauth.validateAccessToken(token);
-    await client.revoke(token);
-    await client.refresh(token);
-    return {
-      access: verifyAccessToken.mock.calls.length,
-      refresh: verifyRefreshToken.mock.calls.length,
-    };
-  }
+/** Presents the token at all three call sites and counts the verifier calls. */
+async function present(token: string, legacy: LegacyOptions = {}) {
+  const { t, verifyAccessToken, verifyRefreshToken } = legacySetup(legacy);
+  const client = await createOAuthTestClient(t.ik.oauth);
+  await t.ik.oauth.validateAccessToken(token);
+  await client.revoke(token);
+  await client.refresh(token);
+  return {
+    access: verifyAccessToken.mock.calls.length,
+    refresh: verifyRefreshToken.mock.calls.length,
+  };
+}
 
+describe("oauth legacy verifiers: what reaches them", () => {
   // validateAccessToken calls the access verifier; revoke calls the refresh verifier, then the
   // access verifier; the refresh grant calls the refresh verifier.
   const reached = { access: 2, refresh: 2 };
