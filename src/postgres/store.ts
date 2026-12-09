@@ -1212,19 +1212,23 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
           .execute();
       },
       async consumeByDigest(digest, purpose) {
-        try {
-          const r = await db
+        const consume = () =>
+          db
             .deleteFrom("identkit_challenges")
             .where("challenge_digest", "=", digest)
             .where("purpose", "=", purpose)
             .returningAll()
             .executeTakeFirst();
-          return r ? toChallenge(r) : null;
+        let r;
+        try {
+          r = await consume();
         } catch (error) {
-          // Under a REPEATABLE READ default, a concurrent consume or purge deleted the row.
-          if (isLostRace(error)) return null;
-          throw error;
+          if (!isLostRace(error)) throw error;
+          // Under a REPEATABLE READ or SERIALIZABLE default. Once more with a new snapshot: it
+          // finds no row if a concurrent consume or purge deleted it, else it takes the row.
+          r = await consume();
         }
+        return r ? toChallenge(r) : null;
       },
       async purge({ before, limit }) {
         // Bounded: the ids first, then one DELETE that checks the rule again. READ COMMITTED,
