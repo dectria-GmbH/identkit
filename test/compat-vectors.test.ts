@@ -1,4 +1,4 @@
-import { createDecipheriv } from "node:crypto";
+import { createDecipheriv, hkdfSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   approvalChallenge,
@@ -17,6 +17,7 @@ import {
   SEAL_KEY_K1_HEX,
   SEAL_KEY_OLD_HEX,
   SEALED,
+  SEALED_V2,
   LATER_DIGESTS,
 } from "./compat-vectors.js";
 
@@ -83,26 +84,45 @@ describe("compatibility with values stored by identkit 0.1.1", () => {
     }
   });
 
-  it("rule: new sealed values keep the 0.1.1 format and open with plain AES-256-GCM", async () => {
+  it("rule: values sealed in the 0.10.0 form open, also with a rotated-out key", async () => {
+    const opener = sealer();
+    for (const [plaintext, context, sealed] of SEALED_V2) {
+      expect(Buffer.from(await opener.open(sealed, context)).toString("hex")).toBe(plaintext);
+    }
+  });
+
+  it("rule: new sealed values use a key derived per context and open with node:crypto", async () => {
     const plaintext = hex("000102030405060708090a0b0c0d0e0f10111213");
     const context = "identkit/totp-secret\u0000factor-1\u0000account-1";
     const sealed = await sealer().seal(plaintext, context);
     const [format, keyId, iv, ciphertext, tag, ...rest] = sealed.split(".");
-    expect([format, keyId, rest.length]).toEqual(["v1", "k1", 0]);
-    const decipher = createDecipheriv(
-      "aes-256-gcm",
-      hex(SEAL_KEY_K1_HEX),
-      Buffer.from(iv ?? "", "base64url"),
-      { authTagLength: 16 },
-    );
-    decipher.setAAD(Buffer.from(`identkit/sealed/v1\u0000k1\u0000${context}`, "utf8"));
-    decipher.setAuthTag(Buffer.from(tag ?? "", "base64url"));
-    const opened = Buffer.concat([
-      decipher.update(Buffer.from(ciphertext ?? "", "base64url")),
-      decipher.final(),
-    ]);
-    expect(opened.toString("hex")).toBe(Buffer.from(plaintext).toString("hex"));
+    expect([format, keyId, rest.length]).toEqual(["v2", "k1", 0]);
     expect(Buffer.from(iv ?? "", "base64url").byteLength).toBe(12);
+    const decrypt = (key: Uint8Array) => {
+      const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv ?? "", "base64url"), {
+        authTagLength: 16,
+      });
+      decipher.setAAD(Buffer.from(`identkit/sealed/v2\u0000k1\u0000${context}`, "utf8"));
+      decipher.setAuthTag(Buffer.from(tag ?? "", "base64url"));
+      return Buffer.concat([
+        decipher.update(Buffer.from(ciphertext ?? "", "base64url")),
+        decipher.final(),
+      ]).toString("hex");
+    };
+    const derive = (info: string) =>
+      new Uint8Array(
+        hkdfSync(
+          "sha256",
+          hex(SEAL_KEY_K1_HEX),
+          new Uint8Array(0),
+          `identkit/sealed/v2\u0000${info}`,
+          32,
+        ),
+      );
+    expect(decrypt(derive(context))).toBe(Buffer.from(plaintext).toString("hex"));
+    // Neither the configured key itself nor the key of another purpose opens it.
+    expect(() => decrypt(hex(SEAL_KEY_K1_HEX))).toThrow();
+    expect(() => decrypt(derive("identkit/oidc/transaction/v1"))).toThrow();
   });
 
   it("rule: payload hashes match 0.1.1, sync and async", async () => {

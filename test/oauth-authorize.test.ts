@@ -39,7 +39,7 @@ describe("oauth authorize.begin", () => {
     });
     expect(begun).toEqual({
       status: "consent",
-      ticket: expect.stringMatching(/^v1\./),
+      ticket: expect.stringMatching(/^v2\./),
       expiresAt: new Date(clock.now().getTime() + 600_000),
       client: { id: client.clientId, name: "Example client", redirectUri: client.redirectUri },
       resource: RESOURCE,

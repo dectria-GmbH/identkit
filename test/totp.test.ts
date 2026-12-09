@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createCipheriv, randomBytes } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createAesGcmSealer,
@@ -1077,14 +1077,49 @@ describe("TOTP secrets", () => {
     const t = setup({ sealer });
     const user = await t.signIn("person@example.org");
     const { secret } = await t.enrolTotp(user.token);
-    expect((await t.store.totp.findActive(user.account.id))?.sealedSecret).toMatch(/^v1\.old\./);
+    expect((await t.store.totp.findActive(user.account.id))?.sealedSecret).toMatch(/^v2\.old\./);
 
     current = createAesGcmSealer({ keys: { old: oldKey, next: nextKey }, activeKeyId: "next" });
     expect(await t.ik.totp.reseal(user.account.id)).toBe(true);
-    expect((await t.store.totp.findActive(user.account.id))?.sealedSecret).toMatch(/^v1\.next\./);
+    expect((await t.store.totp.findActive(user.account.id))?.sealedSecret).toMatch(/^v2\.next\./);
     expect(t.audit.ofType("totp.resealed")).toHaveLength(1);
 
     current = createAesGcmSealer({ keys: { next: nextKey }, activeKeyId: "next" });
+    t.clock.advanceSeconds(STEP);
+    expect((await stepUpTotp(t, user.token, t.totpCode(secret))).status).toBe("granted");
+  });
+
+  it("reseal: moves a factor sealed in the v1 form to v2 under the same key", async () => {
+    const key = randomBytes(32);
+    const current = createAesGcmSealer({ keys: { k1: key }, activeKeyId: "k1" });
+    // Seals in the v1 form as identkit before 0.10.0 wrote it: the configured key encrypts
+    // directly. Opening goes through the current sealer.
+    let sealer: SecretSealer = {
+      seal: (plaintext, context) => {
+        const iv = randomBytes(12);
+        const cipher = createCipheriv("aes-256-gcm", key, iv, { authTagLength: 16 });
+        cipher.setAAD(Buffer.from(`identkit/sealed/v1\u0000k1\u0000${context}`, "utf8"));
+        const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+        const parts = [iv, ciphertext, cipher.getAuthTag()].map((p) => p.toString("base64url"));
+        return Promise.resolve(["v1", "k1", ...parts].join("."));
+      },
+      open: (sealed, context) => current.open(sealed, context),
+    };
+    const t = setup({
+      sealer: {
+        seal: (plaintext, context) => sealer.seal(plaintext, context),
+        open: (sealed, context) => sealer.open(sealed, context),
+      },
+    });
+    const user = await t.signIn("person@example.org");
+    const { secret } = await t.enrolTotp(user.token);
+    const legacy = (await t.store.totp.findActive(user.account.id))?.sealedSecret;
+    expect(legacy).toMatch(/^v1\.k1\./);
+
+    sealer = current;
+    expect(await t.ik.totp.reseal(user.account.id)).toBe(true);
+    const resealed = (await t.store.totp.findActive(user.account.id))?.sealedSecret;
+    expect(resealed).toMatch(/^v2\.k1\./);
     t.clock.advanceSeconds(STEP);
     expect((await stepUpTotp(t, user.token, t.totpCode(secret))).status).toBe("granted");
   });

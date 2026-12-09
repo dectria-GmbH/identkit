@@ -113,8 +113,9 @@ export interface Totp {
    */
   revoke(accountId: string): Promise<boolean>;
   /**
-   * Administrative: seals the account's TOTP secret again with the sealer's active key, for
-   * key rotation. Returns false if the account has no active factor.
+   * Administrative: seals the account's TOTP secret again with the sealer's active key and in
+   * its current form, for key rotation and to move `v1.` values of `createAesGcmSealer` to
+   * `v2.`. Returns false if the account has no active factor.
    */
   reseal(accountId: string): Promise<boolean>;
 }
