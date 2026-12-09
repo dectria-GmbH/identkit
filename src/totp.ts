@@ -7,11 +7,11 @@ import type { Context } from "./context.js";
 import { randomId } from "./crypto.js";
 import { assertMethodAllowed } from "./email-otp.js";
 import {
-  IdentkitError,
   InvalidArgumentError,
   MethodNotAllowedError,
   NotConfiguredError,
   SessionsNotRevokedError,
+  TotpResealConflictError,
 } from "./errors.js";
 import { runAll } from "./first-error.js";
 import { isRecord } from "./records.js";
@@ -125,8 +125,8 @@ export interface Totp {
    * Administrative: seals the account's TOTP secret again with the sealer's active key, for
    * key rotation. Returns false if the account has no active factor. If the stored secret
    * changes between its read and its write (a concurrent reseal, or a removal and a new
-   * enrolment), it reads it again. If that happens on every attempt, it throws an
-   * `IdentkitError` with the code `totp_reseal_conflict`; call it again.
+   * enrolment), it reads it again. If that happens on every attempt, it throws
+   * `TotpResealConflictError` (code `totp_reseal_conflict`); call it again.
    */
   reseal(accountId: string): Promise<boolean>;
   /**
@@ -830,10 +830,7 @@ export function createTotp(
           return true;
         }
       }
-      throw new IdentkitError(
-        "totp_reseal_conflict",
-        "the TOTP secret changed during every reseal attempt; call totp.reseal again",
-      );
+      throw new TotpResealConflictError(accountId);
     },
 
     async purge(options) {

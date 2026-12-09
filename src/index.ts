@@ -86,6 +86,7 @@ export {
   OperationRolledBackError,
   PasskeyCleanupError,
   SessionsNotRevokedError,
+  TotpResealConflictError,
 } from "./errors.js";
 export { NodeCryptoUnavailableError } from "./node-crypto.js";
 export {

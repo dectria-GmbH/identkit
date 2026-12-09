@@ -897,8 +897,8 @@ Secret storage and rotation:
      active.
   3. Call `totp.reseal(accountId)` for every account with a TOTP factor; it opens with the old
      key and seals with the active one (compare-and-set). It returns false only if the account
-     has no active factor. If the secret changes during each of its attempts, it throws an
-     `IdentkitError` with the code `totp_reseal_conflict`; call it again.
+     has no active factor. If the secret changes during each of its attempts, it throws
+     `TotpResealConflictError` (code `totp_reseal_conflict`); call it again.
   4. Call `totp.purge()` until it returns 0. It deletes the expired pending factors, the only
      rows that `reseal` does not reach.
   5. When no stored value starts with `v1.<oldKeyId>.`, drop the old key.
@@ -3246,9 +3246,9 @@ limits. No change in the API, no migration:
    partial index, additive; apply it before or after the deploy.
 5. `totp.reseal` reads the factor again after a lost compare-and-set, up to three times, and
    returns false only if the account has no active factor. Before, it returned false also for a
-   lost compare-and-set. If every attempt loses, it throws an `IdentkitError` with the code
-   `totp_reseal_conflict`. Key rotation has a new order of steps: see "Secret storage and
-   rotation".
+   lost compare-and-set. If every attempt loses, it throws the new `TotpResealConflictError`
+   (code `totp_reseal_conflict`, exported from `identkit`). Key rotation has a new order of
+   steps: see "Secret storage and rotation".
 6. `identkit/web`: the handler now calls your `rateLimit` also for `GET /oidc/callback`, with
    the route `oidcCallback`, before the code exchange with the provider. A refusal there
    redirects (303) to `errorUrl?error=oidc_failed` and clears the transaction cookie. A

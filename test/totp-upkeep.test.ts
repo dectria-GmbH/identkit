@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   createAesGcmSealer,
   createMemoryStore,
-  IdentkitError,
   InvalidArgumentError,
   NotConfiguredError,
+  TotpResealConflictError,
   type IdentkitStore,
   type SecretSealer,
 } from "../src/index.js";
@@ -189,8 +189,9 @@ describe("totp.reseal", () => {
 
     state.loseNext = 3;
     const error = await t.ik.totp.reseal(user.account.id).catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(IdentkitError);
-    expect((error as IdentkitError).code).toBe("totp_reseal_conflict");
+    expect(error).toBeInstanceOf(TotpResealConflictError);
+    expect((error as TotpResealConflictError).code).toBe("totp_reseal_conflict");
+    expect((error as TotpResealConflictError).accountId).toBe(user.account.id);
     expect(t.audit.ofType("totp.resealed")).toHaveLength(0);
   });
 });
