@@ -5,12 +5,43 @@ import {
   createMemoryStore,
   NotConfiguredError,
 } from "../src/index.js";
+import type { IdentkitStore } from "../src/storage/types.js";
 import {
   createRecordingAuditSink,
   createRecordingMailSender,
   createTestSealer,
 } from "../src/testing/index.js";
 import { emailFirstPolicy, setup, testConfig } from "./helpers.js";
+
+/** A memory store whose next `linkPerson` or `finalize` call throws once. */
+function failingVerificationStore() {
+  const inner = createMemoryStore();
+  const fail = { linkPerson: false, finalize: false };
+  const store: IdentkitStore = {
+    ...inner,
+    accounts: {
+      ...inner.accounts,
+      linkPerson: async (...args) => {
+        if (fail.linkPerson) {
+          fail.linkPerson = false;
+          throw new Error("connection reset");
+        }
+        return inner.accounts.linkPerson(...args);
+      },
+    },
+    verifications: {
+      ...inner.verifications,
+      finalize: async (...args) => {
+        if (fail.finalize) {
+          fail.finalize = false;
+          throw new Error("connection reset");
+        }
+        return inner.verifications.finalize(...args);
+      },
+    },
+  };
+  return { store, fail };
+}
 
 describe("identity verification", () => {
   it("succeeds through a callback and links the person to the account", async () => {
@@ -103,6 +134,45 @@ describe("identity verification", () => {
       expect.objectContaining({ verificationId, reason: "account_disabled" }),
     ]);
     expect(t.audit.ofType("identity_verification.completed")).toHaveLength(0);
+  });
+
+  it("a retry for an account disabled meanwhile fails and links no person", async () => {
+    const { store, fail } = failingVerificationStore();
+    const t = setup({ store, idv: { outcome: "succeed", personKey: "person-1" } });
+    const user = await t.signIn("person@example.org");
+    const { verificationId } = await t.ik.identityVerification.start({
+      accountId: user.account.id,
+    });
+    fail.linkPerson = true;
+    await expect(t.ik.identityVerification.refresh(verificationId)).rejects.toThrow(
+      "connection reset",
+    );
+    await t.ik.accounts.disable(user.account.id);
+    expect(await t.ik.identityVerification.refresh(verificationId)).toMatchObject({
+      status: "failed",
+      failureReason: "account_disabled",
+    });
+    await store.accounts.setStatus(user.account.id, "active");
+    expect((await t.ik.accounts.get(user.account.id))?.identityVerified).toBe(false);
+  });
+
+  it("a retry after a link that did not finish ends verified, also for a disabled account", async () => {
+    const { store, fail } = failingVerificationStore();
+    const t = setup({ store, idv: { outcome: "succeed", personKey: "person-1" } });
+    const user = await t.signIn("person@example.org");
+    const { verificationId } = await t.ik.identityVerification.start({
+      accountId: user.account.id,
+    });
+    fail.finalize = true;
+    await expect(t.ik.identityVerification.refresh(verificationId)).rejects.toThrow(
+      "connection reset",
+    );
+    await t.ik.accounts.disable(user.account.id);
+    expect((await t.ik.identityVerification.refresh(verificationId))?.status).toBe("verified");
+    expect(t.audit.ofType("identity_verification.completed")).toEqual([
+      expect.objectContaining({ verificationId }),
+    ]);
+    expect(t.audit.ofType("identity_verification.failed")).toHaveLength(0);
   });
 
   it("a success without a person key fails and links no person", async () => {

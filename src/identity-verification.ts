@@ -116,19 +116,25 @@ export function createIdentityVerification(ctx: Context): IdentityVerification {
   }
 
   /**
-   * Why a vendor success must not link the person, or null: a blank person key, or an account
-   * that is no longer active (disabled or deleted after `start`).
+   * The digest of the person key to link, or why a vendor success must not link the person: a
+   * blank person key, or an account that is no longer active (disabled or deleted after
+   * `start`). An account that holds this person already counts as linked: an earlier call
+   * linked it and did not finish, and the verification then ends as `verified`.
    */
-  async function linkRefusal(
+  async function checkLink(
     record: VerificationRecord,
     result: Extract<VendorResult, { status: "verified" }>,
-  ): Promise<string | null> {
+  ): Promise<{ refusal: string } | { refusal: null; personKeyDigest: string }> {
     if (typeof result.personKey !== "string" || result.personKey.trim() === "") {
-      return "invalid_person_key";
+      return { refusal: "invalid_person_key" };
     }
+    const personKeyDigest = await hasher.digest("person-key", result.personKey);
     const account = await store.accounts.findById(record.accountId);
-    if (!account) return "no_account";
-    return account.status === "active" ? null : "account_disabled";
+    if (!account) return { refusal: "no_account" };
+    if (account.status !== "active" && account.personKeyDigest !== personKeyDigest) {
+      return { refusal: "account_disabled" };
+    }
+    return { refusal: null, personKeyDigest };
   }
 
   /** Links the person and moves a `processing` verification to its final state. */
@@ -137,8 +143,9 @@ export function createIdentityVerification(ctx: Context): IdentityVerification {
     result: Extract<VendorResult, { status: "verified" }>,
     now: Date,
   ): Promise<VerificationRecord> {
-    const refusal = await linkRefusal(record, result);
-    if (refusal) {
+    const check = await checkLink(record, result);
+    const refusal = check.refusal;
+    if (refusal !== null) {
       const changed = await store.verifications.finalize(record.id, {
         status: "failed",
         assuranceLevel: null,
@@ -156,10 +163,9 @@ export function createIdentityVerification(ctx: Context): IdentityVerification {
       }
       return (await store.verifications.findById(record.id)) ?? record;
     }
-    const personKeyDigest = await hasher.digest("person-key", result.personKey);
     const linked = await store.accounts.linkPerson(
       record.accountId,
-      personKeyDigest,
+      check.personKeyDigest,
       result.assuranceLevel,
       now,
     );

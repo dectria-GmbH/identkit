@@ -961,8 +961,10 @@ One account per person:
   for the vendor to report success again.
 - A success links no person if the account is no longer active (disabled or deleted after
   `start`) or the person key is blank: the verification ends as `failed` with the reason
-  `account_disabled`, `no_account` or `invalid_person_key`. identkit cannot detect a key that is the same for
-  every person; derive it from the person in your adapter.
+  `account_disabled`, `no_account` or `invalid_person_key`. A retry after a link that did not
+  finish ends as `verified`, also if the account was disabled in between: the person is linked
+  already. identkit cannot detect a key that is the same for every person; derive it from the
+  person in your adapter.
 
 ## Sign-in links
 
