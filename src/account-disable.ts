@@ -35,6 +35,16 @@ export function firstFailure(failures: EndAccessFailures): { error: unknown } | 
   return failures.tokens ?? failures.grants ?? failures.agents ?? failures.enrollment;
 }
 
+/** Runs one step of `endAccountAccess` and returns its error instead of throwing it. */
+async function step(run: () => Promise<void>): Promise<{ error: unknown } | null> {
+  try {
+    await run();
+    return null;
+  } catch (error) {
+    return { error };
+  }
+}
+
 /**
  * The side effects of an account disable, after its status was set: revokes the API tokens, ends
  * the OAuth grants and codes, revokes the agents and the passkey enrollment tokens, in this
@@ -46,14 +56,6 @@ export async function endAccountAccess(
   accountId: string,
   ended: EndedAccess,
 ): Promise<EndAccessFailures> {
-  const step = async (run: () => Promise<void>) => {
-    try {
-      await run();
-      return null;
-    } catch (error) {
-      return { error };
-    }
-  };
   return {
     tokens: await step(async () => {
       ended.tokenIds.push(...(await revokeAllApiTokens(ctx, accountId, REASON)));
