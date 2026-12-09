@@ -1532,7 +1532,9 @@ Accounts and sessions:
 
 - `accounts.disable` revokes every token of the account (reason `account_disabled`), also when
   the option `apiTokens` is not set, if the store has `apiTokens`. And `verify` refuses a token
-  whose account is not active, also one that a parallel `create` stored after the revocation.
+  whose account is not active. `create` and `import` read the account status again after the
+  insert and delete the new token if the account is no longer active (`account_disabled`), so a
+  parallel disable leaves no token that a later re-enable brings back.
   If the token revocation throws (for example on a schema without the token table),
   `accounts.disable` still revokes the sessions, offers its events to the sink and runs
   `onAllSessionsRevoked`. The error that goes up, in this order:
@@ -2520,6 +2522,8 @@ Scopes and rights: identkit cannot know the principal's rights. It guarantees on
 agent's scopes are a subset of `allowedScopes`. Check in `admit` that the principal holds what
 it delegates, and intersect the agent's scopes (or your grant behind `ref`) with the
 principal's current rights on every decision, so an agent loses a right when its person does.
+`import` does not call `admit`: it is an administrative call for agents that your earlier system
+admitted. Check the imported scopes against the principal's rights yourself before the import.
 
 Accounts and sessions:
 
@@ -3218,6 +3222,8 @@ succeeded before now refuse. A custom store needs no change.
 3. Identity verification: a vendor success for an account that is no longer active, or with a
    blank `personKey`, ends as `failed` (reason `account_not_active` or `invalid_person_key`) and
    links no person.
+4. `apiTokens.create` and `apiTokens.import` read the account status again after the insert. If
+   a parallel `accounts.disable` ran, they delete the new token and return `account_disabled`.
 
 ## Upgrade to 0.9.0
 

@@ -330,6 +330,19 @@ export function createApiTokens(ctx: Context, options: ApiTokenOptions): ApiToke
     return account.status === "active" ? null : ("account_disabled" as const);
   }
 
+  /**
+   * Checks the account again after the insert and deletes the new token if the account is no
+   * longer active. `accounts.disable` sets the status before it revokes the tokens: a disable
+   * that ran between the first check and the insert missed this token, and this read sees its
+   * status. If the delete fails, its error goes up; `verify` refuses the token while the
+   * account is disabled.
+   */
+  async function withdrawIfInactive(record: ApiTokenRecord) {
+    const refused = await accountState(record.accountId);
+    if (refused) await store.delete(record.id, record.accountId);
+    return refused;
+  }
+
   return {
     async create(input) {
       if (typeof input !== "object" || input === null) {
@@ -369,6 +382,8 @@ export function createApiTokens(ctx: Context, options: ApiTokenOptions): ApiToke
       if (inserted === "limit_reached") return { status: "limit_reached" };
       // 256 random bits: a digest that exists means a broken random source or store.
       if (inserted !== "inserted") throw new Error("api token digest exists");
+      const withdrawn = await withdrawIfInactive(record);
+      if (withdrawn) return { status: withdrawn };
       await emitOrRollBack(record, {
         type: "api_token.created",
         accountId,
@@ -557,6 +572,8 @@ export function createApiTokens(ctx: Context, options: ApiTokenOptions): ApiToke
       });
       if (inserted === "limit_reached") return { status: "limit_reached" };
       if (inserted === "digest_taken") return (await settle()) ?? { status: "digest_taken" };
+      const withdrawn = await withdrawIfInactive(record);
+      if (withdrawn) return { status: withdrawn };
       await emitOrRollBack(record, {
         type: "api_token.imported",
         accountId,

@@ -1213,3 +1213,62 @@ describe("api tokens: import dates", () => {
     expect(noCreatedAt.status).toBe("imported");
   });
 });
+
+/** A memory store that disables the account right before the next token insert. */
+function disablingStore() {
+  const memory = createMemoryStore();
+  const tokens = memory.apiTokens;
+  if (!tokens) throw new Error("memory store has apiTokens");
+  const hooks: { beforeInsert: (() => Promise<void>) | null } = { beforeInsert: null };
+  const store: IdentkitStore = {
+    ...memory,
+    apiTokens: {
+      ...tokens,
+      insert: async (...args) => {
+        const hook = hooks.beforeInsert;
+        hooks.beforeInsert = null;
+        if (hook) await hook();
+        return tokens.insert(...args);
+      },
+    },
+  };
+  return { store, hooks };
+}
+
+describe("api tokens: a disable that runs during create or import", () => {
+  it("rule: create and import store no token for an account disabled before the insert", async () => {
+    for (const operation of ["create", "import"] as const) {
+      const { store, hooks } = disablingStore();
+      const t = tokenSetup({ store });
+      const accountId = await t.account();
+      hooks.beforeInsert = () => t.ik.accounts.disable(accountId);
+      const plaintext = randomShaped();
+      const result =
+        operation === "create"
+          ? await t.ik.apiTokens.create({
+              accountId,
+              name: "ci",
+              scopes: ["read:items"],
+              expiresInDays: 30,
+            })
+          : await t.ik.apiTokens.import({
+              accountId,
+              name: "ci",
+              scopes: ["read:items"],
+              expiresAt: new Date(t.clock.now().getTime() + 10 * DAY * 1000),
+              token: plaintext,
+            });
+      expect(result, operation).toEqual({ status: "account_disabled" });
+      await store.accounts.setStatus(accountId, "active");
+      expect(await t.ik.apiTokens.list(accountId), operation).toEqual([]);
+      expect(t.audit.ofType("api_token.created"), operation).toHaveLength(0);
+      expect(t.audit.ofType("api_token.imported"), operation).toHaveLength(0);
+      if (operation === "import") {
+        expect(await t.ik.apiTokens.verify(plaintext)).toEqual({
+          status: "refused",
+          reason: "unknown",
+        });
+      }
+    }
+  });
+});
