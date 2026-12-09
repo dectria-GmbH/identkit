@@ -16,12 +16,7 @@ import {
   type OAuthMetadata,
   type WwwAuthenticateInput,
 } from "./metadata.js";
-import {
-  parseOAuthOptions,
-  prefixesOverlap,
-  type OAuthClientView,
-  type OAuthOptions,
-} from "./options.js";
+import { parseOAuthOptions, type OAuthClientView, type OAuthOptions } from "./options.js";
 import {
   createImport,
   type ImportOAuthClientInput,
