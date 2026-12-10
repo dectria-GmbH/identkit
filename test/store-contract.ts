@@ -1502,6 +1502,7 @@ export function runStoreContract(
     });
 
     it("challenges: a purge and a consume of one expired challenge remove it once", async () => {
+      // A real race on PostgreSQL only; memory and D1 run the two calls one after the other.
       const store = await factory();
       const purge = await drainedChallengePurge(store);
       const before = addSeconds(T0, 3600);

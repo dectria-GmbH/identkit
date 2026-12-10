@@ -180,9 +180,8 @@ const session = await identkit.sessions.validate(tokenFromCookie);
 Administrative calls take bare ids and trust their caller. Expose them only to privileged code, or
 check ownership yourself before you pass client input: all of `accounts`, `passkeys.list`,
 `passkeys.revoke`, `passkeys.issueEnrollmentToken`, `passkeys.revokeEnrollmentTokens`,
-`passkeys.purge`, `totp.get`,
-`totp.revoke`, `totp.reseal`, `recoveryCodes.status`, `recoveryCodes.revoke`,
-`sessions.revokeById`, `sessions.revokeAll`,
+`passkeys.purge`, `totp.get`, `totp.revoke`, `totp.reseal`, `recoveryCodes.status`,
+`recoveryCodes.revoke`, `sessions.revokeById`, `sessions.revokeAll`,
 `identityVerification.start`, `identityVerification.refresh`, `identityVerification.get`,
 `oidc.importLink`, `oidc.listLinks`, `oidc.removeLink`, every `apiTokens` call except `verify`, and
 `oauth.listGrants`, `oauth.revokeGrant`, `oauth.revokeAll`, `oauth.getClient`, `oauth.deleteClient`,
@@ -2403,7 +2402,9 @@ Audit: `device_session.created` (`deviceId`, `method`: the key algorithm or `non
 `device_session.refreshed` (`reason`: `current` or `lost_response`) and
 `device_session.proof_failed` (`reason`: `missing`, `malformed`, `unknown_challenge`,
 `wrong_session`, `expired_challenge` or `bad_signature`), each with `accountId`, `sessionId` and
-`deviceId`. Ends are `session.revoked` with the reasons `replaced`, `device_session_created`,
+`deviceId`. Once `passkeys.purge` deleted an expired challenge, a proof with it records
+`unknown_challenge`. Ends are `session.revoked` with the reasons `replaced`,
+`device_session_created`,
 `rolled_back`, `revoked_by_principal`, `revoked_by_administrator`,
 `revoked_all_devices`, `signed_out` and `refresh_reuse`, plus the existing ones; an expired device
 session records `session.expired` with `deviceId`. Device events never carry a token, a challenge,
@@ -3065,7 +3066,8 @@ identkit leaves these to the consumer:
   deletes challenges of every purpose that expired more than five minutes ago, at most `limit`
   (default 1000, at most 10000), and returns how many. Call it again while it returns `limit`.
   It never deletes a live challenge while the clocks of your instances differ by less than five
-  minutes.
+  minutes. Run it from one instance: two runs over the same rows wait on each other and can
+  deadlock on PostgreSQL.
   Each `passkeys.startSignIn` and each `emailSignIn.requestCode` or `requestLink` writes rows
   without authentication (a challenge; a flow, a send gate per address and client, and a mail, in
   both recipient modes), so without these scheduled purges the tables grow with every call. Limit
@@ -3225,9 +3227,9 @@ removed them with their own job. No migration: the index on `expires_at` exists 
    implement it.
 3. `Passkeys` gains the method `purge`. A type that implements `Passkeys` by hand needs it.
 4. Audit: a device proof whose challenge the purge already deleted (sent more than five minutes
-   after it expired) records `device_session.proof_failed` with reason `unknown_challenge` where
-   it recorded `expired_challenge` before (or `wrong_session` for a challenge of another
-   session). An alert on `unknown_challenge` can fire more often.
+   after it expired) records `device_session.proof_failed` with reason `unknown_challenge`.
+   Before, it recorded `expired_challenge`, or `wrong_session` for a challenge of another session.
+   An alert on `unknown_challenge` can fire more often.
 5. PostgreSQL store: under a `REPEATABLE READ` or `SERIALIZABLE` default,
    `challenges.consumeByDigest` runs once more after a serialization failure or deadlock (SQLSTATE
    40001 or 40P01) instead of throwing. It answers null if a concurrent call deleted the row, else

@@ -115,7 +115,7 @@ describe("postgresql store without a database", () => {
     expect(await won.tokens.markUsed("t1", new Date(), new Date())).toBe(true);
   });
 
-  it("rule: challenges.consumeByDigest runs once more after a lost race, then answers null", async () => {
+  it("rule: consumeByDigest runs once more after a lost race, then answers null", async () => {
     const at = new Date();
     const row = {
       id: "c1",

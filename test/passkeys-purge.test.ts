@@ -54,7 +54,7 @@ describe("passkeys.purge", () => {
     await expect(t.ik.passkeys.purge("all" as never)).rejects.toThrow(InvalidArgumentError);
   });
 
-  it("error: a store without challenges.purge still signs in, and purge names the gap", async () => {
+  it("error: a store without challenges.purge still signs in, and purge names it", async () => {
     const memory = createMemoryStore();
     // The challenges member as a store of 0.9.0 writes it.
     const challenges: IdentkitStore["challenges"] = {
