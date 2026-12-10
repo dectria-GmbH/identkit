@@ -1406,10 +1406,9 @@ First binding (no link for the subject yet), in this order:
    `oidc.importLink`. `trustUnhostedVerifiedEmail: true` turns this check off; `email_verified`
    stays required. Limit, from the stricter rule: a Workspace user whose address is on another
    domain than `hd` (for example a secondary domain, if Google reports the primary domain in
-   `hd`) is refused too. For
-   `oidcProvider`, identkit cannot tell which addresses the provider is authoritative for: it
-   trusts `email_verified`, so use such a provider only if it verifies addresses for you, or
-   refuse others in `mayBind`. Microsoft by `email` with the optional claim
+   `hd`) is refused too. For `oidcProvider`, identkit cannot tell which addresses the provider
+   is authoritative for: it trusts `email_verified`, so use such a provider only if it verifies
+   addresses for you, or refuse others in `mayBind`. Microsoft by `email` with the optional claim
    `xms_edov` true (add the optional claims `email` and `xms_edov` to the app registration). With
    `upnAsAddress: true`, Microsoft also binds a member by `preferred_username` when `xms_edov` is
    missing (never a guest, an unclassified subject, or one that only `acct` 0 admits, see rule 3).
@@ -3244,7 +3243,8 @@ Google sign-in binds only an address that Google hosts:
      AND lower(a.email) NOT LIKE '%@gmail.com';
    ```
 
-   A row on a domain that you know is a Google Workspace domain is likely sound. For any other
+   `created_at` is a timestamp on PostgreSQL and epoch milliseconds on D1. A row on a domain that
+   you know is a Google Workspace domain is likely sound. For any other
    row, confirm with the person (for example by an e-mail code sign-in) or remove the link with
    `oidc.removeLink(accountId, linkId)`, which also revokes the account's sessions.
 
