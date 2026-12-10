@@ -204,9 +204,13 @@ offers passkeys in the field with `autocomplete="username webauthn"`. `autofill`
 `unavailable`, `listening` or `ended`. `signIn()` aborts the autofill request first, as the
 browser allows one request at a time. While a passkey is checked (`waiting`, `verifying`),
 `signIn()` does nothing, and after a sign-in result the hook is done. A dismissed autofill is
-not an error. If the handler rejects the picked passkey (`invalid_credential`, `expired`), the
-hook offers autofill again. After any other error (a limit, a network error, a policy without
-passkey sign-in), autofill stays `ended` until the next mount; the button still works.
+not an error, nor is a browser that refuses the autofill request with `NotSupportedError`
+(headless Chromium does): autofill turns `ended` and the button still works. Every other
+browser failure of the autofill request (`SecurityError`, `InvalidStateError`, `UnknownError`,
+an unreadable credential) is shown as `error`. If the handler rejects the picked passkey
+(`invalid_credential`, `expired`), the hook offers autofill again. After any other error (a
+limit, a network error, a policy without passkey sign-in), autofill stays `ended` until the next
+mount; the button still works.
 
 States: `idle`, `waiting` (the browser dialog is open), `verifying`, then the sign-in answer.
 A closed dialog gives the error `webauthn_cancelled`; a browser without WebAuthn gives

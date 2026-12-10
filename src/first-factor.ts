@@ -1,4 +1,4 @@
-import { toAccountView, type AccountView } from "./accounts.js";
+import { toAccountView, type AccountView } from "./account-view.js";
 import type { SecondFactorMethod, SignInPolicy } from "./config.js";
 import type { Context } from "./context.js";
 import { enrolledSecondFactors } from "./second-factor.js";

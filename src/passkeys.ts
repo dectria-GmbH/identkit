@@ -7,7 +7,7 @@ import { PasskeyCleanupError } from "./errors.js";
 import type { PasskeyCore } from "./passkey-core.js";
 import { runAll } from "./first-error.js";
 import type { SecondFactorHooks } from "./recovery-codes.js";
-import { toAccountView, type AccountView } from "./accounts.js";
+import { toAccountView, type AccountView } from "./account-view.js";
 import { emitAgentsRevoked, revokeAllAgents } from "./agents.js";
 import { emitApiTokensRevoked, revokeAllApiTokens } from "./api-tokens.js";
 import { emitOAuthGrantsEnded, endAllOAuthGrants } from "./oauth/grant-end.js";

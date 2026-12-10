@@ -1,4 +1,5 @@
-import { createAccounts, type Accounts, type AccountView } from "./accounts.js";
+import type { AccountView } from "./account-view.js";
+import { createAccounts, type Accounts } from "./accounts.js";
 import {
   createAgents,
   parseAgentOptions,

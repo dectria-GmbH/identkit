@@ -50,12 +50,16 @@ const valid = (): Record<string, string> => ({
 let counter = 0;
 
 /** Writes the files into a package root and runs the check on it. */
-function check(files: Record<string, string>, exportsMap?: Record<string, unknown>) {
+function check(
+  files: Record<string, string>,
+  exportsMap?: Record<string, unknown>,
+  fields: Record<string, unknown> = {},
+) {
   const root = join(dir, `package-${(counter += 1)}`);
   mkdirSync(root);
   writeFileSync(
     join(root, "package.json"),
-    JSON.stringify({ ...manifest, exports: exportsMap ?? manifest.exports }),
+    JSON.stringify({ ...manifest, exports: exportsMap ?? manifest.exports, ...fields }),
   );
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, name)), { recursive: true });
@@ -72,6 +76,27 @@ describe("check-package-graph", { timeout: 60_000 }, () => {
     const result = check(valid());
     expect(result.stderr).not.toContain("breaks its entry rules");
     expect(result.status).toBe(0);
+  });
+
+  it("accepts a require and an import that only a comment of the types names", () => {
+    const result = check({
+      ...valid(),
+      "dist/web/index.d.ts":
+        '/** Never `require("react")` here, and never import from "react". */\n' +
+        '// import("react") would break the entry\n' +
+        "export declare const web: number;\n" +
+        'export type { core } from "../index.js";\n',
+    });
+    expect(result.stderr).not.toContain("breaks its entry rules");
+    expect(result.status).toBe(0);
+  });
+
+  it("fails when the packed package is not identkit", () => {
+    const result = check(valid(), undefined, { name: "identkit-fork" });
+    expect(result.stderr).toContain(
+      "the tarball holds identkit-fork@1.0.0, not identkit@1.0.0 of package.json",
+    );
+    expect(result.status).toBe(1);
   });
 
   it.each([
@@ -148,6 +173,24 @@ describe("check-package-graph", { timeout: 60_000 }, () => {
           'createRequire(import.meta.url)("react");\n',
       },
       "identkit/web js: dist/web/index.js uses createRequire()",
+    ],
+    [
+      "the web entry uses module.createRequire",
+      {
+        "dist/web/index.js":
+          'import module from "node:module";\n' +
+          'module.createRequire(import.meta.url)("react");\n',
+      },
+      "identkit/web js: dist/web/index.js uses createRequire()",
+    ],
+    [
+      "the core aliases require",
+      {
+        "dist/index.js":
+          'const load = typeof require === "function" ? require : null;\n' +
+          'export const core = load?.("react");\n',
+      },
+      "identkit js: dist/index.js uses require()",
     ],
     [
       "the web types reference react types",

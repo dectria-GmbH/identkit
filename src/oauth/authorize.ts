@@ -1,4 +1,4 @@
-import { toAccountView } from "../accounts.js";
+import { toAccountView } from "../account-view.js";
 import { addSeconds } from "../clock.js";
 import { randomToken } from "../crypto.js";
 import { InvalidArgumentError } from "../errors.js";
