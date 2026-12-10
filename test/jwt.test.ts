@@ -811,7 +811,7 @@ describe("jwt: keys", () => {
     });
   });
 
-  it("jwks leaves out a key that verify refuses and both entries of a twice listed kid, and reports them", async () => {
+  it("jwks leaves out a key that verify refuses and a twice listed kid, and reports", async () => {
     const inner = signerA();
     const twice = keyPair("EdDSA").publicJwk;
     // Valid base64url coordinates of 32 bytes, but not a point on P-256.
@@ -851,7 +851,11 @@ describe("jwt: keys", () => {
     expect(JSON.stringify(reported.map(String))).not.toContain(offCurve.x);
     expect(
       await t.ik.jwt.verify(
-        `${b64({ alg: "ES256", typ: "JWT", kid: "e" })}.${b64({})}.${Buffer.alloc(64).toString("base64url")}`,
+        [
+          b64({ alg: "ES256", typ: "JWT", kid: "e" }),
+          b64({}),
+          Buffer.alloc(64).toString("base64url"),
+        ].join("."),
         { audience: "sync" },
       ),
     ).toEqual({ status: "refused", reason: "unknown_key" });
@@ -867,7 +871,7 @@ describe("jwt: keys", () => {
     expect((await silent.ik.jwt.jwks()).body.keys.map((key) => key.kid)).toEqual(["a"]);
   });
 
-  it("issue and sign throw when publicKeys() does not publish the active key, and sign nothing", async () => {
+  it("issue and sign throw and sign nothing if publicKeys() omits the active key", async () => {
     const inner = signerA();
     let published: PublicJwk[] = [];
     let signatures = 0;

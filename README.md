@@ -2309,7 +2309,8 @@ session works until its fixed or idle end. Then the device signs in again and ca
 a key. A device that lost the answer of its last refresh holds only the previous token, which
 `validate` refuses, so it signs in again at once. Reuse detection still runs first: a retired
 token answers `reused` and ends the session. To end keyless sessions at once, call
-`devices.list` per account and `devices.revoke` each session whose `keyAlgorithm` is `null`.
+`devices.list` for every account (there is no listing across accounts, so enumerate the
+accounts yourself) and `devices.revoke` each session whose `device.keyAlgorithm` is `null`.
 
 Lost response and reuse. The session keeps the digest of the token before the current one
 (the previous token), the time the current token was first used, and the digest of every token it
@@ -3202,8 +3203,11 @@ identkit leaves these to the consumer:
   the second finds two sessions with the same previous token. On PostgreSQL unique indexes hold
   both rules. On D1 the indexes are plain, because a unique index on an existing table is not
   additive, and additive D1 migrations let the previous Worker version run during a rolling
-  deploy. The D1 store keeps both rules in its batches; the queries check them. If a query
-  returns a row, revoke the sessions it names.
+  deploy. The D1 store keeps both rules in its batches; the queries check them. A row of the
+  first query names an account and a device: call `devices.list(accountId)` and revoke the
+  live sessions of that device with `devices.revoke`. A row of the second query holds only a
+  digest: select the sessions with that `previous_token_digest` (`id` and `account_id`) and
+  revoke each with `devices.revoke`.
 
   ```sql
   SELECT account_id, device_id, COUNT(*) AS sessions
@@ -3248,7 +3252,8 @@ limits. No change in the API, no migration:
    keeps its session until the fixed or idle end, then signs in again and calls `create` with a
    key. A device that lost the answer of a refresh made before the switch holds only the previous
    token, which `validate` refuses: it signs in again at once. To end keyless sessions at once,
-   call `devices.list` per account and `devices.revoke` each session whose `keyAlgorithm` is
+   call `devices.list` for every account (there is no listing across accounts, so enumerate
+   the accounts yourself) and `devices.revoke` each session whose `device.keyAlgorithm` is
    `null`. A `switch` over `RefreshDeviceSessionRefusal` needs the new case.
 2. The OAuth consent ticket is bound to the issuer. Tickets that 0.9.0 sealed do not open after
    the upgrade: a consent page open during the deployment answers `invalid_ticket`, and the
