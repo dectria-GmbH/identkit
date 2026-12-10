@@ -118,8 +118,8 @@ export function createIdentityVerification(ctx: Context): IdentityVerification {
   /**
    * The digest of the person key to link, or why a vendor success must not link the person: a
    * blank person key, or an account that is no longer active (disabled or deleted after
-   * `start`). An account that holds this person already counts as linked: an earlier call
-   * linked it and did not finish, and the verification then ends as `verified`.
+   * `start`). An account that holds this person already counts as linked: the verification
+   * then ends as `verified`, also after an earlier call that linked it and did not finish.
    */
   async function checkLink(
     record: VerificationRecord,

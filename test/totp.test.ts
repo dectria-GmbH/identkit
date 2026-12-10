@@ -412,7 +412,7 @@ describe("TOTP enrolment", () => {
     }
   });
 
-  it("rule: a cleanup that disables the account also revokes its open enrollment tokens", async () => {
+  it("rule: a cleanup that disables the account revokes its open enrollment tokens", async () => {
     const { inner, store, hooks } = hookedTotpStore();
     const t = setup({ store });
     const user = await t.signIn("person@example.org");

@@ -702,7 +702,8 @@ Passkeys:
   per grant, an `agent.revoked` event per agent and an `enrollment.revoked` event) or, if the
   disable failed too,
   `cleanup_failed_disable_failed`. In the second case the account may still be active, so the
-  passkey can sign in, or its API tokens or OAuth grants may not be ended;
+  passkey can sign in, or its API tokens, OAuth grants, agents or enrollment tokens may not be
+  ended;
   `finishRegistration` then throws `PasskeyCleanupError`, which names the account and the
   credential, so your code learns it also when the audit sink was down. In both cases an
   operator first removes the passkey with `passkeys.revoke(accountId, credentialId)` (the
@@ -746,10 +747,11 @@ TOTP:
   `api_token.revoked` event per token, an `oauth.grant_ended` event per grant, an
   `agent.revoked` event per agent and an `enrollment.revoked` event) or, if the disable failed
   too,
-  `cleanup_failed_disable_failed`: the account may still be active, or its API tokens or OAuth
-  grants may not be ended. On the error paths no enrolment grant may have been lost; the account
-  is disabled all the same. An operator removes the factor with `totp.revoke(accountId)` and
-  enables the account again in the store; identkit has no call to enable an account. After
+  `cleanup_failed_disable_failed`: the account may still be active, or its API tokens, OAuth
+  grants, agents or enrollment tokens may not be ended. On the error paths no enrolment grant
+  may have been lost; the account is disabled all the same. An operator removes the factor with
+  `totp.revoke(accountId)` and enables the account again in the store; identkit has no call to
+  enable an account. After
   `cleanup_failed_disable_failed`, the operator first calls `accounts.disable(accountId)` until
   it succeeds; otherwise the account's API tokens, OAuth grants and enrollment tokens can come
   back into use.
@@ -961,10 +963,10 @@ One account per person:
   for the vendor to report success again.
 - A success links no person if the account is no longer active (disabled or deleted after
   `start`) or the person key is blank: the verification ends as `failed` with the reason
-  `account_disabled`, `no_account` or `invalid_person_key`. A retry after a link that did not
-  finish ends as `verified`, also if the account was disabled in between: the person is linked
-  already. identkit cannot detect a key that is the same for every person; derive it from the
-  person in your adapter.
+  `account_disabled`, `no_account` or `invalid_person_key`. An account that holds this person
+  already ends as `verified`, also if it was disabled after `start`: the person is linked
+  already (for example after a link that did not finish). identkit cannot detect a key that is
+  the same for every person; derive it from the person in your adapter.
 
 ## Sign-in links
 
@@ -1544,9 +1546,10 @@ Accounts and sessions:
   the option `apiTokens` is not set, if the store has `apiTokens`. And `verify` refuses a token
   whose account is not active. `create` and `import` read the account status again after the
   insert and delete the new token if the account is no longer active (`account_disabled`), so a
-  parallel disable leaves no token that a later re-enable brings back. If that delete throws,
-  they revoke the token as best effort and the delete's error goes up. If the revocation fails
-  too, the token stands until `accounts.disable` runs again.
+  parallel disable leaves no token that a later re-enable brings back. If that read throws,
+  its error goes up and the token stands until `accounts.disable` runs again. If the delete
+  throws, they revoke the token as best effort and the delete's error goes up. If the
+  revocation fails too, the token stands until `accounts.disable` runs again.
   If the token revocation throws (for example on a schema without the token table),
   `accounts.disable` still revokes the sessions, offers its events to the sink and runs
   `onAllSessionsRevoked`. The error that goes up, in this order:

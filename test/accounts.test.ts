@@ -232,7 +232,7 @@ describe("accounts.disable revokes passkey enrollment tokens", () => {
     expect(t.audit.ofType("enrollment.revoked")).toHaveLength(0);
   });
 
-  it("a failing enrollment store still revokes the sessions; its error goes up; a retry revokes the token", async () => {
+  it("a failing enrollment store: sessions end, its error goes up, a retry revokes", async () => {
     const { store, broken } = brokenEnrollmentStore();
     const t = setup({ store });
     const user = await t.signIn("broken-enrollment@example.org");
@@ -252,7 +252,7 @@ describe("accounts.disable revokes passkey enrollment tokens", () => {
     });
   });
 
-  it("rule: hook error wins - it carries the enrollment store error, and the message names the retry", async () => {
+  it("rule: the hook error wins, carries the enrollment error and names the retry", async () => {
     const hookDown = new Error("hook down");
     const { store } = brokenEnrollmentStore();
     const t = setup({

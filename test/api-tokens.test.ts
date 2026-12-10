@@ -1243,7 +1243,7 @@ function disablingStore() {
 }
 
 describe("api tokens: a disable that runs during create or import", () => {
-  it("rule: create and import store no token for an account disabled before the insert", async () => {
+  it("rule: create and import store no token for an account disabled before insert", async () => {
     for (const operation of ["create", "import"] as const) {
       const { store, hooks } = disablingStore();
       const t = tokenSetup({ store });
@@ -1279,7 +1279,7 @@ describe("api tokens: a disable that runs during create or import", () => {
     }
   });
 
-  it("rule: if the withdraw delete fails, import revokes the token and the delete error goes up", async () => {
+  it("rule: if the withdraw delete fails, import revokes; the delete error goes up", async () => {
     const { store, hooks } = disablingStore();
     const t = tokenSetup({ store });
     const accountId = await t.account();

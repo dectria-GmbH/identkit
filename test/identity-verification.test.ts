@@ -156,7 +156,33 @@ describe("identity verification", () => {
     expect((await t.ik.accounts.get(user.account.id))?.identityVerified).toBe(false);
   });
 
-  it("a retry after a link that did not finish ends verified, also for a disabled account", async () => {
+  it("a success for an account that is gone ends failed with no_account", async () => {
+    const inner = createMemoryStore();
+    let gone = false;
+    const store: IdentkitStore = {
+      ...inner,
+      accounts: {
+        ...inner.accounts,
+        findById: async (id) => (gone ? null : inner.accounts.findById(id)),
+      },
+    };
+    const t = setup({ store, idv: { outcome: "succeed", personKey: "person-1" } });
+    const user = await t.signIn("person@example.org");
+    const { verificationId } = await t.ik.identityVerification.start({
+      accountId: user.account.id,
+    });
+    gone = true;
+    expect(await t.ik.identityVerification.refresh(verificationId)).toMatchObject({
+      status: "failed",
+      failureReason: "no_account",
+    });
+    expect(t.audit.ofType("identity_verification.failed")).toEqual([
+      expect.objectContaining({ verificationId, reason: "no_account" }),
+    ]);
+    expect(t.audit.ofType("identity_verification.completed")).toHaveLength(0);
+  });
+
+  it("a retry after an unfinished link ends verified, also for a disabled account", async () => {
     const { store, fail } = failingVerificationStore();
     const t = setup({ store, idv: { outcome: "succeed", personKey: "person-1" } });
     const user = await t.signIn("person@example.org");
