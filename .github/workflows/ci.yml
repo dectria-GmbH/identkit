@@ -14,12 +14,14 @@ concurrency:
 
 jobs:
   check:
-    # Node 24 is the engines floor, Node 26 the newest LTS.
+    # Node 22 is the engines floor (the oldest supported LTS), Node 26 the newest. package.json
+    # pins Node 26 for development with devEngines.runtime onFail warn, so pnpm warns on Node 22
+    # but runs the scripts with the Node of this matrix.
     name: types, lint, format, tests, build (node ${{ matrix.node }})
     strategy:
       fail-fast: false
       matrix:
-        node: [24, 26]
+        node: [22, 26]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -48,6 +50,12 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # pnpm warns on Node 22 because of devEngines, then runs the scripts with the Node on PATH.
+      # Fail if that is not the Node of this matrix, so the floor job cannot test another Node.
+      - name: Scripts run with node ${{ matrix.node }}
+        run: >-
+          pnpm exec node -e
+          "process.exit(process.version.startsWith('v${{ matrix.node }}.') ? 0 : 1)"
       - run: pnpm typecheck
       - run: pnpm lint
       # Warn mode: annotations on imports that break the module boundaries. The step may not fail
@@ -90,7 +98,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [24, 26]
+        node: [22, 26]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -118,6 +126,12 @@ jobs:
             turbo-node${{ matrix.node }}-${{ github.ref_name }}-
             turbo-node${{ matrix.node }}-main-
       - run: pnpm install --frozen-lockfile
+      # pnpm warns on Node 22 because of devEngines, then runs the scripts with the Node on PATH.
+      # Fail if that is not the Node of this matrix, so the floor job cannot test another Node.
+      - name: Scripts run with node ${{ matrix.node }}
+        run: >-
+          pnpm exec node -e
+          "process.exit(process.version.startsWith('v${{ matrix.node }}.') ? 0 : 1)"
       - run: pnpm check:packages
       # The build above rewrites registry/r. A changed or new file there means the committed
       # items are stale: run `pnpm --filter @identkit/registry build` and commit the result.

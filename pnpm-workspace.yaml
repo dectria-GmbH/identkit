@@ -15,14 +15,13 @@ allowBuilds:
   "@parcel/watcher": false
   "@swc/core": false
 
-# Newest releases that are younger than the minimum release age, used by the registry build and
-# the example app (dev only).
-minimumReleaseAgeExclude:
-  - "@shadcn/registry@0.3.0"
-  - lucide-react@1.87.0
-  - shadcn@4.24.0
-  - "@eloqnt/format-json@0.1.2"
-  - next-intl@4.16.3
+# Install only releases that are at least 3 days old (4320 minutes). Only a security fix may skip
+# the wait, through minimumReleaseAgeExclude. With an explicit minimumReleaseAge, pnpm is strict:
+# adding a younger release fails instead of excluding it on its own. trustPolicy refuses a version
+# whose publish trust (provenance, trusted publisher) is weaker than an earlier version of the same
+# package.
+minimumReleaseAge: 4320
+trustPolicy: no-downgrade
 
 # miniflare (dev only, runtime smoke test and local D1 tests) pins undici, ws and sharp versions
 # with known advisories. undici and ws move to patched releases; sharp serves only the Images
