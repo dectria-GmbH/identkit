@@ -1370,7 +1370,7 @@ export function runStoreContract(
       expect(after?.lastUsedAt?.getTime()).toBe(addSeconds(T0, 30).getTime());
     });
 
-    it("totp: purgePending deletes old pending factors up to its limit only", async () => {
+    it("totp: purgePending deletes only old pending factors, up to its limit", async () => {
       const store = await factory();
       const purge = await drainedTotpPurge(store);
       const a = account();
