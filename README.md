@@ -428,7 +428,8 @@ above it has a default, so a deployment cannot forget it.
   and the per-address cooldown and lockout apply.
 - Call `sendLimits.purge({ limit? })` on a schedule. It deletes counters whose window started
   more than one day ago (a window is at most one day, so it never resets a running one), at most
-  `limit` rows (default 1000, at most 10000), and returns how many.
+  `limit` rows (default 1000, at most 10000), and returns how many. The OAuth registration
+  counts are in the same table, so it deletes those too; `oauth.purge` deletes the same rows.
 
 ## How the rules work
 
@@ -1745,8 +1746,10 @@ its HMAC (the `SecretHasher`, under the purposes `oauth-client-secret`, `oauth-c
 - refresh token: `ikrt_`, a 22-character ref, `.` and a 43-character secret. The ref is fixed per
   grant and finds it in one read; the secret changes on every rotation.
 
-The registration limit per address stores a keyed digest of `addressKey` (purpose
-`oauth-registration-address`), never the value. No token is a JWT: a resource server must call
+The registration limits count in the store member `windowCounts`, in one window per UTC day,
+with the keys `oauth:registrations` and `oauth:registrations:address:<digest>`. The limit per
+address stores a keyed digest of `addressKey` (purpose `oauth-registration-address`), never the
+value. No token is a JWT: a resource server must call
 `validateAccessToken`, which also makes every revocation take effect at once. The hasher key
 now protects these digests too; identkit does not support rotating it.
 
@@ -2783,8 +2786,10 @@ A custom store needs the member `oauth` to use the OAuth server (the full list i
 `NotConfiguredError("store.oauth")` if the option `oauth` is set without it. Each guarded method
 states its atomicity in its comment: `consumeCode` returns a code to exactly one of concurrent
 calls, `insertGrant` checks the account and the grant limit and replaces the grant of the same
-client in one atomic step, `rotateGrant` is a compare-and-set on the generation, and
-`reserveRegistration` never lets a count pass its maximum. Every method that deletes a grant or a
+client in one atomic step, and `rotateGrant` is a compare-and-set on the generation.
+`reserveRegistration` is deprecated: identkit counts registrations in `windowCounts`, never calls
+it, and removes it in 1.0. A new store may implement it as
+`() => Promise.reject(new Error("not used"))`. Every method that deletes a grant or a
 client whose `source` is `import` must write its tombstone atomically with the delete (only
 `rollBackImport` leaves out the rolled-back row itself), and `insertClient` and `importGrant` must
 refuse an id that a tombstone names, also against a concurrent delete. TypeScript cannot check
@@ -3027,12 +3032,13 @@ identkit leaves these to the consumer:
 - Purge old rows. identkit does not delete them (see "Storage"), revoked and expired API tokens
   included. The OAuth tables are the exception: call `oauth.purge()` on a schedule, for example
   daily; it deletes expired grants, codes and access tokens, old registration counts and unused
-  or idle clients, and records the ends. Call `agents.purge()` on a schedule too, if you use
-  agents; it deletes agents that ended `retentionDays` ago. Call `sendLimits.purge()` on a
-  schedule; it deletes old send counters and address counts. Call `emailSignIn.purge()` on a
-  schedule; it deletes code and link flows that expired more than a day ago, cooldown gates last
-  used more than a day ago, and sign-in lockout keys by the rule below with `N` of one day plus
-  `emailOtp.lockout.windowSeconds` (the address count bounds their guesses). Call
+  or idle clients, and records the ends. Call `agents.purge()` on a schedule
+  too, if you use agents; it deletes agents that ended `retentionDays` ago. Call
+  `sendLimits.purge()` on a schedule; it deletes old send counters, address counts and OAuth
+  registration counts. Call `emailSignIn.purge()` on a schedule; it deletes code and link flows
+  that expired more than a day ago, cooldown gates last used more than a day ago, and sign-in
+  lockout keys by the rule below with `N` of one day plus `emailOtp.lockout.windowSeconds` (the
+  address count bounds their guesses). Call
   `invitations.purge()` on a schedule, if you use invitations; it deletes invitations accepted,
   ended or expired `retentionDays` ago. Each `passkeys.startSignIn` and each
   `emailSignIn.requestCode` or `requestLink` writes rows without authentication (a challenge; a
@@ -3157,6 +3163,27 @@ identkit leaves these to the consumer:
   the principal's current rights on every agent request; identkit knows only `allowedScopes`.
   Decide whether a sign-out everywhere ends agents, and call `agents.revokeAll` there if it
   should. Apply the migration (PostgreSQL 0008, D1 0006) before you deploy.
+
+## Upgrade to 0.10.0
+
+0.10.0 counts dynamic client registrations in the store member `windowCounts`, like the send
+limits. No change in the API, no migration:
+
+1. Registration counts move from `identkit_oauth_registration_counts` to `identkit_window_counts`,
+   with the keys `oauth:registrations` and `oauth:registrations:address:<digest>`. Both tables
+   exist since 0.6.0, so 0.9.0 and 0.10.0 run on the same schema.
+2. Transition budget: on each UTC day on which instances of 0.9.0 and of 0.10.0 both serve (a
+   rolling deploy, a rollback and a new deploy), each address and the deployment can register up
+   to twice its daily maximum, because the two releases count in different tables. identkit does
+   not carry the old counts over.
+3. Purge: `oauth.purge` deletes the old rows in `identkit_oauth_registration_counts` and the
+   ended counters in `identkit_window_counts`, send counters included (at most 10000 ended window
+   counters per call), and adds both to `registrationWindows`. `sendLimits.purge` deletes the
+   same `windowCounts` rows, so a schedule of either call keeps the table small.
+4. Store contract: `oauth.reserveRegistration` is deprecated; identkit no longer calls it. A
+   custom store keeps it until 1.0; a new store may implement it as
+   `() => Promise.reject(new Error("not used"))`.
+5. 1.0 removes `oauth.reserveRegistration` and drops `identkit_oauth_registration_counts`.
 
 ## Upgrade to 0.9.0
 

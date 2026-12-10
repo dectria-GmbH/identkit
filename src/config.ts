@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { maxClientChecks } from "./attempt-bound.js";
 import { codeFormatSchema } from "./otp-code.js";
+import { MAX_WINDOW_SECONDS } from "./window-counts.js";
 
 /**
  * Upper bound for the lifetime of a one-time code. NIST SP 800-63B-4 and OWASP ASVS 5.0.0
@@ -85,7 +86,8 @@ export const identkitConfigSchema = z
         addressAttempts: z
           .object({
             max: z.number().int().min(1).max(1000),
-            windowSeconds: seconds(3600, DAY),
+            // A windowCounts window: its bound is the one the shared purge relies on.
+            windowSeconds: seconds(3600, MAX_WINDOW_SECONDS),
           })
           .strict(),
       })
