@@ -14,7 +14,8 @@ import type {
 } from "./types.js";
 
 export type CeremonyResult<T> =
-  { ok: true; response: T } | { ok: false; error: WebAuthnError | { code: "aborted" } };
+  | { ok: true; response: T }
+  | { ok: false; error: WebAuthnError | { code: "aborted" } };
 
 /** The static methods that older browsers lack, so each one is checked before use. */
 type CredentialStatics = Partial<

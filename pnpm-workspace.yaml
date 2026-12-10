@@ -23,6 +23,27 @@ minimumReleaseAgeExclude:
   - shadcn@4.24.0
   - "@eloqnt/format-json@0.1.2"
   - next-intl@4.16.3
+  # oxfmt 0.82.0 and its platform bindings (dev only): remove once 0.82.0 passes the age limit.
+  - "@oxfmt/binding-android-arm-eabi@0.82.0"
+  - "@oxfmt/binding-android-arm64@0.82.0"
+  - "@oxfmt/binding-darwin-arm64@0.82.0"
+  - "@oxfmt/binding-darwin-x64@0.82.0"
+  - "@oxfmt/binding-freebsd-x64@0.82.0"
+  - "@oxfmt/binding-linux-arm-gnueabihf@0.82.0"
+  - "@oxfmt/binding-linux-arm-musleabihf@0.82.0"
+  - "@oxfmt/binding-linux-arm64-gnu@0.82.0"
+  - "@oxfmt/binding-linux-arm64-musl@0.82.0"
+  - "@oxfmt/binding-linux-ppc64-gnu@0.82.0"
+  - "@oxfmt/binding-linux-riscv64-gnu@0.82.0"
+  - "@oxfmt/binding-linux-riscv64-musl@0.82.0"
+  - "@oxfmt/binding-linux-s390x-gnu@0.82.0"
+  - "@oxfmt/binding-linux-x64-gnu@0.82.0"
+  - "@oxfmt/binding-linux-x64-musl@0.82.0"
+  - "@oxfmt/binding-openharmony-arm64@0.82.0"
+  - "@oxfmt/binding-win32-arm64-msvc@0.82.0"
+  - "@oxfmt/binding-win32-ia32-msvc@0.82.0"
+  - "@oxfmt/binding-win32-x64-msvc@0.82.0"
+  - oxfmt@0.82.0
 
 # miniflare (dev only, runtime smoke test and local D1 tests) pins undici, ws and sharp versions
 # with known advisories. undici and ws move to patched releases; sharp serves only the Images

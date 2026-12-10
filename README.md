@@ -1,6 +1,7 @@
 # identkit
 
-Identity toolkit for TypeScript: accounts, e-mail codes, passkeys, TOTP, sessions, step-up and approval evidence.
+Identity toolkit for TypeScript: accounts, e-mail codes, passkeys, TOTP, sessions, step-up and
+approval evidence.
 
 Status: early development, release 0.9.0. It covers sign-in by e-mail code or e-mail link,
 invitations, send limits for sign-in mails, passkeys, TOTP (authenticator apps), recovery codes,
@@ -188,10 +189,12 @@ check ownership yourself before you pass client input: all of `accounts`, `passk
 `validate` and `rotateToken`, and every `invitations` call except `inspect`, `accept` and
 `acceptForSession`.
 
-Standalone functions: `checkApprovalEvidence({ evidence, verifier | hasher })`, `hashPayload(payload)`,
-`hashPayloadAsync(payload)`, `approvalChallenge(nonce, payloadHash, accountId)`,
-`approvalChallengeAsync(nonce, payloadHash, accountId)`, `normalizeEmail(input)`, `parseConfig(input)`,
-`createAesGcmSealer({ keys, activeKeyId })`, `applyThrottle(state, at, rule)`, `lockDuration(rule, lockCount)` and the type `ThrottleState` (for custom stores),
+Standalone functions: `checkApprovalEvidence({ evidence, verifier | hasher })`,
+`hashPayload(payload)`, `hashPayloadAsync(payload)`,
+`approvalChallenge(nonce, payloadHash, accountId)`,
+`approvalChallengeAsync(nonce, payloadHash, accountId)`, `normalizeEmail(input)`,
+`parseConfig(input)`, `createAesGcmSealer({ keys, activeKeyId })`, `applyThrottle(state, at, rule)`,
+`lockDuration(rule, lockCount)` and the type `ThrottleState` (for custom stores),
 `microsoftProvider(options)`, `googleProvider(options)`, `oidcProvider(options)`,
 `createJwksCache()`, `parseBearerToken(header)`, `readSessionToken(headers, { cookieName })`
 (see "Cookies"), `apiTokenOptionsSchema`, `oauthOptionsSchema`,
@@ -199,8 +202,8 @@ Standalone functions: `checkApprovalEvidence({ evidence, verifier | hasher })`, 
 `agentOptionsSchema`, `sendLimitOptionsSchema`, `signInLinkOptionsSchema`,
 `invitationOptionsSchema`, `recoveryCodeOptionsSchema`,
 `deviceProofInput(sessionId, challenge)` and the constants `DEVICE_PROOF_CONTEXT`,
-`MICROSOFT_CONSUMER_TENANT_ID`, `JWT_ALGORITHMS` and `RESERVED_JWT_CLAIMS`. Constant `TOTP_INTEROPERABLE_PARAMETERS`
-(`{ algorithm: "SHA1", digits: 6 }`).
+`MICROSOFT_CONSUMER_TENANT_ID`, `JWT_ALGORITHMS` and `RESERVED_JWT_CLAIMS`. Constant
+`TOTP_INTEROPERABLE_PARAMETERS` (`{ algorithm: "SHA1", digits: 6 }`).
 
 The exported option schemas (`identkitConfigSchema`, `signInPolicySchema` and the `*OptionsSchema`
 values above) are [zod](https://zod.dev) 4 schemas. identkit validates with zod 4 internally, so
@@ -378,8 +381,9 @@ option `oidc` (see "External sign-in (OpenID Connect)"). The same holds for the 
 `recoveryCodes` and the option `recoveryCodes` (see "Recovery codes").
 
 Options that are not configuration but are required: `isPrivilegedAccount` (see "Sign-in
-policy"), and `sealer` whenever the policy names TOTP or the option `oidc` is set (`secondFactorMethods`, `stepUpMethods`,
-or `code-confirmation` in `approvalEvidenceLevels`). With a policy object, a missing sealer fails at
+policy"), and `sealer` whenever the policy names TOTP or the option `oidc` is set
+(`secondFactorMethods`, `stepUpMethods`, or `code-confirmation` in `approvalEvidenceLevels`). With a
+policy object, a missing sealer fails at
 `createIdentkit`; with a policy function, at the first TOTP call.
 
 `webauthn` also needs `rpId` (your host name), `rpName` and `origins` (full origins, https only,
@@ -583,8 +587,9 @@ Sessions:
   session that started the operation.
 - The rule for callers: if you catch `OperationRolledBackError`, the operation did not take
   effect. One exception: a rolled-back OAuth code exchange leaves the replaced grant ended (see
-  "OAuth authorization server"). Any other error means that identkit did not roll back: what it wrote before the error
-  stands, and `AllSessionsRevokedHookError` means that the operation's writes are complete. An
+  "OAuth authorization server"). Any other error means that identkit did not roll back: what it
+  wrote before the error stands, and `AllSessionsRevokedHookError` means that the operation's writes
+  are complete. An
   error from `confirmEnrolment` or `finishRegistration` can also come before the activation, so
   after any other error check `totp.get` or `passkeys.list` before you tell the person that the
   factor or passkey is active. A rollback that cannot remove the new factor or passkey throws
@@ -912,7 +917,7 @@ Level `signature`:
   person signs it with a passkey of the session's account. `verify` recomputes the challenge from
   the payload hash it receives, so a signature for one payload cannot approve another.
 - The evidence holds the raw assertion and the nonce. `checkApprovalEvidence({ evidence,
-verifier })` checks it again later with a public key you supply: challenge, signature, RP ID,
+  verifier })` checks it again later with a public key you supply: challenge, signature, RP ID,
   origin and counter, and returns `{ status: "verified", level: "signature" }`. It cannot check
   `verifiedAt`, and it cannot know that `credentialId` belonged to `accountId`: take the public
   key from your own record of that account's credentials.
@@ -1089,7 +1094,7 @@ Route pattern for the link:
 
 1. Your sender puts the token into the URL fragment (`https://app.example/invitation#<token>`).
    The page removes it with `history.replaceState`, is served with `Referrer-Policy:
-no-referrer`, and may call `invitations.inspect(token)` to show who is invited and when the
+   no-referrer`, and may call `invitations.inspect(token)` to show who is invited and when the
    invitation ends. `inspect` reads only. Its `invitationId` is for display and support: no call
    accepts an invitation by its id.
 2. A button sends the token in a POST body to your route, which calls
@@ -1228,7 +1233,8 @@ if (result.status === "signed_in") setSessionCookie(result.token);
 
 Providers:
 
-- `microsoftProvider({ clientId, clientSecret, redirectUri, tenant?, allowedTenants?, upnAsAddress?, allowGuests?, prompt? })`:
+- `microsoftProvider({ clientId, clientSecret, redirectUri, tenant?, allowedTenants?, upnAsAddress?,
+  allowGuests?, prompt? })`:
   Microsoft identity platform v2.0. `tenant` is `common` (default), `organizations`,
   `consumers` or a tenant id. Scopes `openid email profile`, `prompt=select_account` by default.
   The multi-tenant endpoints sign tokens for every tenant, so identkit checks that `iss` is
@@ -1239,7 +1245,8 @@ Providers:
 - `googleProvider({ clientId, clientSecret, redirectUri, hostedDomains?, prompt? })`: issuer
   `https://accounts.google.com` (also accepted without `https://`, as Google documents).
   `hostedDomains` limits sign-in to those Workspace domains (`hd` claim).
-- `oidcProvider({ id, issuer, authorizationEndpoint, tokenEndpoint, jwksUri, clientId, clientSecret, redirectUri, scopes?, tokenEndpointAuthMethod?, algorithms?, prompt? })`:
+- `oidcProvider({ id, issuer, authorizationEndpoint, tokenEndpoint, jwksUri, clientId, clientSecret,
+  redirectUri, scopes?, tokenEndpointAuthMethod?, algorithms?, prompt? })`:
   any other provider. No discovery request: you give the endpoints. `iss` must equal `issuer`.
 - The client secret is not a property of the returned object; identkit sends it only to the
   token endpoint. Endpoints and the redirect URI must be https (plain http only for localhost).
@@ -1259,7 +1266,7 @@ The flow:
 - identkit keeps no state per flow, so it cannot make `transaction` single use: within its
   lifetime it opens again for another code from the same authorization URL. So clear the cookie
   after `finish`, whatever the result. Serve the callback route with `Referrer-Policy:
-no-referrer`, and never redirect from it to a value from the query: a code that leaks from the
+  no-referrer`, and never redirect from it to a value from the query: a code that leaks from the
   callback URL (Referer header, logs, an open redirect) could otherwise complete a flow that an
   attacker started (RFC 9700, section 4.5.3). PKCE and the nonce do not help there, because the
   attacker started that flow.
@@ -1408,8 +1415,8 @@ Migration from your own provider sign-in:
 
 - `oidc.importLink(input)` records the link of an existing account, so the person signs in to
   the same account. `input` is `{ accountId, provider: "microsoft", tenantId, objectId }`,
-  `{ accountId, provider: "google", subject }` or `{ accountId, provider: "oidc", issuer, subject }`.
-  It is idempotent:
+  `{ accountId, provider: "google", subject }` or
+  `{ accountId, provider: "oidc", issuer, subject }`. It is idempotent:
   `imported`, `already_linked`, `linked_elsewhere` (the subject belongs to another account),
   `account_has_link` (with `linksPerAccount: "one"`) or `no_account`. Run it before you switch
   the sign-in over.
@@ -1891,7 +1898,7 @@ Import and legacy tokens. Move clients and grants of an earlier system to identk
 connected clients working:
 
 - `importClient({ id, name?, redirectUris, grantTypes, authMethod, createdAt?, lastUsedAt?,
-secret? | secretSha256? })` keeps the id (visible ASCII, 1 to 128 characters). Redirect URIs
+  secret? | secretSha256? })` keeps the id (visible ASCII, 1 to 128 characters). Redirect URIs
   and grant types follow the registration rules. A confidential client needs exactly one of
   `secret` (the plaintext; identkit stores its HMAC) and `secretSha256` (hex of the unkeyed
   SHA-256; needs `acceptLegacyClientSecrets: true`, else `NotConfiguredError`). Results:
@@ -1908,7 +1915,7 @@ secret? | secretSha256? })` keeps the id (visible ASCII, 1 to 128 characters). R
   secret without the plaintext); one with `secret` answers `already_imported`. Without the
   option, such a client cannot authenticate.
 - `importGrant({ id, accountId, clientId, scopes, resource, createdAt, expiresAt, generation,
-refreshedAt?, refreshExpiresAt, refreshSha256 })` keeps the grant id, because the legacy tokens
+  refreshedAt?, refreshExpiresAt, refreshSha256 })` keeps the grant id, because the legacy tokens
   name it. Scopes must be default or opt-in scopes, the resource one of `resources`.
   `refreshSha256` is the unkeyed SHA-256 hex of the current refresh token, whose generation is
   `generation`. It never replaces a grant. Results: `imported`, `already_imported`, `id_taken`,
@@ -2054,8 +2061,9 @@ The token:
   token string. `verify` refuses a non-canonical base64url form of a token, but other verifiers
   may not, and an ES256 signature has a second valid form (high and low `s`).
 - `exp` is the earliest of now plus the lifetime, the source's end (for a session, the earlier of
-  its idle and its absolute expiry; for a device session, the earlier of its fixed end and its idle end) and `expiresNotAfter`: a token never outlives its source. If
-  that leaves less than a second, `issue` refuses `no_source`.
+  its idle and its absolute expiry; for a device session, the earlier of its fixed end and its idle
+  end) and `expiresNotAfter`: a token never outlives its source. If that leaves less than a second,
+  `issue` refuses `no_source`.
 - Custom claims must be a plain JSON object: no `undefined`, function, symbol, `BigInt`,
   non-finite number, `Date` or other class instance, sparse array or cycle, at most 32 levels deep
   and at most `maxClaimsBytes` bytes of JSON. Anything else throws `InvalidArgumentError`, so
@@ -2238,9 +2246,10 @@ Calls:
 - `challenge(token)` and `refresh({ token, proof? })`: see "Refresh and proof of possession".
 - `signOut(token)`: sign-out on the device itself.
 - Administrative, bare ids: `list(accountId, { limit? })` (live device sessions, oldest first, 1
-  to 1000, default 100; a session past its fixed or idle end is not live), `revoke({ accountId, sessionId, by })` (`by` is `principal` or
-  `administrator`; an account can end only its own) and `revokeAll(accountId,
-{ exceptSessionId? })` (device sessions only; interactive sessions stay; it does not run
+  to 1000, default 100; a session past its fixed or idle end is not live),
+  `revoke({ accountId, sessionId, by })` (`by` is `principal` or `administrator`; an account can end
+  only its own) and `revokeAll(accountId,
+  { exceptSessionId? })` (device sessions only; interactive sessions stay; it does not run
   `onAllSessionsRevoked`).
 
 A device token is `<prefix>` plus 43 base64url characters. Every interactive path
@@ -2548,7 +2557,7 @@ Audit:
 Import:
 
 - `import({ id, accountId, name, scopes, ref?, createdAt?, lastUsedAt?, expiresAt, token |
-sha256Digest })` records an agent of an earlier system and keeps its `id` (1 to 128 visible
+  sha256Digest })` records an agent of an earlier system and keeps its `id` (1 to 128 visible
   ASCII characters), so ids that your logs name stay valid. `token` is the plaintext in the
   configured format (prefix plus 43 base64url characters); identkit stores its HMAC.
   `sha256Digest` is the unkeyed SHA-256 hex of the whole token and needs
@@ -2594,7 +2603,8 @@ Sessions; only `OperationRolledBackError` means that nothing took effect).
 `accounts.disable` records `account.disabled` only if the account was still active, so a retry
 does not record it twice; a refused `account.disabled` is then missing. Events carry ids and
 reasons, never a code, token, challenge, key, person key, TOTP secret, sealed secret,
-provisioning URI or e-mail address. `addressDigest` is the HMAC of the address, for correlation. Approval events carry `level`; TOTP events carry `factorId`.
+provisioning URI or e-mail address. `addressDigest` is the HMAC of the address, for correlation.
+Approval events carry `level`; TOTP events carry `factorId`.
 
 OIDC events carry `provider` and, where one exists, `linkId`, never an ID token, code, client
 secret, subject or address: `oidc.signed_in`, `oidc.sign_in_failed` (reason), `oidc.binding_refused`
@@ -2718,8 +2728,9 @@ role or extension and grant nothing. The runtime role needs `USAGE` on the schem
 `INSERT`, `UPDATE` and `DELETE` on the tables. PostgreSQL creates objects in the first schema of
 `search_path` that exists. If the schema does not exist and `public` follows, the migrations
 land in `public` without an error: create the schema first and leave `public` out of the role's
-`search_path`, or check `SELECT current_schema()` before you migrate. Tests check this: a scan of the migrations and the
-PostgreSQL store for schema names and such statements, and a PostgreSQL test that migrates a
+`search_path`, or check `SELECT current_schema()` before you migrate. Tests check this: a scan of
+the migrations and the PostgreSQL store for schema names and such statements, and a PostgreSQL test
+that migrates a
 schema with `public` second on the path and finds every table in that schema and none in
 `public`.
 

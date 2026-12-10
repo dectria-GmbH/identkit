@@ -1,7 +1,8 @@
 /**
  * Security-relevant events. Events never carry a code, token, token digest, challenge, key, TOTP
- * secret, sealed secret, provisioning URI, e-mail address, ID token or provider subject. `addressDigest` is a keyed hash of the normalized address, so a consumer can
- * correlate events for one address without identkit writing the address itself.
+ * secret, sealed secret, provisioning URI, e-mail address, ID token or provider subject.
+ * `addressDigest` is a keyed hash of the normalized address, so a consumer can correlate events
+ * for one address without identkit writing the address itself.
  *
  * OAuth events never carry a client secret, authorization code, access or refresh token, the
  * digest of one of them, a client name (attacker-chosen text), a redirect URI, a `state`, a code

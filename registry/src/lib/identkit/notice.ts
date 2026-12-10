@@ -9,7 +9,9 @@ import type { IdentkitMessages } from "@/lib/identkit/messages";
  * - null: nothing to show, for example after an aborted request.
  */
 export type Notice =
-  { kind: "limit"; seconds: number | null } | { kind: "text"; text: string } | null;
+  | { kind: "limit"; seconds: number | null }
+  | { kind: "text"; text: string }
+  | null;
 
 /** Texts that a screen sets for single error codes. Every other code gets a common text. */
 export type ErrorTexts = Partial<Record<AuthHookError["code"], string>>;

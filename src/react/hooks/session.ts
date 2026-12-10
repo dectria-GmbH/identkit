@@ -79,7 +79,9 @@ export function useSession(): UseSession {
 }
 
 export type SignOutState =
-  { status: "idle" } | { status: "signing_out" } | { status: "signed_out" };
+  | { status: "idle" }
+  | { status: "signing_out" }
+  | { status: "signed_out" };
 
 export interface UseSignOut {
   state: SignOutState;

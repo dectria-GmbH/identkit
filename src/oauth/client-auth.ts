@@ -38,7 +38,8 @@ function parseBasic(header: string): { id: string; secret: string } | null {
 }
 
 export type ClientAuthentication =
-  { client: OAuthClientRecord; error?: never } | { client?: never; error: OAuthEndpointResult };
+  | { client: OAuthClientRecord; error?: never }
+  | { client?: never; error: OAuthEndpointResult };
 
 /**
  * Authenticates the client of a token or revocation request (RFC 6749 section 2.3). A
