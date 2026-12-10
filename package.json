@@ -75,7 +75,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.core.json --noEmit && tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.core.json --noEmit && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.scripts.json",
     "lint": "oxlint --type-aware --deny-warnings src test scripts vitest.config.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

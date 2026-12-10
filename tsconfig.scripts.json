@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "declaration": false,
+    "sourceMap": false,
+    "lib": ["es2024"]
+  },
+  "include": ["scripts/*.mjs"],
+  // check-package-graph.mjs has no JSDoc types yet (25 errors). Another branch changes its
+  // logic, so adding types there now would conflict. Remove this exclude when that branch is in.
+  "exclude": ["scripts/check-package-graph.mjs"]
+}
