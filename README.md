@@ -3111,8 +3111,9 @@ identkit leaves these to the consumer:
   they are and then calls `accounts.unlock(accountId)`, and offer a passkey or recovery codes as
   a second way in. Recovery codes have their own lock, which the same person can trigger; a
   passkey has none. Choose `totp.lockout.maxLockSeconds` from how fast that path answers: it
-  bounds how long one lock keeps the owner out, and identkit refuses more than one day. A shorter value also lets a persistent guesser
-  try more often after `maxConsecutiveFailures`, one attempt per lock end.
+  bounds how long one lock keeps the owner out, and identkit refuses more than one day. A shorter
+  value also lets a persistent guesser try more often after `maxConsecutiveFailures`, one attempt
+  per lock end.
 - Restrict `accounts.unlock` and `accounts.unlockAddress` to an operator role, like every other
   administrative call.
 - Recovery codes: alert on `recovery_code.redeemed` and `recovery_code.locked`. After an
@@ -3261,11 +3262,10 @@ limits. No change in the API, no migration:
    `rateLimit` that limits every route it sees now also limits this callback; add
    `oidcCallback` to a list of limited routes.
 7. Breaking: `totp.lockout.maxLockSeconds` accepts at most 86400 (1 day, exported as
-   `MAX_TOTP_LOCK_SECONDS`), down from 30 days.
-   Anyone with the first factor can trigger the TOTP lock, so it must not keep the owner out
-   longer. A config above 86400 now fails at `createIdentkit` with a `ZodError` on
-   `totp.lockout.maxLockSeconds`; lower it before the upgrade. The e-mail code and recovery code
-   locks keep their bound of 30 days.
+   `MAX_TOTP_LOCK_SECONDS`), down from 30 days. Anyone with the first factor can trigger the TOTP
+   lock, so it must not keep the owner out longer. A config above 86400 now fails at
+   `createIdentkit` with a `ZodError` on `totp.lockout.maxLockSeconds`; lower it before the
+   upgrade. The e-mail code and recovery code locks keep their bound of 30 days.
 
 ## Upgrade to 0.9.0
 

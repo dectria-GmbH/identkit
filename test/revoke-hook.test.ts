@@ -156,7 +156,7 @@ describe("revoke-all hook failures", () => {
     expect(await t.ik.totp.get(a.account.id)).not.toBeNull();
   });
 
-  it("rule: hook last - totp.remove records the removal before a failing hook; a retry re-runs it", async () => {
+  it("rule: hook last - totp.remove records the removal, a retry re-runs the hook", async () => {
     const { state, hook } = toggledHook();
     const t = setup({ onAllSessionsRevoked: hook });
     const a = await t.signIn("person@example.org");
@@ -883,7 +883,7 @@ describe("a store that fails the session revocation of an operation that cannot 
     expect(t.audit.ofType("totp.removed")).toHaveLength(1);
   });
 
-  it("rule: no dead end - after SessionsNotRevokedError from totp.remove, a retry finishes the revocation", async () => {
+  it("rule: no dead end - a retry after SessionsNotRevokedError finishes revoking", async () => {
     const { state, hook } = toggledHook();
     const { store, hooks } = hookedTotpStore();
     const t = setup({ store, onAllSessionsRevoked: hook });

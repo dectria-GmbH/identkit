@@ -73,7 +73,7 @@ function armCompetitor(
 }
 
 describe("totp.purge", () => {
-  it("deletes a pending enrolment five minutes after it expired, never an active factor", async () => {
+  it("deletes a pending enrolment five minutes after expiry, never an active factor", async () => {
     const t = setup();
     const { start } = await abandonEnrolment(t, "pending@example.org");
     const enrolled = await t.signIn("enrolled@example.org");
@@ -128,7 +128,7 @@ describe("totp.purge", () => {
 });
 
 describe("totp.reseal", () => {
-  it("rule: key rotation completes - after the enrolment lifetime, reseal and purge leave no value of the old key", async () => {
+  it("rule: key rotation completes - reseal and purge leave no value of the old key", async () => {
     const oldKey = randomBytes(32);
     const nextKey = randomBytes(32);
     let current: SecretSealer = createAesGcmSealer({ keys: { old: oldKey }, activeKeyId: "old" });
@@ -160,7 +160,7 @@ describe("totp.reseal", () => {
     );
   });
 
-  it("a lost compare-and-set reads again, so false means only that no factor is active", async () => {
+  it("a lost compare-and-set reads again, so false means no factor is active", async () => {
     const { store, state } = losingResealStore();
     const t = setup({ store });
     const user = await t.signIn("person@example.org");

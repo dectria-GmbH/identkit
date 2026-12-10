@@ -312,7 +312,7 @@ describe("onError", () => {
 });
 
 describe("rateLimit", () => {
-  it("is called for every route with an effect, the OIDC callback too, but not for the session read", async () => {
+  it("is called for every route with an effect and the OIDC callback, not for reads", async () => {
     const routes: string[] = [];
     const f = await fixture({ handler: { rateLimit: ({ route }) => (routes.push(route), null) } });
     const b = f.browser();
@@ -323,7 +323,7 @@ describe("rateLimit", () => {
     expect(routes).toEqual(["oidcCallback", "signOut"]);
   });
 
-  it("refuses an OIDC callback before the code exchange and redirects to the error page", async () => {
+  it("refuses an OIDC callback before the code exchange and redirects to errorUrl", async () => {
     const recorder = recordCalls();
     const f = await fixture({
       wrap: recorder.wrap,
@@ -348,7 +348,7 @@ describe("rateLimit", () => {
     expect(recorder.calls).toEqual([]);
   });
 
-  it("error: a rateLimit that throws on the OIDC callback is reported and redirects to the error page", async () => {
+  it("error: a rateLimit that throws on the OIDC callback is reported and redirects", async () => {
     const recorder = recordCalls();
     const reported: unknown[] = [];
     const limiterDown = new Error("limiter store unreachable");
