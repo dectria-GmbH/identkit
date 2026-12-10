@@ -91,7 +91,7 @@ describe("compatibility with values stored by identkit 0.1.1", () => {
     }
   });
 
-  it("rule: new sealed values use a key derived per context and open with node:crypto", async () => {
+  it("rule: new sealed values use a per-context key and open with node:crypto", async () => {
     const plaintext = hex("000102030405060708090a0b0c0d0e0f10111213");
     const context = "identkit/totp-secret\u0000factor-1\u0000account-1";
     const sealed = await sealer().seal(plaintext, context);
