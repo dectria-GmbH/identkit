@@ -128,7 +128,7 @@ describe("totp.purge", () => {
 });
 
 describe("totp.reseal", () => {
-  it("rule: key rotation completes - reseal and purge leave no value of the old key", async () => {
+  it("rule: key rotation done after the enrolment lifetime: no old-key value remains", async () => {
     const oldKey = randomBytes(32);
     const nextKey = randomBytes(32);
     let current: SecretSealer = createAesGcmSealer({ keys: { old: oldKey }, activeKeyId: "old" });
@@ -160,7 +160,7 @@ describe("totp.reseal", () => {
     );
   });
 
-  it("a lost compare-and-set reads again, so false means no factor is active", async () => {
+  it("a lost compare-and-set reads again; false means only that no factor is active", async () => {
     const { store, state } = losingResealStore();
     const t = setup({ store });
     const user = await t.signIn("person@example.org");
