@@ -105,7 +105,7 @@ describe("usePasskeySignIn", () => {
     expect(browser.gets.map((call) => call.mediation)).toEqual(["conditional", undefined]);
   });
 
-  it("shows no error when the browser refuses the autofill request, and the button works", async () => {
+  it("shows no error if the browser refuses autofill, and the button works", async () => {
     const f = await fixture();
     await withPasskey(f);
     const browser = installFakeWebAuthn(f.authenticator, {
