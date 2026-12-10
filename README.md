@@ -1244,7 +1244,8 @@ Providers:
   whose `idp` identkit cannot classify, bind by address, but never a personal account; see the
   binding rules.
 - `googleProvider({ clientId, clientSecret, redirectUri, hostedDomains?,
-  trustUnhostedVerifiedEmail?, prompt? })`: issuer `https://accounts.google.com` (also accepted without `https://`, as Google documents).
+trustUnhostedVerifiedEmail?, prompt? })`: issuer `https://accounts.google.com`
+  (also accepted without `https://`, as Google documents).
   `hostedDomains` limits sign-in to those Workspace domains (`hd` claim). A first sign-in binds
   only an address that Google hosts (see binding rule 4). `trustUnhostedVerifiedEmail` (default
   false) also binds a verified address that Google does not host. Risk: a former holder of such
