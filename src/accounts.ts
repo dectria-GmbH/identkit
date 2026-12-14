@@ -18,7 +18,8 @@ import { finishThenRunHook, type Revocation } from "./sessions.js";
 import type { AccountRecord, OAuthGrantRecord } from "./storage/types.js";
 
 export type CreateAccountResult =
-  { status: "created"; account: AccountView } | { status: "email_taken" };
+  | { status: "created"; account: AccountView }
+  | { status: "email_taken" };
 
 /**
  * Administrative account operations. These calls trust their caller: expose them only to

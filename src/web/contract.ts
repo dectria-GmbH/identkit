@@ -154,7 +154,8 @@ export type SignInResponse =
     };
 
 export type LinkInspectResponse =
-  { status: "valid"; email: string; expiresAt: string } | { status: "invalid" };
+  | { status: "valid"; email: string; expiresAt: string }
+  | { status: "invalid" };
 
 export interface PasskeyRequestOptionsResponse {
   options: PasskeyRequestOptions;
@@ -179,7 +180,8 @@ export interface OidcBeginResponse {
 }
 
 export type SessionResponse =
-  { status: "signed_in"; session: SessionInfo } | { status: "signed_out" };
+  | { status: "signed_in"; session: SessionInfo }
+  | { status: "signed_out" };
 
 export interface SignedOutResponse {
   status: "signed_out";

@@ -61,7 +61,8 @@ export type ConfirmTotpEnrolmentResult =
   | { status: "failed"; reason: "invalid" | "expired" | "locked" };
 
 export type TotpSignInResult =
-  ({ status: "signed_in"; account: AccountView } & IssuedSession) | TotpCheckFailure;
+  | ({ status: "signed_in"; account: AccountView } & IssuedSession)
+  | TotpCheckFailure;
 
 export interface TotpFactorInfo {
   id: string;

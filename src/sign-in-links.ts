@@ -31,13 +31,16 @@ export function parseSignInLinkOptions(options: unknown): SignInLinkSettings {
 }
 
 export type RequestSignInLinkResult =
-  IssueLinkResult | { status: "rate_limited"; retryAfterSeconds: number };
+  | IssueLinkResult
+  | { status: "rate_limited"; retryAfterSeconds: number };
 
 export type InspectSignInLinkResult =
-  { status: "valid"; email: string; expiresAt: Date } | { status: "invalid" };
+  | { status: "valid"; email: string; expiresAt: Date }
+  | { status: "invalid" };
 
 export type LinkCheck =
-  { status: "verified"; flow: OtpFlowRecord } | { status: "failed"; reason: "invalid" | "expired" };
+  | { status: "verified"; flow: OtpFlowRecord }
+  | { status: "failed"; reason: "invalid" | "expired" };
 
 type FoundLink =
   | {

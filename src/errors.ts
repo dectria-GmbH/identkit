@@ -226,8 +226,9 @@ export class AllSessionsRevokedHookError extends IdentkitError {
  * `apiTokens.create` and `apiTokens.import` throw it when the audit sink refused the event of the
  * new token: identkit deleted the token again, and `cause` holds the sink's error. They revoke
  * no session, so `hookFailed` is false. `oauth.importGrant` does the same for
- * `oauth.grant_imported` and the imported grant. If the delete fails, the store's error goes up instead
- * and the token stands (a created token is unusable then: its plaintext was never returned).
+ * `oauth.grant_imported` and the imported grant. If the delete fails, the store's error goes up
+ * instead and the token stands (a created token is unusable then: its plaintext was never
+ * returned).
  *
  * `oauth.token` throws it for a code exchange when the audit sink refused `oauth.grant_created`,
  * or `oauth.grant_ended` of the grant that the exchange replaced: identkit deleted the new grant
