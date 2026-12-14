@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { toAccountView } from "./accounts.js";
+import { toAccountView } from "./account-view.js";
 import { addSeconds } from "./clock.js";
 import type { IdentkitConfig, SignInPolicy } from "./config.js";
 import type { Context } from "./context.js";

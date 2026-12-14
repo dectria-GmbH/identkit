@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AccountView } from "./accounts.js";
+import type { AccountView } from "./account-view.js";
 import type { Context } from "./context.js";
 import { digestsEqual, randomToken } from "./crypto.js";
 import { InvalidArgumentError } from "./errors.js";

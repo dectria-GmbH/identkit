@@ -495,6 +495,10 @@
                 "message": "identkit/web and identkit/react are entries of identkit; the packages @identkit/web and @identkit/react do not exist"
               },
               {
+                "regex": "^@identkit/registry$",
+                "message": "@identkit/registry holds test helpers: only registry/test and app tests import it"
+              },
+              {
                 "regex": "^@identkit/(registry|example)/",
                 "message": "import a package only through its public entries, never a deep path"
               },
@@ -552,7 +556,87 @@
       }
     },
     {
-      "files": ["registry/test/**", "apps/**"],
+      "files": ["apps/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "patterns": [
+              {
+                "regex": "^identkit/([^w/][^/]*|w[^e/][^/]*|we[^b/][^/]*|web[^/]+)/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^identkit/web/([^c]|c[^o]|co[^n]|con[^t]|cont[^r]|contr[^a]|contra[^c]|contrac[^t]|contract.)",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@identkit/(web|react)(/|$)",
+                "message": "identkit/web and identkit/react are entries of identkit; the packages @identkit/web and @identkit/react do not exist"
+              },
+              {
+                "regex": "^@identkit/registry$",
+                "message": "@identkit/registry holds test helpers: only registry/test and app tests import it"
+              },
+              {
+                "regex": "^@identkit/(registry|example)/",
+                "message": "import a package only through its public entries, never a deep path"
+              },
+              {
+                "regex": "^@/(.*/)?/",
+                "message": "an @/ import must stay in its alias folder: plain names only"
+              },
+              {
+                "regex": "^@/.*[\\\\%]",
+                "message": "an @/ import must stay in its alias folder: plain names only"
+              },
+              {
+                "regex": "^@/(.*/)?\\.+(/|$)",
+                "message": "an @/ import must stay in its alias folder: plain names only"
+              },
+              {
+                "regex": "^@/(.*/)?node_modules(/|$)",
+                "message": "an @/ import must stay in its alias folder: plain names only"
+              },
+              {
+                "regex": "\\\\",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*//",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\..*[\\\\%]",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.(.*/)?\\.{3,}(/|$)|^\\.{3,}(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\./\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?node_modules(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?[^/]*[^/.][^/]*/\\.\\.(/|$)",
+                "message": "a relative import path must be canonical: ./ or ../, then plain names"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["registry/test/**", "apps/*/test/**"],
       "rules": {
         "no-restricted-imports": [
           "warn",

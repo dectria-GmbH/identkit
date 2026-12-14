@@ -105,6 +105,38 @@ describe("usePasskeySignIn", () => {
     expect(browser.gets.map((call) => call.mediation)).toEqual(["conditional", undefined]);
   });
 
+  it("shows no error if the browser refuses autofill, and the button works", async () => {
+    const f = await fixture();
+    await withPasskey(f);
+    const browser = installFakeWebAuthn(f.authenticator, {
+      refuseConditional: "NotSupportedError",
+    });
+    const hook = track(f.page(), () => usePasskeySignIn({ autofill: true }));
+    await waitFor(() => expect(hook.result.current.autofill).toBe("ended"));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(hook.result.current.error).toBeNull();
+    expect(hook.result.current.state).toEqual({ status: "idle" });
+    expect(browser.gets.map((call) => call.mediation)).toEqual(["conditional"]);
+
+    await act(() => hook.result.current.signIn());
+    expect(hook.result.current.error).toBeNull();
+    expect(hook.result.current.state.status).toBe("signed_in");
+  });
+
+  it.each(["SecurityError", "InvalidStateError", "UnknownError"])(
+    "shows %s from the autofill request as an error",
+    async (name) => {
+      const f = await fixture();
+      await withPasskey(f);
+      installFakeWebAuthn(f.authenticator, { refuseConditional: name });
+      const hook = track(f.page(), () => usePasskeySignIn({ autofill: true }));
+      await waitFor(() => expect(hook.result.current.autofill).toBe("ended"));
+      await waitFor(() =>
+        expect(hook.result.current.error).toEqual({ code: "webauthn_failed", name }),
+      );
+    },
+  );
+
   it("shows a closed dialog as webauthn_cancelled and offers autofill again", async () => {
     const f = await fixture();
     await withPasskey(f);

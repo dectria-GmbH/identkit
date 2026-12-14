@@ -10,7 +10,7 @@ import {
   files,
   oneSidedBorders,
   texts,
-} from "../../../registry/test/rules";
+} from "@identkit/registry";
 
 // The registry rules, applied to the app's own files: pages, demos, primitives, styles and
 // the app texts.

@@ -2,7 +2,8 @@ import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 // Source rules for the registry items and for apps that show them. Each could become a lint
-// rule; until then the guard tests of both packages apply them.
+// rule; until then the guard tests of both packages apply them. They are the package entry of
+// @identkit/registry, so an app imports them by name, not by a path into this package.
 
 /** Dark-mode styling: Tailwind variants, theme selectors, media queries and theme libraries. */
 export const DARK_STYLE =

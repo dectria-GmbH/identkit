@@ -1,4 +1,4 @@
-import { toAccountView } from "../accounts.js";
+import { toAccountView } from "../account-view.js";
 import type { AuditEvent } from "../audit.js";
 import { bytesEqual, sha256, toBase64Url, toHex, utf8 } from "../bytes.js";
 import { addSeconds } from "../clock.js";

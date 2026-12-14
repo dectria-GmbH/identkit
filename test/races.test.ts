@@ -12,6 +12,7 @@ import {
 } from "../src/index.js";
 import type { IdentkitStore, SessionRecord } from "../src/storage/types.js";
 import { createOAuthTestClient } from "../src/testing/index.js";
+import { agentWriteRound } from "./agent-write-round.js";
 import { emailFirstPolicy, setup, testConfig } from "./helpers.js";
 import { baseOAuthOptions, oauthSetup } from "./oauth-helpers.js";
 
@@ -1178,7 +1179,10 @@ describe("agent races", () => {
   });
 
   it("10 parallel rotations leave one token; only the winner's token validates", async () => {
-    const t = setup({ agents });
+    // Every rotation reads the agent before any writes. Rotations that run one after the
+    // other would each win, so the barrier makes the race a race.
+    const writes = agentWriteRound(createMemoryStore());
+    const t = setup({ store: writes.store, agents });
     const user = await t.signIn("race-rotate@example.org");
     const agent = await t.ik.agents.create({
       sessionToken: user.token,
@@ -1187,10 +1191,8 @@ describe("agent races", () => {
       expiresInDays: 1,
     });
     if (agent.status !== "created") throw new Error("no agent");
-    const results = await Promise.all(
-      Array.from({ length: 10 }, () =>
-        t.ik.agents.rotateToken({ sessionToken: user.token, agentId: agent.agent.id }),
-      ),
+    const results = await writes.run(10, () =>
+      t.ik.agents.rotateToken({ sessionToken: user.token, agentId: agent.agent.id }),
     );
     const rotated = results.flatMap((r) => (r.status === "rotated" ? [r.token] : []));
     expect(rotated).toHaveLength(1);

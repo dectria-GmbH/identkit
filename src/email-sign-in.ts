@@ -1,4 +1,4 @@
-import type { AccountView } from "./accounts.js";
+import type { AccountView } from "./account-view.js";
 import type { SecondFactorMethod, SignInPolicy } from "./config.js";
 import type { Context } from "./context.js";
 import { normalizeEmail } from "./email.js";

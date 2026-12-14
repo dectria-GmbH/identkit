@@ -23,6 +23,11 @@ export interface FakeWebAuthnOptions {
   jsonHelpers?: boolean;
   /** `isConditionalMediationAvailable()` answers this (default true). */
   conditional?: boolean;
+  /**
+   * The browser refuses every conditional request at once with an error of this name. Headless
+   * Chromium does so with `NotSupportedError`, although it reports conditional mediation.
+   */
+  refuseConditional?: string;
 }
 
 export interface CeremonyCall {
@@ -129,6 +134,9 @@ export function installFakeWebAuthn(
         );
       }
       const json = requestJSON(init.publicKey);
+      if (mediation === "conditional" && options.refuseConditional !== undefined) {
+        return Promise.reject(new DOMException("Not supported.", options.refuseConditional));
+      }
       if (mediation === "conditional") {
         return new Promise((resolve, reject) => {
           const entry = { pick: () => resolve(credential(authenticator.assert(json))) };

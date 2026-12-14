@@ -26,6 +26,10 @@
               {
                 "name": "identkit",
                 "message": "The browser bundle must not reach the server library."
+              },
+              {
+                "name": "@identkit/registry",
+                "message": "The test helpers of this package must not reach a shipped item."
               }
             ],
             "patterns": [

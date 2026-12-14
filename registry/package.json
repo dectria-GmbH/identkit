@@ -6,6 +6,9 @@
   "license": "MIT",
   "author": "dectria GmbH",
   "type": "module",
+  "exports": {
+    ".": "./test/rules.ts"
+  },
   "scripts": {
     "build": "shadcn build registry.json --cwd .. --output registry/r",
     "typecheck": "tsc -p tsconfig.json --noEmit",

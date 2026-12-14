@@ -56,8 +56,22 @@ type Ceremony =
  */
 const REJECTED: ReadonlySet<string> = new Set(["invalid_credential", "expired"]);
 
-/** After the button flow, also a closed or failed browser dialog offers autofill again. */
+/**
+ * A closed or failed browser request. After the button flow, autofill is offered again.
+ */
 const BROWSER_ENDED: ReadonlySet<string> = new Set(["webauthn_cancelled", "webauthn_failed"]);
+
+/**
+ * An autofill result that is no error to show: the person dismissed the autofill, or the
+ * browser refuses the request (headless Chromium answers `NotSupportedError`). Every other
+ * browser failure, such as `SecurityError` for a wrong relying party, still shows.
+ */
+function autofillEnded(error: AuthHookError): boolean {
+  return (
+    error.code === "webauthn_cancelled" ||
+    (error.code === "webauthn_failed" && error.name === "NotSupportedError")
+  );
+}
 
 function rejected(result: Ceremony): boolean {
   return !result.ok && result.checked && REJECTED.has(result.error.code);
@@ -176,8 +190,8 @@ export function usePasskeySignIn(options: PasskeySignInOptions = {}): UsePasskey
         return;
       }
       setAutofill("ended");
-      // A dismissed autofill is not an error to show; the button stays.
-      if (result === null || (!result.ok && result.error.code === "webauthn_cancelled")) return;
+      // A dismissed or refused autofill shows no error; the button stays.
+      if (result === null || (!result.ok && autofillEnded(result.error))) return;
       settle(result);
       if (rejected(result)) setAutofillRun((count) => count + 1);
     })();
