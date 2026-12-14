@@ -65,6 +65,12 @@ jobs:
         if: ${{ !cancelled() && matrix.node == 26 }}
         continue-on-error: true
         run: pnpm check:boundaries
+      # Warn mode: knip reports unused files, exports and dependencies. To block, drop
+      # continue-on-error.
+      - name: dead code (warn)
+        if: ${{ !cancelled() && matrix.node == 26 }}
+        continue-on-error: true
+        run: pnpm check:knip
       - run: pnpm format:check
       # DATABASE_URL is set, so the PostgreSQL suite and the migrations run here too.
       - run: pnpm test
@@ -289,6 +295,15 @@ jobs:
         with:
           node-version: 26
       - run: pnpm audit --audit-level low
+      # Warn mode: osv-scanner checks the lockfile against the OSV database, which also holds
+      # advisories that the npm registry does not show. To block, drop continue-on-error.
+      - name: osv-scanner (warn)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        with:
+          scan-args: |-
+            --lockfile=pnpm-lock.yaml
 
   secrets:
     name: secret scan
@@ -302,6 +317,29 @@ jobs:
       - uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
         with:
           extra_args: --results=verified,unknown
+      # Warn mode: Betterleaks scans the git history. It runs next to trufflehog until it has two
+      # weeks of results; then one of the two scanners goes. To block, drop continue-on-error.
+      - name: betterleaks (warn)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          BETTERLEAKS_VERSION: 1.10.1
+        run: |
+          case "$RUNNER_ARCH" in
+            X64)
+              arch=x64
+              sum=c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e ;;
+            ARM64)
+              arch=arm64
+              sum=62a63199f9f61a6b5e5a6f58f048493db20fbc8c770014f4d903a4d97886e1bf ;;
+            *) echo "no betterleaks build pinned for $RUNNER_ARCH"; exit 1 ;;
+          esac
+          base="https://github.com/betterleaks/betterleaks/releases/download"
+          file="betterleaks_${BETTERLEAKS_VERSION}_linux_${arch}.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$file" "$base/v${BETTERLEAKS_VERSION}/$file"
+          echo "$sum  $RUNNER_TEMP/$file" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP" betterleaks
+          "$RUNNER_TEMP/betterleaks" git . --redact --no-banner
 
   static-analysis:
     name: static analysis
