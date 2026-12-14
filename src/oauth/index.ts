@@ -1,6 +1,7 @@
 import type { Context } from "../context.js";
 import { InvalidArgumentError, NotConfiguredError } from "../errors.js";
 import { addSeconds } from "../clock.js";
+import { purgeEndedWindows } from "../window-counts.js";
 import {
   requireId,
   toClientView,
@@ -69,7 +70,12 @@ export interface OAuthPurgeResult {
   grants: number;
   codes: number;
   accessTokens: number;
-  /** Registration counts of earlier UTC days. */
+  /**
+   * Ended fixed-window counters: the registration counts of earlier days and the other ended
+   * counters of `windowCounts` (send limits, attempt budgets), at most 10000 ended window
+   * counters per call.
+   * `sendLimits.purge` deletes the same `windowCounts` rows.
+   */
   registrationWindows: number;
 }
 
@@ -194,9 +200,10 @@ export interface OAuth {
    */
   importGrant(input: ImportOAuthGrantInput): Promise<ImportOAuthGrantResult>;
   /**
-   * Administrative: deletes expired grants, codes and access tokens, registration counts of
-   * earlier days, and clients by `clientRetention`: never used and older than `unusedDays`, or
-   * last used more than `idleDays` ago. Never deletes a client that holds a live grant or code;
+   * Administrative: deletes expired grants, codes and access tokens, ended registration counts
+   * and other ended window counters (see `registrationWindows`), and clients by
+   * `clientRetention`: never used and older than `unusedDays`, or last used more than `idleDays`
+   * ago. Never deletes a client that holds a live grant or code;
    * an approval counts as use, so from the approval on a client in the middle of a flow stays
    * (before it, `approve` answers `invalid_ticket` for a purged client). Records
    * `oauth.grant_ended` (reason `expired`) for each grant and `oauth.client_deleted` (reason
@@ -206,6 +213,9 @@ export interface OAuth {
    */
   purge(): Promise<OAuthPurgeResult>;
 }
+
+/** Ended window counters that one `purge` deletes at most, as `sendLimits.purge` at its maximum. */
+const WINDOW_PURGE_LIMIT = 10_000;
 
 const fail = (): never => {
   throw new NotConfiguredError("oauth");
@@ -298,6 +308,8 @@ export function createOAuth(
     },
 
     async purge() {
+      // First, so a failure here cannot skip the events of the deletes below.
+      const windows = await purgeEndedWindows(ctx, WINDOW_PURGE_LIMIT);
       const now = ctx.clock.now();
       const day = 86_400;
       const { unusedDays, idleDays } = settings.clientRetention;
@@ -305,7 +317,7 @@ export function createOAuth(
         at: now,
         unusedBefore: addSeconds(now, -unusedDays * day),
         idleBefore: addSeconds(now, -idleDays * day),
-        // Only the current UTC day counts registrations.
+        // Rows of earlier UTC days in the deprecated table of `reserveRegistration`.
         windowBefore: utcDayStart(now),
       });
       // The events after the deletes: a refused event undoes nothing. A throwing sink does not
@@ -335,7 +347,7 @@ export function createOAuth(
         grants: removed.grants.length,
         codes: removed.codes,
         accessTokens: removed.accessTokens,
-        registrationWindows: removed.registrationWindows,
+        registrationWindows: removed.registrationWindows + windows,
       };
     },
 

@@ -4,6 +4,7 @@ import {
   OAuthClientRolledBackError,
   OperationRolledBackError,
 } from "../src/index.js";
+import { tracingStore } from "./helpers.js";
 import { oauthSetup, registration } from "./oauth-helpers.js";
 
 const CLIENT_ID = /^ikc_[A-Za-z0-9_-]{22}$/;
@@ -113,12 +114,49 @@ describe("oauth dynamic client registration", () => {
     expect(result.httpStatus).toBe(400);
     expect(result.body).toEqual({ error, error_description: expect.any(String) });
     // An invalid request reserves no registration.
+    expect(await store.windowCounts.get("oauth:registrations")).toBeNull();
+  });
+
+  it("stores registration counters under namespaced, hashed keys", async () => {
+    const { store, log } = tracingStore();
+    const { ik, clock } = oauthSetup({ store });
+    const address = "198.51.100.7";
     expect(
-      await store.oauth?.reserveRegistration({
-        keys: [{ key: "deployment", max: 1 }],
-        windowStart: new Date("2030-01-01T00:00:00.000Z"),
-      }),
-    ).toBe("reserved");
+      (await ik.oauth.register({ body: registration(), addressKey: address })).httpStatus,
+    ).toBe(201);
+    // windowCounts.reserve or oauth.reserveRegistration: only the first may count.
+    const counted = log.filter((entry) => /\.reserve/.test(entry.call));
+    expect(counted.map((entry) => entry.call)).toEqual(["windowCounts.reserve"]);
+    const keys = counted[0]?.args[0] as { key: string; windowStart: Date; max: number }[];
+    const now = clock.now();
+    const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    expect(keys).toEqual([
+      {
+        key: expect.stringMatching(/^oauth:registrations:address:[0-9a-f]{64}$/),
+        windowStart: day,
+        max: 30,
+      },
+      { key: "oauth:registrations", windowStart: day, max: 1000 },
+    ]);
+    expect(JSON.stringify(keys)).not.toContain(address);
+  });
+
+  it("opens the limit again on the next UTC day; a purge keeps the running window", async () => {
+    const { ik, clock } = oauthSetup({ oauth: { registration: { maxPerAddressPerDay: 2 } } });
+    const register = () => ik.oauth.register({ body: registration(), addressKey: "192.0.2.9" });
+    clock.advanceSeconds(3600);
+    expect((await register()).httpStatus).toBe(201);
+    expect((await register()).httpStatus).toBe(201);
+    const blocked = await register();
+    expect(blocked.httpStatus).toBe(429);
+    // Until the next UTC midnight.
+    expect(blocked.headers["Retry-After"]).toBe(String(86_400 - 3600));
+    clock.advanceSeconds(86_400 - 3600 - 1);
+    await ik.sendLimits.purge();
+    await ik.oauth.purge();
+    expect((await register()).httpStatus).toBe(429);
+    clock.advanceSeconds(2);
+    expect((await register()).httpStatus).toBe(201);
   });
 
   it("refuses a body above maxBodyBytes, counted in UTF-8 bytes", async () => {
