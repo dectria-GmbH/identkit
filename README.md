@@ -52,11 +52,11 @@ import { createPostgresStore } from "identkit/postgres"; // see "Storage"
 ## Requirements
 
 - ESM only.
-- Root entry `identkit` and `identkit/testing`: Node.js 24 or later, or a runtime with the Web
+- Root entry `identkit` and `identkit/testing`: Node.js 22.12 or later, or a runtime with the Web
   Crypto API (`globalThis.crypto`) such as Cloudflare Workers, also without `nodejs_compat`.
   They import no Node built-in module. CI checks this statically with `pnpm check:runtime` and
   runs the built entries in workerd without `nodejs_compat` with `pnpm check:workerd`.
-- `identkit/postgres`: Node.js 24 or later, PostgreSQL 17 (the version the test suite runs
+- `identkit/postgres`: Node.js 22.12 or later, PostgreSQL 17 (the version the test suite runs
   against) and [Kysely](https://kysely.dev) 0.29 (optional peer dependency).
 - `identkit/d1`: Cloudflare Workers with a D1 binding, also without `nodejs_compat`. It imports
   no Node built-in module (checked by `pnpm check:runtime`) and no Cloudflare package.
@@ -2091,9 +2091,10 @@ Options (configurable). Which values come from a standard and which are design c
 | `onAuditError`              | none                    | a function; used with `best_effort`                                  | design choice                                                 |
 
 Algorithms: `EdDSA` (Ed25519, RFC 8037) and `ES256` (ECDSA P-256 with SHA-256, RFC 7518). There is
-no `none`, no HMAC and no RSA. Both run on Node 24 and in workerd without `nodejs_compat`:
-`pnpm check:workerd` signs and verifies with each (Miniflare 4.20260730.0, compatibility date
-2026-07-01, checked 2026-11-30). If a runtime of yours refuses Ed25519 in Web Crypto, use `ES256`.
+no `none`, no HMAC and no RSA. Both run on Node 22.12 and later and in workerd without
+`nodejs_compat`: `pnpm check:workerd` signs and verifies with each (Miniflare 4.20260730.0,
+compatibility date 2026-07-01, checked 2026-11-30). If a runtime of yours refuses Ed25519 in Web
+Crypto, use `ES256`.
 
 ### Signer and keys
 

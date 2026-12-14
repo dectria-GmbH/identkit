@@ -1,6 +1,7 @@
 /**
  * Byte helpers over the Web Crypto API (`globalThis.crypto`) and standard globals only, so
- * the core runs in Node 24 and in runtimes without Node modules, such as Cloudflare Workers.
+ * the core runs in Node 22.12 and later and in runtimes without Node modules, such as Cloudflare
+ * Workers.
  */
 
 const encoder = new TextEncoder();
