@@ -66,6 +66,7 @@ const rawOutput =
 // escaping keeps it inside its property, and in a plain line, where it keeps a line break from
 // starting a workflow command. Raw output prints the oxlint text unchanged, for local debugging.
 // The same escaping is in warn-style.mjs.
+/** @param {unknown} text */
 const escapeProperty = (text) =>
   String(text)
     .replaceAll("%", "%25")
@@ -74,12 +75,18 @@ const escapeProperty = (text) =>
     .replaceAll(":", "%3A")
     .replaceAll(",", "%2C");
 
-/** Prints a note, as a warning annotation or, in raw output, as plain text. */
+/**
+ * Prints a note, as a warning annotation or, in raw output, as plain text.
+ * @param {string} text
+ */
 function note(text) {
   console.log(rawOutput ? text : `::warning::${text}`);
 }
 
-/** Ends the run without a verdict: fixed text, exit 1 only with --strict. */
+/**
+ * Ends the run without a verdict: fixed text, exit 1 only with --strict.
+ * @param {string} reason
+ */
 function skip(reason) {
   note(`module boundaries skipped: ${reason}`);
   process.exitCode = strict ? 1 : 0;
@@ -104,14 +111,21 @@ function configMessages() {
   return messages;
 }
 
-/** The fixed text for one oxlint diagnostic. */
+/**
+ * The fixed text for one oxlint diagnostic.
+ * @param {{ code?: string, help?: string }} diagnostic
+ * @param {ReadonlySet<unknown>} trusted
+ */
 function messageOf(diagnostic, trusted) {
   if (diagnostic.code === CYCLE_RULE) return CYCLE_MESSAGE;
   if (diagnostic.code === RESTRICTED_RULE && trusted.has(diagnostic.help)) return diagnostic.help;
   return GENERIC_MESSAGE;
 }
 
-/** The diagnostics of oxlint for one config, or a fixed reason if the run failed. */
+/**
+ * The diagnostics of oxlint for one config, or a fixed reason if the run failed.
+ * @param {string} config
+ */
 function runOxlint(config) {
   const bin = resolve(toolRoot, "node_modules/.bin/oxlint");
   const run = spawnSync(bin, ["-c", config, "--format", "json", ...TARGETS], {
@@ -122,7 +136,10 @@ function runOxlint(config) {
   });
   if (run.error) {
     return {
-      reason: run.error.code === "ENOBUFS" ? "oxlint output is too large" : "oxlint did not start",
+      reason:
+        /** @type {NodeJS.ErrnoException} */ (run.error).code === "ENOBUFS"
+          ? "oxlint output is too large"
+          : "oxlint did not start",
     };
   }
   let diagnostics;

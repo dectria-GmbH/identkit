@@ -18,7 +18,11 @@ const VERSION =
 const SAFE_NAME = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
 const DEFAULT_TIMEOUT_MS = 120_000;
 
-/** The part of a version that semver treats as breaking: [major], [0, minor] or [0, 0, patch]. */
+/**
+ * The part of a version that semver treats as breaking: [major], [0, minor] or [0, 0, patch].
+ * @param {unknown} version
+ * @returns {number[] | null}
+ */
 function breakingPart(version) {
   const match = VERSION.exec(typeof version === "string" ? version : "");
   if (!match) return null;
@@ -27,7 +31,11 @@ function breakingPart(version) {
   return minor > 0 ? [0, minor] : [0, 0, patch];
 }
 
-/** True when `latest` is a higher breaking part than `current`. */
+/**
+ * True when `latest` is a higher breaking part than `current`.
+ * @param {unknown} current
+ * @param {unknown} latest
+ */
 function isBreakingUpdate(current, latest) {
   const from = breakingPart(current);
   const to = breakingPart(latest);
@@ -40,22 +48,33 @@ function isBreakingUpdate(current, latest) {
   return false;
 }
 
-/** Text that is safe inside a workflow command message. */
+/**
+ * Text that is safe inside a workflow command message.
+ * @param {unknown} text
+ */
 const escapeData = (text) =>
   String(text).replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
 
-/** The entries of `pnpm outdated --format json` whose latest version is a breaking update. */
+/**
+ * The entries of `pnpm outdated --format json` whose latest version is a breaking update.
+ * @param {Record<string, { current?: unknown, latest?: unknown } | undefined>} outdated
+ */
 function breakingUpdates(outdated) {
+  /** @type {{ name: string, current: unknown, latest: unknown }[]} */
   const found = [];
   for (const [name, entry] of Object.entries(outdated)) {
     if (!SAFE_NAME.test(name)) continue;
     if (!isBreakingUpdate(entry?.current, entry?.latest)) continue;
-    found.push({ name, current: entry.current, latest: entry.latest });
+    found.push({ name, current: entry?.current, latest: entry?.latest });
   }
   return found;
 }
 
-/** The JSON text of the outdated report, or null with a reason when it cannot be read. */
+/**
+ * The JSON text of the outdated report, or a reason when it cannot be read.
+ * @param {string[]} args
+ * @returns {{ text: string, reason?: undefined } | { reason: string, text?: undefined }}
+ */
 function readOutdated(args) {
   const inputAt = args.indexOf("--input");
   if (inputAt !== -1) {
@@ -79,6 +98,7 @@ function readOutdated(args) {
   return { text: run.stdout ?? "" };
 }
 
+/** @param {string | undefined} reason */
 function skip(reason) {
   console.log(`::warning title=Outdated majors skipped::${escapeData(reason)}`);
 }
@@ -97,7 +117,7 @@ function main() {
   }
   const updates = breakingUpdates(outdated);
   for (const { name, current, latest } of updates) {
-    const message = `${name} ${current} has a breaking release ${latest}; update it or add an ADR`;
+    const message = `${name} ${String(current)} has a breaking release ${String(latest)}; update it or add an ADR`;
     console.log(`::warning title=Outdated major::${escapeData(message)}`);
   }
   console.log(`outdated majors: ${updates.length}`);

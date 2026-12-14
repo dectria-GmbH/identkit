@@ -10,6 +10,7 @@ import { rolldown } from "rolldown";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BENCH_CALLS = 2000;
+/** @typedef {{ ok: boolean, name: string, error?: string }} SmokeResult */
 
 async function bundleWorker() {
   const build = await rolldown({
@@ -20,19 +21,22 @@ async function bundleWorker() {
   const { output } = await build.generate({ format: "esm" });
   await build.close();
   const chunks = output.filter((item) => item.type === "chunk");
-  if (chunks.length !== 1) throw new Error(`expected one chunk, got ${chunks.length}`);
-  return chunks[0].code;
+  const [chunk] = chunks;
+  if (chunks.length !== 1 || chunk === undefined) {
+    throw new Error(`expected one chunk, got ${chunks.length}`);
+  }
+  return chunk.code;
 }
 
 /** The software authenticator signs with node:crypto, so it runs here, on Node. */
 async function authenticatorService() {
   const { createSoftwareAuthenticator } = await import(resolve(root, "dist/testing/index.js"));
-  let authenticator;
+  const create = () => createSoftwareAuthenticator({ origin: "https://portal.example" });
+  let authenticator = create();
   const reset = () => {
-    authenticator = createSoftwareAuthenticator({ origin: "https://portal.example" });
+    authenticator = create();
   };
-  reset();
-  return async (request) => {
+  return async (/** @type {Request} */ request) => {
     const action = new URL(request.url).pathname.slice(1);
     const options = await request.json();
     if (action === "reset") {
@@ -54,9 +58,10 @@ async function identityProviderService() {
   const { createFakeOidcProvider } = await import(resolve(root, "dist/testing/index.js"));
   const { OIDC_CLIENT } = await import(resolve(root, "test/workerd/smoke-config.js"));
   const fake = await createFakeOidcProvider({ kind: "microsoft", ...OIDC_CLIENT });
-  return async (request) => {
+  return async (/** @type {Request} */ request) => {
     if (request.url === "http://idp/authorize") {
-      const { url, claims } = await request.json();
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- JSON from the smoke worker
+      const { url, claims } = /** @type {{ url: string, claims: object }} */ (await request.json());
       return Response.json({ query: (await fake.authorize(url, claims)).toString() });
     }
     if (request.url === "http://idp/requests") return Response.json(fake.requests());
@@ -65,12 +70,17 @@ async function identityProviderService() {
   };
 }
 
-/** Wall time per call in workerd (`path`: `bench` or `bench-tokens`): two runs, so setup cost cancels out. */
+/**
+ * Wall time per call in workerd (`path`: `bench` or `bench-tokens`): two runs, so setup cost cancels out.
+ * @param {Miniflare} mf
+ * @param {string} path
+ */
 async function benchWorkerd(mf, path) {
-  const time = async (n) => {
+  const time = async (/** @type {number} */ n) => {
     const started = performance.now();
     const response = await mf.dispatchFetch(`http://smoke/${path}?n=${n}`);
-    const body = await response.json();
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- JSON from the smoke worker
+    const body = /** @type {{ valid: number }} */ (await response.json());
     if (body.valid !== n) throw new Error(`bench: ${body.valid} of ${n} sessions valid`);
     return performance.now() - started;
   };
@@ -156,7 +166,9 @@ const mf = new Miniflare({
 
 let failed = false;
 try {
-  const results = await (await mf.dispatchFetch("http://smoke/")).json();
+  const response = await mf.dispatchFetch("http://smoke/");
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- JSON from the smoke worker
+  const results = /** @type {SmokeResult[]} */ (await response.json());
   for (const result of results) {
     console.log(
       `${result.ok ? "ok  " : "FAIL"} ${result.name}${result.ok ? "" : `\n${result.error}`}`,
