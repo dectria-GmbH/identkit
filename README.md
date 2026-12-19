@@ -570,8 +570,8 @@ Sessions:
   rollback, `OperationRolledBackError`; see below), and everything identkit does is done: the
   identkit sessions stay revoked and the audit events are written, unless `auditError` is set
   (see below). Some calls cannot be repeated (a finished
-  passkey registration or TOTP enrolment, a `totp.remove` whose factor is gone), so re-run the
-  hook with `sessions.revokeAll(error.accountId, error.revokeAllOptions)`. One exception: if
+  passkey registration or TOTP enrolment), so re-run the hook with
+  `sessions.revokeAll(error.accountId, error.revokeAllOptions)`. One exception: if
   the error's `tokenRevocationError`, `grantRevocationError`, `agentRevocationError` or
   `enrollmentRevocationError` is set (only `accounts.disable` sets them), call
   `accounts.disable` again instead; it also runs the hook again (see "Personal API tokens").
@@ -902,7 +902,8 @@ Secret storage and rotation:
   many seals that anonymous sign-in starts trigger do not count against the keys of the stored
   TOTP secrets. NIST SP 800-38D (section 8.3) limits a key with random IVs to 2^32 encryptions.
   The OIDC transaction context and the consent ticket context still have one key each per key
-  id, and anonymous callers drive their seals; a key rotation resets that budget. The sealed
+  id. Anonymous callers drive the transaction seals, and signed-in accounts the ticket seals. A
+  key rotation resets both budgets. The sealed
   form is `v2.<keyId>.<iv>.<ciphertext>.<tag>`; key id and context are authenticated. A wrong
   key, a changed value or another context rejects with `SealedSecretError`, which carries no
   data. A TOTP check that cannot open the secret fails closed and throws.
@@ -3346,196 +3347,206 @@ identkit leaves these to the consumer:
 
 ## Upgrade to 0.10.0
 
-0.10.0 counts dynamic client registrations in the store member `windowCounts`, like the send
-limits. No change in the API, no migration:
+0.10.0 tightens several checks, seals secrets in a new form and adds purge calls. Read "Breaking
+changes" before you deploy. Read the other groups for the features you use. The items are numbered
+through, so that you can refer to one.
 
-1. Registration counts move from `identkit_oauth_registration_counts` to `identkit_window_counts`,
-   with the keys `oauth:registrations` and `oauth:registrations:address:<digest>`. Both tables
-   exist since 0.6.0, so 0.9.0 and 0.10.0 run on the same schema.
-2. Transition budget: on each UTC day on which instances of 0.9.0 and of 0.10.0 both serve (a
-   rolling deploy, a rollback and a new deploy), each address and the deployment can register up
-   to twice its daily maximum, because the two releases count in different tables. identkit does
-   not carry the old counts over.
-3. Purge: `oauth.purge` deletes the old rows in `identkit_oauth_registration_counts` and the
-   ended counters in `identkit_window_counts`, send counters included (at most 10000 ended window
-   counters per call), and adds both to `registrationWindows`. `sendLimits.purge` deletes the
-   same `windowCounts` rows, so a schedule of either call keeps the table small.
-4. Store contract: `oauth.reserveRegistration` is deprecated; identkit no longer calls it. A
-   custom store keeps it until 1.0; a new store may implement it as
-   `() => Promise.reject(new Error("not used"))`.
-5. 1.0 removes `oauth.reserveRegistration` and drops `identkit_oauth_registration_counts`.
+### Breaking changes
 
-0.10.0 tightens device session refresh, the OAuth consent ticket and the JWT keys:
-
-1. `devices.refresh` answers the new refusal `key_required` when `requireKey` is on and the
-   session has no key. Before, only `create` checked `requireKey`, and a keyless session from
-   before the switch kept its refresh chain (up to `refresh.maxChainSeconds`). Such a device now
-   keeps its session until the fixed or idle end, then signs in again and calls `create` with a
-   key. A device that lost the answer of a refresh made before the switch holds only the previous
-   token, which `validate` refuses: it signs in again at once. To end keyless sessions at once,
-   call `devices.list` for every account (there is no listing across accounts, so enumerate
-   the accounts yourself) and `devices.revoke` each session whose `device.keyAlgorithm` is
-   `null`. A `switch` over `RefreshDeviceSessionRefusal` needs the new case.
-2. The OAuth consent ticket is bound to the issuer. Tickets that 0.9.0 sealed do not open after
-   the upgrade: a consent page open during the deployment answers `invalid_ticket`, and the
-   client starts again. Deploy at low traffic, as for a sealer key change.
-3. OAuth `authorize.begin` answers `invalid_request` for a `state` with a control character
-   (U+0000 to U+001F, U+007F to U+009F), and for a request whose consent ticket would be over
-   8192 characters. Before, `begin` returned such a ticket and `approve` refused it as
-   `invalid_ticket`.
-4. `jwt.issue` and `jwt.sign` throw if `signer.publicKeys()` does not list the active key exactly
-   once as a valid public key of its `alg`. Before, they returned a token that every `verify`
-   refused. An external `JwtSigner` must publish its active key. The check covers the listing
-   only: a wrong public key under the active `kid` still gives tokens that no `verify` accepts.
-5. `jwt.jwks()` no longer throws for a malformed or twice listed key. It leaves the key out and
-   serves the others; the new option `onKeyError` receives an error for each. Before, one bad key
-   made every `jwks()` call throw. Set `onKeyError` in production, so that a left-out key is
-   logged.
-
-0.10.0 adds `passkeys.purge({ limit? })`, which deletes expired challenges. Before, an operator
-removed them with their own job. No migration: the index on `expires_at` exists since
-`0001_initial.sql`.
-
-1. Call `passkeys.purge()` on a schedule, as the other purge calls (see "Operator duties"). A job
-   of your own on `identkit_challenges` can stay or go; identkit does not depend on it.
-2. Store contract: the optional method `challenges.purge({ before, limit })`. A custom store of
-   0.9.0 still compiles and runs; only `passkeys.purge` throws
-   `NotConfiguredError("store.challenges.purge")` until the store has it. The built-in stores
-   implement it.
-3. `Passkeys` gains the method `purge`. A type that implements `Passkeys` by hand needs it.
-4. Audit: a device proof whose challenge the purge already deleted (sent more than five minutes
-   after it expired) records `device_session.proof_failed` with reason `unknown_challenge`.
-   Before, it recorded `expired_challenge`, or `wrong_session` for a challenge of another session.
-   An alert on `unknown_challenge` can fire more often.
-5. PostgreSQL store: under a `REPEATABLE READ` or `SERIALIZABLE` default,
-   `challenges.consumeByDigest` runs once more after a serialization failure or deadlock (SQLSTATE
-   40001 or 40P01) instead of throwing. It answers null if a concurrent call deleted the row, else
-   it returns the row. After a second such failure it answers null; the challenge stays, and a
-   later call can consume it until it expires.
-
-0.10.0 changes TOTP upkeep, the TOTP lock and the rate limit of the OIDC callback:
-
-1. `totp.remove` revokes the other sessions of the account also when it answers `not_found`, as
-   `passkeys.remove` does. A retry after `SessionsNotRevokedError` now completes the revocation.
-   A call on an account without a TOTP factor (after a fresh step-up) now also ends its other
-   sessions.
-2. New `totp.purge({ limit? })` deletes pending enrolments that expired more than five minutes
-   ago (default 1000 per call, at most 10000). Call it on a schedule; a job of your own on
-   `identkit_totp_factors` can stay or go. `Totp` gains the method `purge`: a type that
-   implements `Totp` by hand needs it.
-3. Store contract: the optional method `totp.purgePending({ createdBefore, limit })`. A custom
-   store of 0.9.0 still compiles and runs; only `totp.purge` throws
-   `NotConfiguredError("store.totp.purgePending")` until the store has it. The built-in stores
-   implement it.
-4. Migrations: PostgreSQL `0014_totp_pending_purge.sql`, D1 `0011_totp_pending_purge.sql`. One
-   partial index, additive; apply it before or after the deploy.
-5. `totp.reseal` reads the factor again after a lost compare-and-set, up to three times, and
-   returns false only if the account has no active factor. Before, it returned false also for a
-   lost compare-and-set. If every attempt loses, it throws the new `TotpResealConflictError`
-   (code `totp_reseal_conflict`, exported from `identkit`). Key rotation has a new order of
-   steps: see "Secret storage and rotation".
-6. `identkit/web`: the handler now calls your `rateLimit` also for `GET /oidc/callback`, with
-   the route `oidcCallback`, before the code exchange with the provider. A refusal there
-   redirects (303) to `errorUrl?error=oidc_failed` and clears the transaction cookie; a
-   `rateLimit` that throws there goes to `onError` and redirects the same way. A
-   `rateLimit` that limits every route it sees now also limits this callback; add
-   `oidcCallback` to a list of limited routes.
-7. Breaking: `totp.lockout.maxLockSeconds` accepts at most 86400 (1 day, exported as
+1. TOTP lock: `totp.lockout.maxLockSeconds` accepts at most 86400 (1 day, exported as
    `MAX_TOTP_LOCK_SECONDS`), down from 30 days. Anyone with the first factor can trigger the TOTP
    lock, so it must not keep the owner out longer. A config above 86400 now fails at
    `createIdentkit` with a `ZodError` on `totp.lockout.maxLockSeconds`; lower it before the
    upgrade. The e-mail code and recovery code locks keep their bound of 30 days.
+2. Sealed values: `createAesGcmSealer` seals new values in the form `v2.` instead of `v1.`. No
+   configuration change: the same `keys` and `activeKeyId` work. Each context encrypts under its
+   own key, derived from the configured key with HKDF-SHA-256. The length of a context, and so of
+   `oauth.issuer`, now has a limit, see item 5. Values in the `v1.` form still open, so stored
+   TOTP secrets and OIDC transactions in flight during the deploy keep working. OAuth consent
+   tickets in flight do not, see item 6.
+3. Rolling deploy: while 0.9.x and 0.10.0 instances serve traffic side by side, 0.9.x instances
+   cannot open `v2.` values. An OIDC sign-in started on 0.10.0 fails if its callback reaches
+   0.9.x, an OAuth consent ticket from 0.10.0 does not open for a decision on 0.9.x, and a TOTP
+   factor enrolled on 0.10.0 throws `SealedSecretError` on 0.9.x. Switch all instances at once,
+   or accept these failures for the length of the rollout.
+4. Rollback: 0.9.x cannot open any value that 0.10.0 sealed: TOTP factors enrolled or resealed
+   after the upgrade, transactions and tickets issued by 0.10.0, and values your own code sealed
+   with `createAesGcmSealer().seal`. Reseal nothing before you are sure you stay on 0.10.0, and
+   expect TOTP factors enrolled after the upgrade to need a new enrolment after a rollback.
+5. Own code on sealed strings: code that parses the sealed string or checks the `v1.` prefix must
+   accept `v2.`. The sealed form is the same length. Code that decrypts a sealed string itself,
+   outside identkit, must derive the AES key per context first: HKDF-SHA-256 over the configured
+   key, empty salt, info `identkit/sealed/v2\0<context>`, 32 bytes of output. The additional data
+   is `identkit/sealed/v2\0<keyId>\0<context>`. A context may have at most 1005 bytes in UTF-8:
+   Node.js accepts at most 1024 bytes of HKDF info, and the prefix takes 19. On Node.js, `seal`
+   throws for a longer context; before, it had no limit. The context of the OAuth consent ticket
+   contains `oauth.issuer`, so the issuer may have at most 979 bytes in UTF-8. With a longer one,
+   `createIdentkit` still passes and `authorize.begin` throws. If you implement `SecretSealer`
+   yourself, nothing changes for you.
+6. OAuth consent: the consent ticket is bound to the issuer. Tickets that 0.9.0 sealed do not open
+   after the upgrade: a consent page open during the deployment answers `invalid_ticket`, and the
+   client starts again. Deploy at low traffic, as for a sealer key change.
+7. OAuth `authorize.begin` answers `invalid_request` for a `state` with a control character
+   (U+0000 to U+001F, U+007F to U+009F), and for a request whose consent ticket would be over
+   8192 characters. Before, `begin` returned such a ticket and `approve` refused it as
+   `invalid_ticket`.
+8. OAuth `legacy` verifiers (see "Import and legacy tokens"; no change if you set no
+   `oauth.legacy`): a verifier no longer gets a token that starts with `devices.prefix` or
+   `agents.prefix`, or one of exactly 43 base64url characters (the shape of an interactive session
+   token). Before, it got them, and also live device, agent and session tokens. If your earlier
+   system issued tokens of exactly that shape, they now fail and their clients must authorize
+   again. To keep them working, set `oauth.legacy.acceptSessionShapedTokens` to `true`.
+9. Google sign-in binds only an address that Google hosts. A first Google sign-in with a verified
+   address that does not end in `@gmail.com` and has no `hd` claim of its domain is refused with
+   `unhosted_address` (before: it bound to the account of that address, or created one with
+   `createAccountOnFirstSignIn`). A subject that already has a link signs in as before. To keep the
+   old behaviour, set `trustUnhostedVerifiedEmail: true` on `googleProvider`, and read the risk
+   under binding rule 4 first. Review the links from before the upgrade, see item 27.
+10. `oidc.importLink` returns `account_disabled` for an account that is not active, also for a link
+    that exists already. It throws `InvalidArgumentError` if no configured provider signs in the
+    link (none of its kind, or for `oidc` none with its issuer): configure the provider before the
+    import. A migration that skips disabled accounts must run `importLink` for them again after
+    they are enabled; before 0.10.0 their links were imported.
+11. `devices.refresh` answers the new refusal `key_required` when `requireKey` is on and the
+    session has no key. Before, only `create` checked `requireKey`, and a keyless session from
+    before the switch kept its refresh chain (up to `refresh.maxChainSeconds`). Such a device now
+    keeps its session until the fixed or idle end, then signs in again and calls `create` with a
+    key. A device that lost the answer of a refresh made before the switch holds only the previous
+    token, which `validate` refuses: it signs in again at once. To end keyless sessions at once,
+    call `devices.list` for every account (there is no listing across accounts, so enumerate the
+    accounts yourself) and `devices.revoke` each session whose `device.keyAlgorithm` is `null`.
+12. `jwt.issue` and `jwt.sign` throw if `signer.publicKeys()` does not list the active key exactly
+    once as a valid public key of its `alg`. Before, they returned a token that every `verify`
+    refused. An external `JwtSigner` must publish its active key. The check covers the listing
+    only: a wrong public key under the active `kid` still gives tokens that no `verify` accepts.
+13. `identkit/web`: the handler now calls your `rateLimit` also for `GET /oidc/callback`, with the
+    route `oidcCallback`, before the code exchange with the provider. A refusal there redirects
+    (303) to `errorUrl?error=oidc_failed` and clears the transaction cookie; a `rateLimit` that
+    throws there goes to `onError` and redirects the same way. A `rateLimit` that limits every
+    route it sees now also limits this callback; add `oidcCallback` to a list of limited routes.
+14. Types: an exhaustive `switch` needs new cases. `OidcRefusal` and `ProviderIdentity["address"]`
+    gain `unhosted_address`, `OidcImportResult` gains `{ status: "account_disabled" }`, and
+    `RefreshDeviceSessionRefusal` gains `key_required`. A type that implements `Passkeys` or `Totp`
+    by hand needs the new method `purge`.
 
-`createAesGcmSealer` seals new values in a new form. No configuration change: the same `keys`
-and `activeKeyId` work.
+### Runtime and migrations
 
-1. New sealed values start with `v2.` instead of `v1.`. Each context encrypts under its own key,
-   derived from the configured key with HKDF-SHA-256. Values in the `v1.` form still open, so
-   stored TOTP secrets and OIDC transactions or consent tickets in flight during the deploy
-   keep working.
-2. To move stored TOTP secrets to the `v2.` form, call `totp.reseal(accountId)` for every
-   account with a TOTP factor (stored values that start with `v1.`). A key rotation does this
-   anyway.
-3. While 0.9.x and 0.10.0 instances serve traffic side by side, for example in a rolling
-   deploy, 0.9.x instances cannot open `v2.` values. An OIDC sign-in started on 0.10.0 fails if
-   its callback reaches 0.9.x, an OAuth consent ticket from 0.10.0 does not open for a decision
-   on 0.9.x, and a TOTP factor enrolled on 0.10.0 throws `SealedSecretError` on 0.9.x. Switch
-   all instances at once, or accept these failures for the length of the rollout.
-4. A rollback to 0.9.x cannot open any value that 0.10.0 sealed: TOTP factors enrolled or
-   resealed after the upgrade, transactions and tickets issued by 0.10.0, and values your own
-   code sealed with `createAesGcmSealer().seal`. Reseal nothing before you are sure you stay on
-   0.10.0, and expect TOTP factors enrolled after the upgrade to need a new enrolment after a
-   rollback.
-5. Code that parses the sealed string or checks the `v1.` prefix must accept `v2.`. The sealed
-   form is the same length. Code that decrypts a sealed string itself, outside identkit, must
-   derive the AES key per context first: HKDF-SHA-256 over the configured key, empty salt, info
-   `identkit/sealed/v2\0<context>`, 32 bytes of output. The additional data is
-   `identkit/sealed/v2\0<keyId>\0<context>`. If you implement `SecretSealer` yourself, nothing
-   changes for you.
+15. identkit supports Node.js 22.12 and later. 0.9.0 asked for Node.js 24 or later. A deployment
+    on Node.js 24 or later needs no change.
+16. Migrations: PostgreSQL `0014_totp_pending_purge.sql`, D1 `0011_totp_pending_purge.sql`. One
+    partial index, additive; apply it before or after the deploy. No other change of 0.10.0 needs
+    a migration.
 
-0.10.0 checks the account status and the session again in more places. Some calls that
-succeeded before now refuse. A custom store needs no change.
+### OAuth registration counts
 
-1. `approvals.verify` with a passkey signature checks the session again after the assertion, as
-   the code confirmation does. A session that ended during the ceremony yields `failed`
-   (`invalid`), and `approval.failed` records the reason `session_gone`.
-2. `accounts.disable` revokes the account's passkey enrollment tokens and records
-   `enrollment.revoked` with reason `account_disabled`. A token issued before the disable does not
-   work after a re-enable: issue a new one. `AllSessionsRevokedHookError` gains the field
-   `enrollmentRevocationError`. The disable after a failed passkey or TOTP enrolment cleanup
-   revokes them too, and a store error on one step no longer skips the steps after it.
-3. Identity verification: a vendor success for an account that is no longer active, or with a
-   blank `personKey`, ends as `failed` (reason `account_disabled`, `no_account` or
-   `invalid_person_key`) and links no person.
-4. `apiTokens.create` and `apiTokens.import` read the account status again after the insert. If
-   a parallel `accounts.disable` ran, they delete the new token and return `account_disabled`,
-   or `no_account` if the account was deleted in between.
-5. `oidc.importLink` returns `account_disabled` for an account that is not active, also for a
-   link that exists already. `OidcImportResult` gains `{ status: "account_disabled" }`: an
-   exhaustive `switch` over it stops compiling. It throws `InvalidArgumentError` if no configured
-   provider signs in the link (none of its kind, or for `oidc` none with its issuer): configure
-   the provider before the import. A migration that skips disabled accounts must run
-   `importLink` for them again after they are enabled; before 0.10.0 their links were imported.
+17. Dynamic client registrations count in the store member `windowCounts`, like the send limits.
+    The counts move from `identkit_oauth_registration_counts` to `identkit_window_counts`, with
+    the keys `oauth:registrations` and `oauth:registrations:address:<digest>`. Both tables exist
+    since 0.6.0, so this needs no change in the API and no migration.
+18. Transition budget: on each UTC day on which instances of 0.9.0 and of 0.10.0 both serve (a
+    rolling deploy, a rollback and a new deploy), each address and the deployment can register up
+    to twice its daily maximum, because the two releases count in different tables. identkit does
+    not carry the old counts over.
 
-Google sign-in binds only an address that Google hosts:
+### Purge calls
 
-1. Behaviour change: a first Google sign-in with a verified address that does not end in
-   `@gmail.com` and has no `hd` claim of its domain is refused with `unhosted_address` (before:
-   it bound to the account of that address, or created one with `createAccountOnFirstSignIn`).
-   A subject that already has a link signs in as before. To keep the old behaviour, set
-   `trustUnhostedVerifiedEmail: true` on `googleProvider`, and read the risk under binding rule 4
-   first.
-2. Links that a first sign-in bound before 0.10.0 under the old rule stay, and keep signing in by
-   `sub`. Review them. identkit has no call that lists all links: `oidc.listLinks(accountId)`
-   lists the links of one account, and identkit does not store the address or `hd` of the token
-   that bound a link. So list the Google links from a first sign-in whose account address is not
-   on `gmail.com` in the database (PostgreSQL and D1):
+19. New `passkeys.purge({ limit? })` deletes expired challenges. Before, an operator removed them
+    with their own job. Call it on a schedule, as the other purge calls (see "Operator duties"). A
+    job of your own on `identkit_challenges` can stay or go; identkit does not depend on it. The
+    index on `expires_at` exists since `0001_initial.sql`.
+20. New `totp.purge({ limit? })` deletes pending enrolments that expired more than five minutes ago
+    (default 1000 per call, at most 10000). Call it on a schedule; a job of your own on
+    `identkit_totp_factors` can stay or go.
+21. `oauth.purge` deletes the old rows in `identkit_oauth_registration_counts` and the ended
+    counters in `identkit_window_counts`, send counters included (at most 10000 ended window
+    counters per call), and adds both to `registrationWindows`. `sendLimits.purge` deletes the same
+    `windowCounts` rows, so a schedule of either call keeps the table small.
+22. Audit: a device proof whose challenge `passkeys.purge` already deleted (sent more than five
+    minutes after it expired) records `device_session.proof_failed` with reason
+    `unknown_challenge`. Before, it recorded `expired_challenge`, or `wrong_session` for a challenge
+    of another session. An alert on `unknown_challenge` can fire more often.
 
-   ```sql
-   SELECT l.id, l.account_id, a.email, l.subject, l.created_at
-   FROM identkit_oidc_links l
-   JOIN identkit_accounts a ON a.id = l.account_id
-   WHERE l.provider = 'google' AND l.source = 'sign_in'
-     AND lower(a.email) NOT LIKE '%@gmail.com';
-   ```
+### Secrets and key rotation
 
-   `created_at` is a timestamp on PostgreSQL and epoch milliseconds on D1. A row on a domain that
-   you know is a Google Workspace domain is likely sound. For any other
-   row, confirm with the person (for example by an e-mail code sign-in) or remove the link with
-   `oidc.removeLink(accountId, linkId)`, which also revokes the account's sessions.
+23. To move stored TOTP secrets to the `v2.` form, call `totp.reseal(accountId)` for every account
+    with a TOTP factor (stored values that start with `v1.`), once a rollback is no longer an
+    option (item 4). A key rotation does this anyway. A pending enrolment keeps its `v1.` value
+    until it is confirmed and resealed, or until `totp.purge` deletes it.
+24. `totp.reseal` tries up to three times: after a lost compare-and-set it reads the factor again.
+    It returns false only if the account has no active factor. Before, it returned false also for a
+    lost compare-and-set. If every attempt loses, it throws the new `TotpResealConflictError` (code
+    `totp_reseal_conflict`, exported from `identkit`).
+25. Key rotation has a new order of steps, with `totp.purge` before you drop the old key: see
+    "Secret storage and rotation".
+26. `jwt.jwks()` no longer throws for a malformed or twice listed key. It leaves the key out and
+    serves the others; the new option `onKeyError` receives an error for each. Before, one bad key
+    made every `jwks()` call throw. Set `onKeyError` in production, so that a left-out key is
+    logged.
 
-3. `OidcRefusal` and `ProviderIdentity["address"]` gain `unhosted_address`. An exhaustive
-   `switch` over them needs the new case.
+### Accounts, sessions and links
 
-0.10.0 narrows which tokens reach the OAuth `legacy` verifiers (see "Import and legacy
-tokens"). No change if you set no `oauth.legacy`.
+27. Google links that a first sign-in bound before 0.10.0 under the old rule (item 9) stay, and
+    keep signing in by `sub`. Review them. identkit has no call that lists all links:
+    `oidc.listLinks(accountId)` lists the links of one account, and identkit does not store the
+    address or `hd` of the token that bound a link. So list the Google links from a first sign-in
+    whose account address is not on `gmail.com` in the database (PostgreSQL and D1):
 
-1. A verifier no longer gets a token that starts with `devices.prefix` or `agents.prefix`, or
-   one of exactly 43 base64url characters (the shape of an interactive session token). Before,
-   it got them, and also live device, agent and session tokens.
-2. If your earlier system issued tokens of exactly that shape, they now fail and their clients
-   must authorize again. To keep them working, set `oauth.legacy.acceptSessionShapedTokens` to
-   `true`.
+    ```sql
+    SELECT l.id, l.account_id, a.email, l.subject, l.created_at
+    FROM identkit_oidc_links l
+    JOIN identkit_accounts a ON a.id = l.account_id
+    WHERE l.provider = 'google' AND l.source = 'sign_in'
+      AND lower(a.email) NOT LIKE '%@gmail.com';
+    ```
+
+    `created_at` is a timestamp on PostgreSQL and epoch milliseconds on D1. A row on a domain that
+    you know is a Google Workspace domain is likely sound. For any other row, confirm with the
+    person (for example by an e-mail code sign-in) or remove the link with
+    `oidc.removeLink(accountId, linkId)`, which also revokes the account's sessions.
+
+28. `accounts.disable` revokes the account's passkey enrollment tokens and records
+    `enrollment.revoked` with reason `account_disabled`. A token issued before the disable does not
+    work after a re-enable: issue a new one. `AllSessionsRevokedHookError` gains the field
+    `enrollmentRevocationError`. The disable after a failed passkey or TOTP enrolment cleanup
+    revokes them too, and a store error on one step no longer skips the steps after it.
+29. `apiTokens.create` and `apiTokens.import` read the account status again after the insert. If a
+    parallel `accounts.disable` ran, they delete the new token and return `account_disabled`, or
+    `no_account` if the account was deleted in between.
+30. `approvals.verify` with a passkey signature checks the session again after the assertion, as the
+    code confirmation does. A session that ended during the ceremony yields `failed` (`invalid`),
+    and `approval.failed` records the reason `session_gone`.
+31. Identity verification: a vendor success for an account that is no longer active, or with a
+    blank `personKey`, ends as `failed` (reason `account_disabled`, `no_account` or
+    `invalid_person_key`) and links no person. Exception: an account that already holds this
+    person ends as `verified`, also if it was disabled after `start`.
+32. `totp.remove` revokes the other sessions of the account also when it answers `not_found`, as
+    `passkeys.remove` does. A retry after `SessionsNotRevokedError` now completes the revocation. A
+    call on an account without a TOTP factor (after a fresh step-up) now also ends its other
+    sessions.
+
+### Custom stores
+
+33. The new store methods are optional in the type, so a custom store of 0.9.0 still compiles and
+    runs. The built-in stores implement them.
+    - `challenges.purge({ before, limit })`: until the store has it, only `passkeys.purge` throws
+      `NotConfiguredError("store.challenges.purge")`.
+    - `totp.purgePending({ createdBefore, limit })`: until the store has it, only `totp.purge`
+      throws `NotConfiguredError("store.totp.purgePending")`.
+34. `oauth.reserveRegistration` is deprecated; identkit no longer calls it. A custom store keeps it
+    until 1.0; a new store may implement it as `() => Promise.reject(new Error("not used"))`. 1.0
+    removes it and drops `identkit_oauth_registration_counts`.
+35. PostgreSQL store: under a `REPEATABLE READ` or `SERIALIZABLE` default,
+    `challenges.consumeByDigest` runs once more after a serialization failure or deadlock (SQLSTATE
+    40001 or 40P01) instead of throwing. It answers null if a concurrent call deleted the row, else
+    it returns the row. After a second such failure it answers null; the challenge stays, and a
+    later call can consume it until it expires.
+
+### React hooks
+
+36. `usePasskeySignIn` (`identkit/react`) shows no error when the browser refuses the autofill
+    request with `NotSupportedError`: `autofill` turns `ended` and the button still works. Before,
+    `error` held `webauthn_failed`. Every other browser failure of the autofill request still
+    shows as `error` (see "usePasskeySignIn" in docs/react.md).
 
 ## Upgrade to 0.9.0
 
