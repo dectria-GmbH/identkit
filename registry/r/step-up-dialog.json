@@ -4,7 +4,7 @@
   "title": "Step-up dialog",
   "description": "Confirms the person again with a passkey, an app code or an e-mail code.",
   "dependencies": [
-    "identkit@^0.9.0"
+    "identkit@^0.10.0"
   ],
   "registryDependencies": [
     "button",

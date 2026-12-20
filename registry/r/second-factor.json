@@ -4,7 +4,7 @@
   "title": "Second factor",
   "description": "The second step of a sign-in: a passkey or an authenticator app code.",
   "dependencies": [
-    "identkit@^0.9.0"
+    "identkit@^0.10.0"
   ],
   "registryDependencies": [
     "button",

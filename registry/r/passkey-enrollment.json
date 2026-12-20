@@ -4,7 +4,7 @@
   "title": "Passkey enrollment",
   "description": "Adds a passkey to the signed-in account or to the account of an enrollment token.",
   "dependencies": [
-    "identkit@^0.9.0"
+    "identkit@^0.10.0"
   ],
   "registryDependencies": [
     "button",
