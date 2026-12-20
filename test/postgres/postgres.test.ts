@@ -16,8 +16,10 @@ import {
   createPostgresStore,
   migrateIdentkit,
   MIGRATIONS_DIR,
+  splitStatements,
   type IdentkitDatabase,
 } from "../../src/postgres/index.js";
+import { MIGRATION_LOCK_KEY } from "../../src/postgres/migrate.js";
 import type {
   IdentkitStore,
   OAuthAccessTokenRecord,
@@ -549,6 +551,88 @@ describe.skipIf(!url)("postgresql", () => {
       await pathDb.destroy();
       await admin.query(`DROP SCHEMA ${target} CASCADE`);
       await admin.end();
+    }
+  });
+
+  it("migrations: a run that waited for the lock skips the files of the other run", async () => {
+    if (!url) throw new Error("no DATABASE_URL");
+    const target = `identkit_race_${tag()}`;
+    const options = `-c search_path=${target}`;
+    const admin = new pg.Client({ connectionString: url });
+    const other = new pg.Client({ connectionString: url, options });
+    const pool = new pg.Pool({ connectionString: url, max: 2, options });
+    pool.on("connect", (client) => {
+      void client.query("SET default_transaction_isolation = 'repeatable read'");
+    });
+    const rrDb = new Kysely<IdentkitDatabase>({ dialect: new PostgresDialect({ pool }) });
+    try {
+      await admin.connect();
+      await admin.query(`CREATE SCHEMA ${target}`);
+      await other.connect();
+      const shown = await sql<{
+        default_transaction_isolation: string;
+      }>`SHOW default_transaction_isolation`.execute(rrDb);
+      expect(shown.rows[0]?.default_transaction_isolation).toBe("repeatable read");
+      // The other run holds the migration lock while it applies every file.
+      await other.query(`CREATE TABLE identkit_migrations (
+        name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`);
+      await other.query("BEGIN");
+      await other.query("SELECT pg_advisory_xact_lock($1)", [MIGRATION_LOCK_KEY]);
+      const files = (await readdir(MIGRATIONS_DIR)).filter((n) => n.endsWith(".sql")).toSorted();
+      for (const name of files) {
+        const text = await readFile(join(MIGRATIONS_DIR, name), "utf8");
+        for (const statement of splitStatements(text)) {
+          await other.query(statement);
+        }
+        await other.query("INSERT INTO identkit_migrations (name) VALUES ($1)", [name]);
+      }
+      const otherPid = await backendPid(other);
+      const run = settle(migrateIdentkit(rrDb));
+      await blockedBy(admin, [otherPid]);
+      await other.query("COMMIT");
+      const result = await run;
+      if (!("value" in result)) throw result.error;
+      expect(result.value).toEqual([]);
+    } finally {
+      await other.query("ROLLBACK").catch(() => undefined);
+      await other.end().catch(() => undefined);
+      await rrDb.destroy();
+      await admin.query(`DROP SCHEMA IF EXISTS ${target} CASCADE`).catch(() => undefined);
+      await admin.end().catch(() => undefined);
+    }
+  });
+
+  it("migrations: a run whose table create collides with another run's goes on", async () => {
+    if (!url) throw new Error("no DATABASE_URL");
+    const target = `identkit_start_${tag()}`;
+    const options = `-c search_path=${target}`;
+    const admin = new pg.Client({ connectionString: url });
+    const other = new pg.Client({ connectionString: url, options });
+    const pool = new pg.Pool({ connectionString: url, max: 2, options });
+    const runDb = new Kysely<IdentkitDatabase>({ dialect: new PostgresDialect({ pool }) });
+    try {
+      await admin.connect();
+      await admin.query(`CREATE SCHEMA ${target}`);
+      await other.connect();
+      // The other run has created the table but not committed: the run's create waits on the
+      // catalog row and, once the other run commits, fails with a unique violation.
+      await other.query("BEGIN");
+      await other.query(`CREATE TABLE identkit_migrations (
+        name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`);
+      const otherPid = await backendPid(other);
+      const run = settle(migrateIdentkit(runDb));
+      await blockedBy(admin, [otherPid]);
+      await other.query("COMMIT");
+      const result = await run;
+      if (!("value" in result)) throw result.error;
+      const files = (await readdir(MIGRATIONS_DIR)).filter((n) => n.endsWith(".sql")).toSorted();
+      expect(result.value).toEqual(files);
+    } finally {
+      await other.query("ROLLBACK").catch(() => undefined);
+      await other.end().catch(() => undefined);
+      await runDb.destroy();
+      await admin.query(`DROP SCHEMA IF EXISTS ${target} CASCADE`).catch(() => undefined);
+      await admin.end().catch(() => undefined);
     }
   });
 
