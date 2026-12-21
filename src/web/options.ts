@@ -51,9 +51,11 @@ export interface AuthHandlerOptions {
   /** The `context` that identkit passes to the mail sender, for example tenant and language. */
   mailContext?: (request: Request) => unknown;
   /**
-   * Your own limit per route, called before every route that is not a GET. Return a refusal to
-   * answer 429. identkit asks for a limit on every route that takes a guess or starts a
-   * ceremony: `emailVerify`, `linkRedeem`, `passkeySignInOptions`, `passkeySignInVerify`,
+   * Your own limit per route, called before every route that is not a GET and before the code
+   * exchange of `oidcCallback`. Return a refusal to answer 429; on `oidcCallback` a refusal
+   * redirects to `errorUrl?error=oidc_failed`. identkit asks for a limit on every route that
+   * takes a guess or starts a ceremony: `emailVerify`, `linkRedeem`, `oidcCallback`,
+   * `passkeySignInOptions`, `passkeySignInVerify`,
    * `secondFactorPasskeyOptions`, `secondFactorPasskeyVerify`, `secondFactorTotp`,
    * `stepUpEmailVerify`, `stepUpPasskeyVerify` and `stepUpTotp`. If a limit lives elsewhere
    * (an edge rule), pass `() => null`. Without this option, `onError` gets one warning.

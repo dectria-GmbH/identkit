@@ -726,7 +726,7 @@ describe("oauth server defences", () => {
     });
     if (begun.status !== "consent") throw new Error(begun.status);
     // The same content, sealed with the same key for the OIDC transaction context.
-    const content = await sealer.open(begun.ticket, "identkit/oauth/consent/v1");
+    const content = await sealer.open(begun.ticket, `identkit/oauth/consent/v1\u0000${ISSUER}`);
     const foreign = await sealer.seal(content, "identkit/oidc/transaction/v1");
     for (const decide of [
       (input: { ticket: string; accountId: string }) => ik.oauth.authorize.approve(input),

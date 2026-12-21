@@ -48,6 +48,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
+          check-latest: true
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # pnpm warns on Node 22 because of devEngines, then runs the scripts with the Node on PATH.
@@ -117,6 +118,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
+          check-latest: true
           cache: pnpm
       # .turbo/cache is Turborepo's default local cache directory. A cache entry never changes
       # once saved, so a key per commit would save a new copy of the whole directory on every
@@ -193,6 +195,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+          check-latest: true
           cache: pnpm
       # Reads the Turborepo cache that the packages job saves for node 26, and saves none of its
       # own: the example build is part of that cache.
@@ -255,6 +258,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+          check-latest: true
       - name: warn on long lines, review ids and commit messages
         continue-on-error: true
         env:
@@ -279,6 +283,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+          check-latest: true
       - name: warn on breaking releases
         run: node scripts/warn-outdated-majors.mjs
 
@@ -294,6 +299,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+          check-latest: true
       - run: pnpm audit --audit-level low
       # Warn mode: osv-scanner checks the lockfile against the OSV database, which also holds
       # advisories that the npm registry does not show. To block, drop continue-on-error.
@@ -349,7 +355,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: pipx install semgrep==1.187.0
+      # Semgrep is pinned by hashed requirements. The rule packs are downloaded and checked against
+      # the pinned sha256. The rules are not stored in the repository, because their licence does not
+      # allow distribution. If a pack changes upstream, this job fails until
+      # scripts/update-semgrep.sh refreshes the hashes.
+      - name: Install Semgrep
+        run: |
+          python3 -m venv "$RUNNER_TEMP/semgrep"
+          "$RUNNER_TEMP/semgrep/bin/pip" install --quiet --require-hashes --no-deps --only-binary :all: \
+            -r .semgrep/requirements.txt
+          "$RUNNER_TEMP/semgrep/bin/pip" check
+      - name: Download and verify the rule packs
+        run: |
+          mkdir -p .semgrep/rules
+          for pack in typescript nodejs secrets; do
+            curl --fail --silent --show-error --location \
+              --output ".semgrep/rules/$pack.yml" "https://semgrep.dev/c/p/$pack"
+          done
+          sha256sum --check .semgrep/rules.sha256
       - run: >-
-          semgrep scan --error --metrics=off --config p/typescript --config p/nodejs
-          --config p/secrets src registry/src
+          "$RUNNER_TEMP/semgrep/bin/semgrep" scan --error --metrics=off --disable-version-check
+          --config .semgrep/rules src registry/src
