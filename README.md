@@ -3380,8 +3380,9 @@ through, so that you can refer to one.
    outside identkit, must derive the AES key per context first: HKDF-SHA-256 over the configured
    key, empty salt, info `identkit/sealed/v2\0<context>`, 32 bytes of output. The additional data
    is `identkit/sealed/v2\0<keyId>\0<context>`. A context may have at most 1005 bytes in UTF-8:
-   Node.js accepts at most 1024 bytes of HKDF info, and the prefix takes 19. On Node.js, `seal`
-   throws for a longer context; before, it had no limit. The context of the OAuth consent ticket
+   Node.js accepts at most 1024 bytes of HKDF info, and the prefix takes 19. `seal` throws a
+   `RangeError` for a longer context on every runtime, workerd included, so that a value sealed
+   there also opens on Node.js; before, it had no limit. The context of the OAuth consent ticket
    contains `oauth.issuer`, so the issuer may have at most 979 bytes in UTF-8. With a longer one,
    `createIdentkit` still passes and `authorize.begin` throws. If you implement `SecretSealer`
    yourself, nothing changes for you.
