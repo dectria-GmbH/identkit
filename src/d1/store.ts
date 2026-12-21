@@ -1277,6 +1277,18 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
         );
         return r ? toChallenge(r) : null;
       },
+      async purge({ before, limit }) {
+        // Bounded: one DELETE of at most `limit` ids that match the rule.
+        const rows = await all(
+          `DELETE FROM identkit_challenges WHERE id IN (
+             SELECT id FROM identkit_challenges WHERE expires_at < ?1 LIMIT ?2
+           )
+           RETURNING id`,
+          ms(before),
+          limit,
+        );
+        return rows.length;
+      },
     },
 
     totp: {

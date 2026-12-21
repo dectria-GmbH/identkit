@@ -766,9 +766,20 @@ export interface IdentkitStore {
     insert(challenge: ChallengeRecord): Promise<void>;
     /**
      * Atomically removes and returns the challenge with this digest and purpose. A challenge
-     * of another purpose stays, so one ceremony cannot destroy another one's challenge.
+     * of another purpose stays, so one ceremony cannot destroy another one's challenge. A store
+     * may answer null and keep the row after a lost database race; a later call can then still
+     * consume it until it expires. It never returns one challenge twice.
      */
     consumeByDigest(digest: string, purpose: ChallengePurpose): Promise<ChallengeRecord | null>;
+    /**
+     * Deletes at most `limit` challenges of any purpose whose `expiresAt` is before `before`.
+     * Returns how many it deleted. A purge that races with `consumeByDigest` of the same
+     * challenge throws in neither call, and exactly one of them removes the row. Optional, so a
+     * store written for an earlier release still fits the type; `passkeys.purge` throws
+     * `NotConfiguredError("store.challenges.purge")` for a store without it. The built-in stores
+     * implement it.
+     */
+    purge?(options: { before: Date; limit: number }): Promise<number>;
   };
   totp: {
     insert(factor: TotpFactorRecord): Promise<void>;
