@@ -66,7 +66,10 @@ export const deviceOptionsSchema = z
       .min(1)
       .refine(unique, { message: "keyAlgorithms must not repeat a value" })
       .default(["ES256"]),
-    /** `create` without a public key answers `key_required`. Default false. */
+    /**
+     * `create` without a public key, and `refresh` of a session without one, answer
+     * `key_required`. Default false.
+     */
     requireKey: z.boolean().default(false),
     /**
      * A passkey or TOTP factor added or removed, or an OIDC link removed, ends every other
@@ -190,12 +193,14 @@ export type CreateDeviceSessionResult =
  * signature is wrong. `chain_ended`: the session's end is the refresh chain's end
  * (`refresh.maxChainSeconds` after its first creation) already; only a new sign-in helps.
  * `reused`: a token that the session retired at an earlier refresh came back, or the previous
- * token after the current one was used; the session is revoked. `refused_by_policy`: `admit`
- * said no.
+ * token after the current one was used; the session is revoked. `key_required`: `requireKey`
+ * is on and the session has no key (it was created before); it runs to its fixed end, then a new
+ * sign-in creates a session with a key. `refused_by_policy`: `admit` said no.
  */
 export type RefreshDeviceSessionRefusal =
   | "not_enabled"
   | "no_session"
+  | "key_required"
   | "proof_required"
   | "proof_failed"
   | "chain_ended"
@@ -876,6 +881,10 @@ export function createDevices(
       const record = await checkLive(found.record);
       if (!record?.device) return { status: "refused", reason: "no_session" };
       const live = record.device;
+      // `requireKey` applies to the sessions that `create` made before it was turned on, too.
+      if (settings.requireKey && live.publicKey === null) {
+        return { status: "refused", reason: "key_required" };
+      }
       const now = clock.now();
       const end = chainEnd(record);
       // The session reaches the chain's end already: a refresh cannot extend it.

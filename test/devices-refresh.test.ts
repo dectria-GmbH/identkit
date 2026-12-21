@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   createMemoryStore,
@@ -498,6 +499,79 @@ describe("device session refresh", () => {
     ]) {
       expect(events).not.toContain(secret);
     }
+  });
+
+  it("requireKey refuses a keyless session made before the switch with key_required", async () => {
+    const store = createMemoryStore();
+    const hashKey = new Uint8Array(randomBytes(32));
+    const before = setup({
+      store,
+      hashKey,
+      devices: { endSourceSession: false, refresh: { enabled: true } },
+    });
+    const user = await before.signIn("switch@example.org");
+    const keyless = await before.ik.devices.create({ sessionToken: user.token, deviceId: "old" });
+    if (keyless.status !== "created") throw new Error(keyless.status);
+    const key = await createSoftwareDeviceKey();
+    const keyed = await before.ik.devices.create({
+      sessionToken: user.token,
+      deviceId: "new",
+      publicKey: key.publicJwk,
+    });
+    if (keyed.status !== "created") throw new Error(keyed.status);
+
+    const after = setup({
+      store,
+      hashKey,
+      devices: { endSourceSession: false, requireKey: true, refresh: { enabled: true } },
+    });
+    expect(await after.ik.devices.refresh({ token: keyless.token })).toEqual({
+      status: "refused",
+      reason: "key_required",
+    });
+    // The refusal ends nothing: the session runs to its fixed end, then a new sign-in is needed.
+    expect(await after.ik.devices.validate(keyless.token)).not.toBeNull();
+    expect(after.audit.ofType("device_session.refreshed")).toEqual([]);
+
+    const challenge = await after.ik.devices.challenge(keyed.token);
+    if (!challenge) throw new Error("no challenge");
+    const proof = {
+      challenge: challenge.challenge,
+      signature: await key.prove(keyed.session.id, challenge.challenge),
+    };
+    expect((await after.ik.devices.refresh({ token: keyed.token, proof })).status).toBe(
+      "refreshed",
+    );
+  });
+
+  it("requireKey keeps reuse detection for a keyless session", async () => {
+    const store = createMemoryStore();
+    const hashKey = new Uint8Array(randomBytes(32));
+    const before = setup({
+      store,
+      hashKey,
+      devices: { endSourceSession: false, refresh: { enabled: true } },
+    });
+    const user = await before.signIn("reuse-switch@example.org");
+    const created = await before.ik.devices.create({ sessionToken: user.token, deviceId: "old" });
+    if (created.status !== "created") throw new Error(created.status);
+    const t0 = created.token;
+    const first = await before.ik.devices.refresh({ token: t0 });
+    if (first.status !== "refreshed") throw new Error(first.status);
+    const t1 = first.token;
+
+    const after = setup({
+      store,
+      hashKey,
+      devices: { endSourceSession: false, requireKey: true, refresh: { enabled: true } },
+    });
+    // t1 is used, so t0 at refresh means that two parties hold tokens of the session.
+    expect(await after.ik.devices.validate(t1)).not.toBeNull();
+    expect(await after.ik.devices.refresh({ token: t0 })).toEqual({
+      status: "refused",
+      reason: "reused",
+    });
+    expect(await after.ik.devices.validate(t1)).toBeNull();
   });
 
   it("a missing account row at admit answers no_session", async () => {
