@@ -15,7 +15,9 @@ export type VendorResult =
       /**
        * A stable key for the verified person, the same for every verification of that
        * person, for example a keyed hash of document data. identkit stores only its keyed
-       * hash and uses it to keep one account per person.
+       * hash and uses it to keep one account per person. A blank key fails the verification
+       * (`invalid_person_key`). identkit cannot tell a key that is the same for every person:
+       * the adapter must derive it from the person.
        */
       personKey: string;
     }
@@ -113,16 +115,57 @@ export function createIdentityVerification(ctx: Context): IdentityVerification {
     return current;
   }
 
+  /**
+   * The digest of the person key to link, or why a vendor success must not link the person: a
+   * blank person key, or an account that is no longer active (disabled or deleted after
+   * `start`). An account that holds this person already counts as linked: the verification
+   * then ends as `verified`, also after an earlier call that linked it and did not finish.
+   */
+  async function checkLink(
+    record: VerificationRecord,
+    result: Extract<VendorResult, { status: "verified" }>,
+  ): Promise<{ refusal: string } | { refusal: null; personKeyDigest: string }> {
+    if (typeof result.personKey !== "string" || result.personKey.trim() === "") {
+      return { refusal: "invalid_person_key" };
+    }
+    const personKeyDigest = await hasher.digest("person-key", result.personKey);
+    const account = await store.accounts.findById(record.accountId);
+    if (!account) return { refusal: "no_account" };
+    if (account.status !== "active" && account.personKeyDigest !== personKeyDigest) {
+      return { refusal: "account_disabled" };
+    }
+    return { refusal: null, personKeyDigest };
+  }
+
   /** Links the person and moves a `processing` verification to its final state. */
   async function linkAndFinalize(
     record: VerificationRecord,
     result: Extract<VendorResult, { status: "verified" }>,
     now: Date,
   ): Promise<VerificationRecord> {
-    const personKeyDigest = await hasher.digest("person-key", result.personKey);
+    const check = await checkLink(record, result);
+    const refusal = check.refusal;
+    if (refusal !== null) {
+      const changed = await store.verifications.finalize(record.id, {
+        status: "failed",
+        assuranceLevel: null,
+        evidenceReference: null,
+        failureReason: refusal,
+        completedAt: now,
+      });
+      if (changed) {
+        await ctx.emit({
+          type: "identity_verification.failed",
+          accountId: record.accountId,
+          verificationId: record.id,
+          reason: refusal,
+        });
+      }
+      return (await store.verifications.findById(record.id)) ?? record;
+    }
     const linked = await store.accounts.linkPerson(
       record.accountId,
-      personKeyDigest,
+      check.personKeyDigest,
       result.assuranceLevel,
       now,
     );

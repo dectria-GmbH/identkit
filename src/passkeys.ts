@@ -9,9 +9,12 @@ import { runAll } from "./first-error.js";
 import { isRecord } from "./records.js";
 import type { SecondFactorHooks } from "./recovery-codes.js";
 import { toAccountView, type AccountView } from "./account-view.js";
-import { emitAgentsRevoked, revokeAllAgents } from "./agents.js";
-import { emitApiTokensRevoked, revokeAllApiTokens } from "./api-tokens.js";
-import { emitOAuthGrantsEnded, endAllOAuthGrants } from "./oauth/grant-end.js";
+import {
+  emitEndedAccess,
+  endAccountAccess,
+  firstFailure,
+  noEndedAccess,
+} from "./account-disable.js";
 import {
   finishRollback,
   finishThenRunHook,
@@ -22,12 +25,7 @@ import {
   type Sessions,
 } from "./sessions.js";
 import { boundedLimit } from "./token-parts.js";
-import type {
-  AccountRecord,
-  CredentialRecord,
-  OAuthGrantRecord,
-  SessionRecord,
-} from "./storage/types.js";
+import type { AccountRecord, CredentialRecord, SessionRecord } from "./storage/types.js";
 import {
   authenticationOptions,
   registrationOptions,
@@ -378,21 +376,16 @@ export function createPasskeys(
       // Async, so a store that throws synchronously still gets the retry below.
       const remove = async () =>
         store.credentials.delete(verified.credentialId, account.id, verified.publicKey);
-      // As `accounts.disable`: the status, then the account's API tokens, its OAuth grants and
-      // its agents. A token, grant or agent store error counts as a failed disable: an operator
-      // who enables the account again must know that they may still be live. What each attempt
-      // ended is kept across the retry: a retry after a grant store error finds the tokens
-      // revoked already, and their events must still be recorded.
-      const ended: { tokenIds: string[]; grants: OAuthGrantRecord[]; agentIds: string[] } = {
-        tokenIds: [],
-        grants: [],
-        agentIds: [],
-      };
+      // As `accounts.disable`: the status, then the account's API tokens, its OAuth grants, its
+      // agents and its passkey enrollment tokens. A store error on any of them counts as a
+      // failed disable: an operator who enables the account again must know that they may
+      // still be live. What each attempt ended is kept across the retry: a retry after a grant
+      // store error finds the tokens revoked already, and their events must still be recorded.
+      const ended = noEndedAccess();
       const disable = async () => {
         await store.accounts.setStatus(account.id, "disabled");
-        ended.tokenIds.push(...(await revokeAllApiTokens(ctx, account.id, "account_disabled")));
-        ended.grants.push(...(await endAllOAuthGrants(ctx, account.id)));
-        ended.agentIds.push(...(await revokeAllAgents(ctx, account.id, "account_disabled")));
+        const failure = firstFailure(await endAccountAccess(ctx, account.id, ended));
+        if (failure) throw failure.error;
       };
       // Removes the passkey and revokes every session of the account. Returns the revocation, or
       // null and the store's error if the revocation failed, for `finishRollback`. If the passkey
@@ -428,15 +421,7 @@ export function createPasskeys(
               .catch(() => undefined);
           }
           // Also after a failed disable: what an attempt ended stays ended.
-          await emitApiTokensRevoked(ctx, account.id, ended.tokenIds, "account_disabled").catch(
-            () => undefined,
-          );
-          await emitOAuthGrantsEnded(ctx, account.id, ended.grants, "account_disabled").catch(
-            () => undefined,
-          );
-          await emitAgentsRevoked(ctx, account.id, ended.agentIds, "account_disabled").catch(
-            () => undefined,
-          );
+          await emitEndedAccess(ctx, account.id, ended).catch(() => undefined);
           // The audit event above is best effort. If the account is still active, the caller
           // must learn that a passkey without a grant may sign in.
           cleanupFailure = {

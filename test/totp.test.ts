@@ -412,6 +412,34 @@ describe("TOTP enrolment", () => {
     }
   });
 
+  it("rule: a cleanup that disables the account revokes its open enrollment tokens", async () => {
+    const { inner, store, hooks } = hookedTotpStore();
+    const t = setup({ store });
+    const user = await t.signIn("person@example.org");
+    const { token } = await t.ik.passkeys.issueEnrollmentToken(user.account.id);
+    const start = await t.ik.totp.startEnrolment(user.token);
+    if (start.status !== "ok") throw new Error("denied");
+    hooks.beforeActivate = async () => {
+      await inner.sessions.revoke(user.session.id, t.clock.now(), "test");
+    };
+    hooks.failTotpDelete = 3;
+    await expect(
+      t.ik.totp.confirmEnrolment(user.token, {
+        factorId: start.factorId,
+        code: t.totpCode(start.secret),
+      }),
+    ).rejects.toThrow("store unavailable");
+    expect((await inner.accounts.findById(user.account.id))?.status).toBe("disabled");
+    expect(t.audit.ofType("enrollment.revoked")).toEqual([
+      expect.objectContaining({ accountId: user.account.id, reason: "account_disabled" }),
+    ]);
+    await inner.accounts.setStatus(user.account.id, "active");
+    expect(await t.ik.passkeys.startRegistration({ enrollmentToken: token })).toEqual({
+      status: "denied",
+      reason: "invalid_enrollment",
+    });
+  });
+
   it("rule: a cleanup that disables the account also revokes its API tokens", async () => {
     for (const label of ["token store works", "token store fails", "grant store fails once"]) {
       const tokenStoreFails = label === "token store fails";
@@ -483,7 +511,8 @@ describe("TOTP enrolment", () => {
         expect(reasons, label).toContain("cleanup_failed_disable_failed");
         expect(t.audit.ofType("account.disabled"), label).toHaveLength(0);
         expect(t.audit.ofType("api_token.revoked"), label).toHaveLength(0);
-        expect(t.audit.ofType("oauth.grant_ended"), label).toHaveLength(0);
+        // The steps after the failed one still ran: the grants are ended already.
+        expect(t.audit.ofType("oauth.grant_ended"), label).toHaveLength(1);
         // The operator step from the README: call accounts.disable before the re-enable.
         await t.ik.accounts.disable(user.account.id);
       } else {

@@ -24,6 +24,7 @@ function hookErrorMessage(options?: {
   tokenRevocationError?: unknown;
   grantRevocationError?: unknown;
   agentRevocationError?: unknown;
+  enrollmentRevocationError?: unknown;
 }): string {
   const failed: string[] = [];
   if (options?.tokenRevocationError !== undefined) {
@@ -36,6 +37,10 @@ function hookErrorMessage(options?: {
   }
   if (options?.agentRevocationError !== undefined) {
     failed.push(`the revocation of the agents failed (${messageOf(options.agentRevocationError)})`);
+  }
+  if (options?.enrollmentRevocationError !== undefined) {
+    const message = messageOf(options.enrollmentRevocationError);
+    failed.push(`the revocation of the enrollment tokens failed (${message})`);
   }
   if (failed.length === 0) {
     return "onAllSessionsRevoked failed after the revocation; call sessions.revokeAll again";
@@ -207,6 +212,13 @@ export class AllSessionsRevokedHookError extends IdentkitError {
    * them. The message names this error too.
    */
   readonly agentRevocationError: unknown;
+  /**
+   * Set only by `accounts.disable`: the store's error on the revocation of the account's passkey
+   * enrollment tokens, else undefined. Same rule as `tokenRevocationError`: the hook error wins,
+   * `passkeys.startRegistration` refuses a token of a disabled account, and `accounts.disable`
+   * again revokes them. The message names this error too.
+   */
+  readonly enrollmentRevocationError: unknown;
 
   constructor(
     readonly accountId: string,
@@ -217,6 +229,7 @@ export class AllSessionsRevokedHookError extends IdentkitError {
       tokenRevocationError?: unknown;
       grantRevocationError?: unknown;
       agentRevocationError?: unknown;
+      enrollmentRevocationError?: unknown;
     },
   ) {
     super("all_sessions_revoked_hook_failed", hookErrorMessage(options), options);
@@ -225,6 +238,7 @@ export class AllSessionsRevokedHookError extends IdentkitError {
     this.tokenRevocationError = options?.tokenRevocationError;
     this.grantRevocationError = options?.grantRevocationError;
     this.agentRevocationError = options?.agentRevocationError;
+    this.enrollmentRevocationError = options?.enrollmentRevocationError;
   }
 }
 
