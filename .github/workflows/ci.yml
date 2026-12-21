@@ -48,6 +48,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
+          check-latest: true
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # pnpm warns on Node 22 because of devEngines, then runs the scripts with the Node on PATH.
@@ -117,6 +118,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
+          check-latest: true
           cache: pnpm
       # .turbo/cache is Turborepo's default local cache directory. A cache entry never changes
       # once saved, so a key per commit would save a new copy of the whole directory on every
@@ -193,6 +195,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+          check-latest: true
           cache: pnpm
       # Reads the Turborepo cache that the packages job saves for node 26, and saves none of its
       # own: the example build is part of that cache.
@@ -255,6 +258,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+          check-latest: true
       - name: warn on long lines, review ids and commit messages
         continue-on-error: true
         env:
@@ -279,6 +283,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+          check-latest: true
       - name: warn on breaking releases
         run: node scripts/warn-outdated-majors.mjs
 
@@ -294,6 +299,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+          check-latest: true
       - run: pnpm audit --audit-level low
       # Warn mode: osv-scanner checks the lockfile against the OSV database, which also holds
       # advisories that the npm registry does not show. To block, drop continue-on-error.
