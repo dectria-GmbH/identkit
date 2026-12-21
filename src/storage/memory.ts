@@ -562,6 +562,17 @@ export function createMemoryStore(): IdentkitStore {
         challenges.delete(digest);
         return Promise.resolve(found);
       },
+      purge({ before, limit }) {
+        let deleted = 0;
+        for (const [digest, stored] of challenges) {
+          if (deleted >= limit) break;
+          if (stored.expiresAt.getTime() < before.getTime()) {
+            challenges.delete(digest);
+            deleted += 1;
+          }
+        }
+        return Promise.resolve(deleted);
+      },
     },
     totp: {
       insert(factor) {

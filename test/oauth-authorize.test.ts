@@ -85,6 +85,8 @@ describe("oauth authorize.begin", () => {
     ["no code challenge", { code_challenge: null }, "invalid_request"],
     ["a short code challenge", { code_challenge: "abc" }, "invalid_request"],
     ["a state above 1024 characters", { state: "s".repeat(1025) }, "invalid_request"],
+    ["a state with a line break", { state: "a\nb" }, "invalid_request"],
+    ["a state of 1024 control characters", { state: "\u0001".repeat(1024) }, "invalid_request"],
     ["an unknown resource", { resource: "https://other.example/mcp" }, "invalid_target"],
   ];
   it.each(invalidCases)("refuses %s without a redirect", async (_, overrides, error) => {
@@ -187,6 +189,49 @@ async function consent(
   if (begun.status !== "consent") throw new Error(begun.status);
   return { ...f, ticket: begun.ticket };
 }
+
+describe("oauth authorize: consent ticket bounds", () => {
+  it("begin refuses a request whose consent ticket would not open again", async () => {
+    const optInScopes = Array.from({ length: 120 }, (_, i) => `scope:${i}:${"x".repeat(56)}`);
+    const { ik, client, accountId } = await flow({ oauth: { optInScopes } });
+    const begun = await ik.oauth.authorize.begin({
+      params: await request({ scope: optInScopes.join(" ") }, client.clientId),
+      accountId,
+    });
+    expect(begun).toEqual({
+      status: "invalid",
+      error: "invalid_request",
+      description: "The request is too large.",
+    });
+  });
+
+  it("a state of 1024 visible characters still opens at approve", async () => {
+    // JSON escapes each of these characters to two bytes.
+    const state = '"\\'.repeat(512);
+    const { ik, ticket, accountId } = await consent({}, { state });
+    const approved = await ik.oauth.authorize.approve({ ticket, accountId });
+    if (approved.status !== "redirect") throw new Error(approved.status);
+    expect(new URL(approved.location).searchParams.get("state")).toBe(state);
+  });
+
+  it("a ticket of another issuer does not open, also with the same sealer and store", async () => {
+    const first = await consent();
+    const second = oauthSetup({
+      store: first.store,
+      sealer: first.sealer,
+      oauth: { issuer: "https://other.example.com" },
+    });
+    const input = { ticket: first.ticket, accountId: first.accountId };
+    const invalidTicket = {
+      status: "invalid",
+      error: "invalid_ticket",
+      description: "The request is invalid.",
+    };
+    expect(await second.ik.oauth.authorize.approve(input)).toEqual(invalidTicket);
+    expect(await second.ik.oauth.authorize.deny(input)).toEqual(invalidTicket);
+    expect((await first.ik.oauth.authorize.approve(input)).status).toBe("redirect");
+  });
+});
 
 describe("oauth authorize.approve and deny", () => {
   it("approve writes the client's last use before the code, at most twice a day; a store error issues nothing", async () => {

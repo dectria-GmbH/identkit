@@ -130,7 +130,8 @@ const session = await identkit.sessions.validate(tokenFromCookie);
 - `passkeys`: `startRegistration(grant)`, `finishRegistration(grant, response)`,
   `startSignIn()`, `finishSignIn(response)`, `startSecondFactor(pendingToken)`,
   `finishSecondFactor(pendingToken, response)`, `list(accountId)`, `remove(sessionToken, id)`,
-  `revoke(accountId, id)`, `issueEnrollmentToken(accountId)`, `revokeEnrollmentTokens(accountId)`.
+  `revoke(accountId, id)`, `issueEnrollmentToken(accountId)`, `revokeEnrollmentTokens(accountId)`,
+  `purge({ limit? })`.
 - `totp`: `startEnrolment(sessionToken)`, `confirmEnrolment(sessionToken, { factorId, code })`,
   `verifySecondFactor(pendingToken, { code })`, `get(accountId)`, `remove(sessionToken)`,
   `revoke(accountId)` (also deletes pending enrolments), `reseal(accountId)`,
@@ -179,9 +180,9 @@ const session = await identkit.sessions.validate(tokenFromCookie);
 
 Administrative calls take bare ids and trust their caller. Expose them only to privileged code, or
 check ownership yourself before you pass client input: all of `accounts`, `passkeys.list`,
-`passkeys.revoke`, `passkeys.issueEnrollmentToken`, `passkeys.revokeEnrollmentTokens`, `totp.get`,
-`totp.revoke`, `totp.reseal`, `totp.purge`, `recoveryCodes.status`, `recoveryCodes.revoke`,
-`sessions.revokeById`, `sessions.revokeAll`,
+`passkeys.revoke`, `passkeys.issueEnrollmentToken`, `passkeys.revokeEnrollmentTokens`,
+`passkeys.purge`, `totp.get`, `totp.revoke`, `totp.reseal`, `totp.purge`,
+`recoveryCodes.status`, `recoveryCodes.revoke`, `sessions.revokeById`, `sessions.revokeAll`,
 `identityVerification.start`, `identityVerification.refresh`, `identityVerification.get`,
 `oidc.importLink`, `oidc.listLinks`, `oidc.removeLink`, every `apiTokens` call except `verify`, and
 `oauth.listGrants`, `oauth.revokeGrant`, `oauth.revokeAll`, `oauth.getClient`, `oauth.deleteClient`,
@@ -1797,9 +1798,14 @@ Rules:
   `127.0.0.1` do not match each other. `code_challenge_method` must be `S256`. `resource`
   (RFC 8707) must be one of `resources`; without it the grant is for the first. The request's
   `scope` only marks opt-in scopes as requested (`requestedOptInScopes`); the consent decides.
-  `approve` and `deny` redirect with `iss` (RFC 9207) and the `state` that was sent.
-- The consent ticket is sealed with the sealer (context `identkit/oauth/consent/v1`) and bound to
-  the account. It is the form's CSRF token too: an attacker can get one only for an own account.
+  `approve` and `deny` redirect with `iss` (RFC 9207) and the `state` that was sent. A `state`
+  over 1024 characters or with a control character is `invalid_request`. A request whose consent
+  ticket would be over 8192 characters (many long opt-in scopes and a long redirect URI) is
+  `invalid_request` at `begin`, so the person never approves a ticket that cannot open.
+- The consent ticket is sealed with the sealer (context `identkit/oauth/consent/v1`, a NUL and
+  the issuer) and bound to the account. A ticket of a server with another issuer does not open,
+  also with the same sealer keys. It is the form's CSRF token too: an attacker can get one only
+  for an own account.
   It is not single use; a second approve issues another code for the same client, which equals
   a second click. Tickets sealed with a key you remove from the sealer's `keys` fail as
   `invalid_ticket`, so remove an old key no earlier than `consentSeconds` after the switch.
@@ -2106,6 +2112,7 @@ Options (configurable). Which values come from a standard and which are design c
 | `maxClaimsBytes`            | 4096                    | 256 to 16384                                                         | design choice                                                 |
 | `auditIssued`               | `"strict"`              | `"strict"` or `"best_effort"`; there is no setting without the event | design choice                                                 |
 | `onAuditError`              | none                    | a function; used with `best_effort`                                  | design choice                                                 |
+| `onKeyError`                | none                    | a function; receives each key that `jwks()` leaves out               | design choice                                                 |
 
 Algorithms: `EdDSA` (Ed25519, RFC 8037) and `ES256` (ECDSA P-256 with SHA-256, RFC 7518). There is
 no `none`, no HMAC and no RSA. Both run on Node 22.12 and later and in workerd without
@@ -2130,13 +2137,21 @@ Make a key with OpenSSL: `openssl genpkey -algorithm ed25519` (EdDSA) or
 `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256` (ES256). Keep it in your secret
 store, never in the repository.
 
-To keep keys in an external key service, implement `JwtSigner`: `activeKey()` returns the `kid`
-and `alg` that sign, `sign(kid, data)` returns the 64-byte JWS signature (for ES256 `r || s`, not
-DER), `publicKeys()` returns the public JWKs. identkit publishes only the public members of what
-`publicKeys()` returns. identkit calls `publicKeys()` on every `verify` and every `jwks()`, so it
-must be cheap: cache the list in your implementation, do not call the key service each time.
-`createWebCryptoJwtSigner` builds its list once. `jwks()` throws if a returned key is not a
-public key of its `alg` (for example an `x` that is not 32 bytes or not canonical base64url).
+To keep keys in an external key service, implement `JwtSigner`: `activeKey()` returns the `kid` and
+`alg` that sign, `sign(kid, data)` returns the 64-byte JWS signature (for ES256 `r || s`, not DER),
+`publicKeys()` returns the public JWKs. identkit publishes only the public members of what
+`publicKeys()` returns. identkit calls `publicKeys()` on every `issue`, `sign`, `verify` and
+`jwks()`, so it must be cheap: cache the list in your implementation, do not call the key service
+each time. `createWebCryptoJwtSigner` builds its list once. `issue` and `sign` throw, and sign
+nothing, if `publicKeys()` does not list the active key exactly once as a valid public key of its
+`alg`: such a token would fail every `verify`. This checks the listing, not the key material: a
+signer that lists a wrong public key for the active `kid` still issues tokens that no `verify`
+accepts. `jwks()` leaves out a key without a valid `kid` or `alg`, a key that is not a public key of
+its `alg` (for example an `x` that is not 32 bytes or not canonical base64url), a key that does not
+import (for example a P-256 point off the curve), and every entry of a `kid` that is listed more
+than once. It passes an error for each to the option `onKeyError` and serves the other keys. Set
+`onKeyError` in production: without it, a left-out key is silent. `verify` refuses these keys as
+`unknown_key` too, so the JWKS never lists a key that identkit itself does not accept.
 
 ### Key rotation
 
@@ -2162,8 +2177,8 @@ same rules. `verify`:
   the header. The header's `alg` must name the key's algorithm, so `none`, HMAC with the public key
   as secret, and an algorithm swap are refused (`bad_signature` or `malformed`). It reads and
   imports only the key named by `kid`; if that key is listed twice or is not a valid public key,
-  it refuses `unknown_key`. A signer bug in the active key therefore shows as `unknown_key` on
-  every `verify` of a token it signed and as a throw in `jwks()`. It keeps up to 64 imported
+  it refuses `unknown_key`. A signer bug in the active key therefore shows as a throw in `issue`
+  and `sign`, and as a key that `jwks()` leaves out. It keeps up to 64 imported
   keys per identkit instance;
 - refuses a segment that is not canonical base64url (padding, `+` or `/`, or set unused bits) as
   `malformed`, so one token has one string;
@@ -2306,6 +2321,15 @@ challenge or a wrong signature is `proof_failed`. A challenge is used by every a
 failed one. `createSoftwareDeviceKey()` from `identkit/testing` makes a key pair for tests. A
 proof per request (DPoP, RFC 9449) is not built.
 
+With `requireKey`, `refresh` of a session without a key answers `key_required`, also for a
+session that `create` made before `requireKey` was turned on. The refusal ends nothing: the
+session works until its fixed or idle end. Then the device signs in again and calls `create` with
+a key. A device that lost the answer of its last refresh holds only the previous token, which
+`validate` refuses, so it signs in again at once. Reuse detection still runs first: a retired
+token answers `reused` and ends the session. To end keyless sessions at once, call
+`devices.list` for every account (there is no listing across accounts, so enumerate the
+accounts yourself) and `devices.revoke` each session whose `device.keyAlgorithm` is `null`.
+
 Lost response and reuse. The session keeps the digest of the token before the current one
 (the previous token), the time the current token was first used, and the digest of every token it
 gave up at a refresh (retired tokens), for its whole life:
@@ -2418,7 +2442,9 @@ Audit: `device_session.created` (`deviceId`, `method`: the key algorithm or `non
 `device_session.refreshed` (`reason`: `current` or `lost_response`) and
 `device_session.proof_failed` (`reason`: `missing`, `malformed`, `unknown_challenge`,
 `wrong_session`, `expired_challenge` or `bad_signature`), each with `accountId`, `sessionId` and
-`deviceId`. Ends are `session.revoked` with the reasons `replaced`, `device_session_created`,
+`deviceId`. Once `passkeys.purge` deleted an expired challenge, a proof with it records
+`unknown_challenge`. Ends are `session.revoked` with the reasons `replaced`,
+`device_session_created`,
 `rolled_back`, `revoked_by_principal`, `revoked_by_administrator`,
 `revoked_all_devices`, `signed_out` and `refresh_reuse`, plus the existing ones; an expired device
 session records `session.expired` with `deviceId`. Device events never carry a token, a challenge,
@@ -2756,9 +2782,9 @@ schema with `public` second on the path and finds every table in that schema and
 `public`.
 
 identkit does not delete expired rows, except through its purge calls (see "Operator duties").
-`totp.purge` deletes pending TOTP factors (`activated_at` null) that expired more than five
-minutes ago. Remove expired challenges and sessions, and pending credentials older than the
-challenge lifetime, with a scheduled job if you need to.
+`passkeys.purge` deletes expired challenges, and `totp.purge` deletes pending TOTP factors
+(`activated_at` null) that expired more than five minutes ago. Remove expired sessions, and
+pending credentials older than the challenge lifetime, with a scheduled job if you need to.
 
 Migration `0002_totp.sql` adds the TOTP factor table and widens two check constraints (step-up
 method `totp`, challenge purpose `approval_code`). It does not change `0001_initial.sql`.
@@ -2949,6 +2975,13 @@ The e-mail code rules of 0.6.0 change the store contract:
 - `throttle.purge({ prefix, before, limit })` and `otp.purge({ before, limit })`: see the
   comments of the type `IdentkitStore`. A throttle purge never deletes a running lock.
 
+A custom store needs `challenges.purge({ before, limit })` to use `passkeys.purge`. It deletes
+at most `limit` challenges of any purpose whose `expiresAt` is before `before` and returns how
+many. It is optional in the type, so a custom store from an earlier release still compiles and
+runs; `passkeys.purge` throws `NotConfiguredError("store.challenges.purge")` for a store without
+it. A purge that races with `consumeByDigest` must leave the challenge gone, removed by exactly
+one of them.
+
 A custom store needs the member `oidcLinks` (`insert(link, { exclusive })`, `findByKey`,
 `listByAccount`, `delete`) to use OIDC sign-in. It is optional in the type, so a custom store
 from an earlier release still compiles; `createIdentkit` throws `NotConfiguredError` if the
@@ -3079,11 +3112,19 @@ identkit leaves these to the consumer:
   lockout keys by the rule below with `N` of one day plus `emailOtp.lockout.windowSeconds` (the
   address count bounds their guesses). Call
   `invitations.purge()` on a schedule, if you use invitations; it deletes invitations accepted,
-  ended or expired `retentionDays` ago. Call `totp.purge()` on a schedule, if you use TOTP; it
-  deletes pending enrolments that expired more than five minutes ago. Each
-  `passkeys.startSignIn` and each `emailSignIn.requestCode` or `requestLink` writes rows without
-  authentication (a challenge; a flow, a send gate per address and client, and a mail, in both
-  recipient modes), so without a scheduled job these tables grow with every call.
+  ended or expired `retentionDays` ago. Call `passkeys.purge({ limit? })` on a schedule; it
+  deletes challenges of every purpose that expired more than five minutes ago, at most `limit`
+  (default 1000, at most 10000), and returns how many. Call it again while it returns `limit`.
+  It never deletes a live challenge while the clocks of your instances differ by less than five
+  minutes. Run it from one instance: two runs over the same rows wait on each other and can
+  deadlock on PostgreSQL.
+  Call `totp.purge()` on a schedule, if you use TOTP; it deletes pending enrolments that
+  expired more than five minutes ago.
+  Each `passkeys.startSignIn` and each `emailSignIn.requestCode` or `requestLink` writes rows
+  without authentication (a challenge; a flow, a send gate per address and client, and a mail, in
+  both recipient modes), so without these scheduled purges the tables grow with every call. Limit
+  these routes too (the `rateLimit` hook of `identkit/web`, or an edge rule): a purge removes
+  rows only after they expire.
 - Purge `identkit_throttles` only by this rule, or not at all. A deleted row resets the failure
   counts and the lock length of its address or account, and gives an attacker a fresh set of
   guesses. The rule deletes rows that are idle: their last window started and their last lock
@@ -3141,7 +3182,8 @@ identkit leaves these to the consumer:
   expects the isolation level READ COMMITTED, the PostgreSQL default. Under REPEATABLE READ or
   SERIALIZABLE, the `lastUsedAt` write of `apiTokens.verify` treats a serialization failure or a
   deadlock (SQLSTATE 40001 or 40P01) as a lost race: no write, no event, and `verify` still
-  returns `valid`.
+  returns `valid`. `challenges.consumeByDigest` runs once more after such a failure and answers
+  null after a second one, so the ceremony fails and the challenge stays until it expires.
 
 - Pass the client IP or its IPv6 /64 as `clientKey` to `emailSignIn.requestCode` and
   `requestLink` (see "Send limits"). identkit then limits sign-in mails per client and per
@@ -3212,6 +3254,30 @@ identkit leaves these to the consumer:
   the principal's current rights on every agent request; identkit knows only `allowedScopes`.
   Decide whether a sign-out everywhere ends agents, and call `agents.revokeAll` there if it
   should. Apply the migration (PostgreSQL 0008, D1 0006) before you deploy.
+- D1 with device sessions: run these two queries on a schedule, for example daily. Each must
+  return no rows. The first finds more than one live device session for one account and device,
+  the second finds two sessions with the same previous token. On PostgreSQL unique indexes hold
+  both rules. On D1 the indexes are plain, because a unique index on an existing table is not
+  additive, and additive D1 migrations let the previous Worker version run during a rolling
+  deploy. The D1 store keeps both rules in its batches; the queries check them. A row of the
+  first query names an account and a device: call `devices.list(accountId)` and revoke the
+  live sessions of that device with `devices.revoke`. A row of the second query holds only a
+  digest: select the sessions with that `previous_token_digest` (`id` and `account_id`) and
+  revoke each with `devices.revoke`.
+
+  ```sql
+  SELECT account_id, device_id, COUNT(*) AS sessions
+  FROM identkit_sessions
+  WHERE revoked_at IS NULL AND kind = 'device'
+  GROUP BY account_id, device_id
+  HAVING COUNT(*) > 1;
+
+  SELECT previous_token_digest, COUNT(*) AS sessions
+  FROM identkit_sessions
+  WHERE previous_token_digest IS NOT NULL
+  GROUP BY previous_token_digest
+  HAVING COUNT(*) > 1;
+  ```
 
 ## Upgrade to 0.10.0
 
@@ -3233,6 +3299,54 @@ limits. No change in the API, no migration:
    custom store keeps it until 1.0; a new store may implement it as
    `() => Promise.reject(new Error("not used"))`.
 5. 1.0 removes `oauth.reserveRegistration` and drops `identkit_oauth_registration_counts`.
+
+0.10.0 tightens device session refresh, the OAuth consent ticket and the JWT keys:
+
+1. `devices.refresh` answers the new refusal `key_required` when `requireKey` is on and the
+   session has no key. Before, only `create` checked `requireKey`, and a keyless session from
+   before the switch kept its refresh chain (up to `refresh.maxChainSeconds`). Such a device now
+   keeps its session until the fixed or idle end, then signs in again and calls `create` with a
+   key. A device that lost the answer of a refresh made before the switch holds only the previous
+   token, which `validate` refuses: it signs in again at once. To end keyless sessions at once,
+   call `devices.list` for every account (there is no listing across accounts, so enumerate
+   the accounts yourself) and `devices.revoke` each session whose `device.keyAlgorithm` is
+   `null`. A `switch` over `RefreshDeviceSessionRefusal` needs the new case.
+2. The OAuth consent ticket is bound to the issuer. Tickets that 0.9.0 sealed do not open after
+   the upgrade: a consent page open during the deployment answers `invalid_ticket`, and the
+   client starts again. Deploy at low traffic, as for a sealer key change.
+3. OAuth `authorize.begin` answers `invalid_request` for a `state` with a control character
+   (U+0000 to U+001F, U+007F to U+009F), and for a request whose consent ticket would be over
+   8192 characters. Before, `begin` returned such a ticket and `approve` refused it as
+   `invalid_ticket`.
+4. `jwt.issue` and `jwt.sign` throw if `signer.publicKeys()` does not list the active key exactly
+   once as a valid public key of its `alg`. Before, they returned a token that every `verify`
+   refused. An external `JwtSigner` must publish its active key. The check covers the listing
+   only: a wrong public key under the active `kid` still gives tokens that no `verify` accepts.
+5. `jwt.jwks()` no longer throws for a malformed or twice listed key. It leaves the key out and
+   serves the others; the new option `onKeyError` receives an error for each. Before, one bad key
+   made every `jwks()` call throw. Set `onKeyError` in production, so that a left-out key is
+   logged.
+
+0.10.0 adds `passkeys.purge({ limit? })`, which deletes expired challenges. Before, an operator
+removed them with their own job. No migration: the index on `expires_at` exists since
+`0001_initial.sql`.
+
+1. Call `passkeys.purge()` on a schedule, as the other purge calls (see "Operator duties"). A job
+   of your own on `identkit_challenges` can stay or go; identkit does not depend on it.
+2. Store contract: the optional method `challenges.purge({ before, limit })`. A custom store of
+   0.9.0 still compiles and runs; only `passkeys.purge` throws
+   `NotConfiguredError("store.challenges.purge")` until the store has it. The built-in stores
+   implement it.
+3. `Passkeys` gains the method `purge`. A type that implements `Passkeys` by hand needs it.
+4. Audit: a device proof whose challenge the purge already deleted (sent more than five minutes
+   after it expired) records `device_session.proof_failed` with reason `unknown_challenge`.
+   Before, it recorded `expired_challenge`, or `wrong_session` for a challenge of another session.
+   An alert on `unknown_challenge` can fire more often.
+5. PostgreSQL store: under a `REPEATABLE READ` or `SERIALIZABLE` default,
+   `challenges.consumeByDigest` runs once more after a serialization failure or deadlock (SQLSTATE
+   40001 or 40P01) instead of throwing. It answers null if a concurrent call deleted the row, else
+   it returns the row. After a second such failure it answers null; the challenge stays, and a
+   later call can consume it until it expires.
 
 0.10.0 changes TOTP upkeep, the TOTP lock and the rate limit of the OIDC callback:
 

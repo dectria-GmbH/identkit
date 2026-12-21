@@ -1212,13 +1212,49 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
           .execute();
       },
       async consumeByDigest(digest, purpose) {
-        const r = await db
-          .deleteFrom("identkit_challenges")
-          .where("challenge_digest", "=", digest)
-          .where("purpose", "=", purpose)
-          .returningAll()
-          .executeTakeFirst();
-        return r ? toChallenge(r) : null;
+        const consume = () =>
+          db
+            .deleteFrom("identkit_challenges")
+            .where("challenge_digest", "=", digest)
+            .where("purpose", "=", purpose)
+            .returningAll()
+            .executeTakeFirst();
+        /** The deleted row, null if none, or "lost" after a serialization failure or deadlock. */
+        const attempt = async () => {
+          try {
+            return (await consume()) ?? null;
+          } catch (error) {
+            if (isLostRace(error)) return "lost" as const;
+            throw error;
+          }
+        };
+        // Under a REPEATABLE READ or SERIALIZABLE default. Once more with a new snapshot: it finds
+        // no row if a concurrent consume or purge deleted it, else it takes the row. A second
+        // loss answers null: the challenge then stays until it expires.
+        let r = await attempt();
+        if (r === "lost") r = await attempt();
+        return r === "lost" || r === null ? null : toChallenge(r);
+      },
+      async purge({ before, limit }) {
+        // Bounded: the ids first, then one DELETE that checks the rule again. READ COMMITTED,
+        // so a row that a concurrent consume deleted is skipped, also under another default.
+        const result = await db
+          .transaction()
+          .setIsolationLevel("read committed")
+          .execute((trx) =>
+            trx
+              .deleteFrom("identkit_challenges")
+              .where("id", "in", (eb) =>
+                eb
+                  .selectFrom("identkit_challenges")
+                  .select("id")
+                  .where("expires_at", "<", before)
+                  .limit(limit),
+              )
+              .where("expires_at", "<", before)
+              .executeTakeFirst(),
+          );
+        return Number(result.numDeletedRows);
       },
     },
 

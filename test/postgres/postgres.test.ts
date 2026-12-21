@@ -52,6 +52,91 @@ function oauthStore() {
 
 const tag = () => randomBytes(6).toString("hex");
 
+/** A Kysely instance whose sessions default to REPEATABLE READ, as a role setting can do. */
+function repeatableReadDb(): Kysely<IdentkitDatabase> {
+  if (!url) throw new Error("no DATABASE_URL");
+  const pool = new pg.Pool({ connectionString: url, max: 4, options: `-c search_path=${schema}` });
+  pool.on("connect", (client) => {
+    void client.query("SET default_transaction_isolation = 'repeatable read'");
+  });
+  return new Kysely<IdentkitDatabase>({ dialect: new PostgresDialect({ pool }) });
+}
+
+/**
+ * Holds the lock of one expired challenge row, starts `first`, then the other call once `first`
+ * waits for the lock, and releases when both wait. Both take their snapshot before either
+ * deletes. `first` holds the tuple lock and waits on the holder's transaction; the other waits on
+ * the tuple lock, so `first` deletes the row. Each order catches one regression: purge first
+ * fails on a consume that throws on a lost race, consume first on a purge outside READ COMMITTED.
+ */
+async function challengeRace(first: "purge" | "consume") {
+  const rr = repeatableReadDb();
+  let holder: pg.Client | undefined;
+  let probe: pg.Client | undefined;
+  try {
+    holder = await connection();
+    probe = await connection();
+    const shown = await sql<{
+      default_transaction_isolation: string;
+    }>`SHOW default_transaction_isolation`.execute(rr);
+    expect(shown.rows[0]?.default_transaction_isolation).toBe("repeatable read");
+    const challenges = createPostgresStore(rr).challenges;
+    const purge = challenges.purge?.bind(challenges);
+    if (!purge) throw new Error("store has no challenges.purge");
+    // Older than every other case's rows, so the purge below counts only this one.
+    const expiresAt = new Date("2000-01-01T00:00:00.000Z");
+    const digest = `pg-rr-chal-${tag()}`;
+    await challenges.insert({
+      id: `pg-rr-cid-${tag()}`,
+      challengeDigest: digest,
+      purpose: "sign_in",
+      accountId: null,
+      sessionId: null,
+      enrollmentTokenDigest: null,
+      payloadHash: null,
+      nonce: null,
+      createdAt: expiresAt,
+      expiresAt,
+    });
+    const calls = {
+      purge: () => settle(purge({ before: new Date(expiresAt.getTime() + 1000), limit: 10 })),
+      consume: () => settle(challenges.consumeByDigest(digest, "sign_in")),
+    };
+
+    await holder.query("BEGIN");
+    await holder.query(
+      "SELECT id FROM identkit_challenges WHERE challenge_digest = $1 FOR UPDATE",
+      [digest],
+    );
+    const holderPid = await backendPid(holder);
+    const purgeFirst = first === "purge" ? calls.purge() : null;
+    const consumeFirst = first === "consume" ? calls.consume() : null;
+    const firstPid = await blockedBy(probe, [holderPid]);
+    const purging = purgeFirst ?? calls.purge();
+    const consuming = consumeFirst ?? calls.consume();
+    await blockedBy(probe, [holderPid, firstPid], [firstPid]);
+    await holder.query("COMMIT");
+
+    const purged = await purging;
+    const consumed = await consuming;
+    if (!("value" in purged)) throw purged.error;
+    if (!("value" in consumed)) throw consumed.error;
+    if (first === "purge") {
+      expect(purged.value).toBe(1);
+      expect(consumed.value).toBeNull();
+    } else {
+      expect(purged.value).toBe(0);
+      expect(consumed.value).toMatchObject({ challengeDigest: digest });
+    }
+    expect(await challenges.consumeByDigest(digest, "sign_in")).toBeNull();
+  } finally {
+    await holder?.query("ROLLBACK").catch(() => undefined);
+    await holder?.end();
+    await probe?.end();
+    await rr.destroy();
+  }
+}
+
 /** A connection outside the store's pool, with explicit BEGIN and COMMIT. */
 async function connection(): Promise<pg.Client> {
   if (!url) throw new Error("no DATABASE_URL");
@@ -902,17 +987,7 @@ describe.skipIf(!url)("postgresql", () => {
     expect(await revoking).toBe(1);
   });
   it("oidc links: exclusive inserts keep one link per account under a REPEATABLE READ default", async () => {
-    if (!url) throw new Error("no DATABASE_URL");
-    // A pool whose sessions default to REPEATABLE READ, as a role or database setting can do.
-    const pool = new pg.Pool({
-      connectionString: url,
-      max: 4,
-      options: `-c search_path=${schema}`,
-    });
-    pool.on("connect", (client) => {
-      void client.query("SET default_transaction_isolation = 'repeatable read'");
-    });
-    const rr = new Kysely<IdentkitDatabase>({ dialect: new PostgresDialect({ pool }) });
+    const rr = repeatableReadDb();
     try {
       const shown = await sql<{
         default_transaction_isolation: string;
@@ -963,5 +1038,14 @@ describe.skipIf(!url)("postgresql", () => {
     } finally {
       await rr.destroy();
     }
+  });
+
+  describe("challenges: a purge and a consume of one row under a REPEATABLE READ default", () => {
+    it("the purge deletes first; the consume answers null", () => challengeRace("purge"), 15_000);
+    it(
+      "the consume deletes first; the purge skips the row",
+      () => challengeRace("consume"),
+      15_000,
+    );
   });
 });
