@@ -38,6 +38,7 @@ import {
   SEAL_KEY_K1_HEX,
   SEAL_KEY_OLD_HEX,
   SEALED,
+  SEALED_V2,
 } from "../compat-vectors.ts";
 import {
   API_TOKENS,
@@ -163,10 +164,11 @@ const checks = {
       keys: { k1: hex(SEAL_KEY_K1_HEX), old: hex(SEAL_KEY_OLD_HEX) },
       activeKeyId: "k1",
     });
-    for (const [plaintext, context, sealed] of SEALED) {
+    for (const [plaintext, context, sealed] of [...SEALED, ...SEALED_V2]) {
       check(toHex(await sealer.open(sealed, context)) === plaintext, `open ${sealed}`);
     }
     const fresh = await sealer.seal(hex("0102"), "context");
+    check(fresh.startsWith("v2.k1."), "seal writes v2");
     check(toHex(await sealer.open(fresh, "context")) === "0102", "seal and open");
   },
 

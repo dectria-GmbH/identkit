@@ -887,10 +887,18 @@ Secret storage and rotation:
   `open(sealed, context)` with authenticated encryption. The context binds the value to its
   factor id and account, so a sealed secret copied to another row does not open.
 - `createAesGcmSealer({ keys, activeKeyId })` uses AES-256-GCM with a random 96-bit IV per value
-  and a 32-byte key per key id that you supply. The sealed form is
-  `v1.<keyId>.<iv>.<ciphertext>.<tag>`; key id and context are authenticated. A wrong key, a
-  changed value or another context rejects with `SealedSecretError`, which carries no data. A
-  TOTP check that cannot open the secret fails closed and throws.
+  and a 32-byte key per key id that you supply. It does not encrypt with that key directly: it
+  derives one AES key per context with HKDF-SHA-256 (the context is the HKDF info). So OIDC
+  transactions, OAuth consent tickets and each TOTP factor encrypt under separate keys, and the
+  many seals that anonymous sign-in starts trigger do not count against the keys of the stored
+  TOTP secrets. NIST SP 800-38D (section 8.3) limits a key with random IVs to 2^32 encryptions.
+  The OIDC transaction context and the consent ticket context still have one key each per key
+  id, and anonymous callers drive their seals; a key rotation resets that budget. The sealed
+  form is `v2.<keyId>.<iv>.<ciphertext>.<tag>`; key id and context are authenticated. A wrong
+  key, a changed value or another context rejects with `SealedSecretError`, which carries no
+  data. A TOTP check that cannot open the secret fails closed and throws.
+- Values in the form `v1.<keyId>.` (identkit before 0.10.0, the configured key directly) still
+  open. `totp.reseal(accountId)` seals such a secret again in the `v2` form.
 - Rotation, in this order (identkit does not run this job for you):
   1. Add the new key and make it active, keeping the old one, on every instance. Count the
      waits of step 2 from when the last instance runs with the new active key: until then, an
@@ -901,12 +909,12 @@ Secret storage and rotation:
      `oidc.transactionTtlSeconds`; if the OAuth server is on, also wait at least
      `oauth.consentSeconds`. A flow that began under the old key then has ended.
   3. Call `totp.reseal(accountId)` for every account with a TOTP factor; it opens with the old
-     key and seals with the active one (compare-and-set). It returns false only if the account
-     has no active factor. If the secret changes during each of its attempts, it throws
-     `TotpResealConflictError` (code `totp_reseal_conflict`); call it again.
+     key and seals with the active one in the `v2` form (compare-and-set). It returns false only
+     if the account has no active factor. If the secret changes during each of its attempts, it
+     throws `TotpResealConflictError` (code `totp_reseal_conflict`); call it again.
   4. Call `totp.purge()` until it returns 0. It deletes the expired pending factors, the only
      rows that `reseal` does not reach.
-  5. When no stored value starts with `v1.<oldKeyId>.`, drop the old key.
+  5. When no stored value starts with `v1.<oldKeyId>.` or `v2.<oldKeyId>.`, drop the old key.
 - The plaintext secret leaves identkit only in the result of `startEnrolment`. It is not in
   any later result, error, audit event or log (identkit writes no logs); a test scans every
   emitted event, error and console call. identkit wipes its own buffer copies after use;
@@ -3380,6 +3388,33 @@ removed them with their own job. No migration: the index on `expires_at` exists 
    lock, so it must not keep the owner out longer. A config above 86400 now fails at
    `createIdentkit` with a `ZodError` on `totp.lockout.maxLockSeconds`; lower it before the
    upgrade. The e-mail code and recovery code locks keep their bound of 30 days.
+
+`createAesGcmSealer` seals new values in a new form. No configuration change: the same `keys`
+and `activeKeyId` work.
+
+1. New sealed values start with `v2.` instead of `v1.`. Each context encrypts under its own key,
+   derived from the configured key with HKDF-SHA-256. Values in the `v1.` form still open, so
+   stored TOTP secrets and OIDC transactions or consent tickets in flight during the deploy
+   keep working.
+2. To move stored TOTP secrets to the `v2.` form, call `totp.reseal(accountId)` for every
+   account with a TOTP factor (stored values that start with `v1.`). A key rotation does this
+   anyway.
+3. While 0.9.x and 0.10.0 instances serve traffic side by side, for example in a rolling
+   deploy, 0.9.x instances cannot open `v2.` values. An OIDC sign-in started on 0.10.0 fails if
+   its callback reaches 0.9.x, an OAuth consent ticket from 0.10.0 does not open for a decision
+   on 0.9.x, and a TOTP factor enrolled on 0.10.0 throws `SealedSecretError` on 0.9.x. Switch
+   all instances at once, or accept these failures for the length of the rollout.
+4. A rollback to 0.9.x cannot open any value that 0.10.0 sealed: TOTP factors enrolled or
+   resealed after the upgrade, transactions and tickets issued by 0.10.0, and values your own
+   code sealed with `createAesGcmSealer().seal`. Reseal nothing before you are sure you stay on
+   0.10.0, and expect TOTP factors enrolled after the upgrade to need a new enrolment after a
+   rollback.
+5. Code that parses the sealed string or checks the `v1.` prefix must accept `v2.`. The sealed
+   form is the same length. Code that decrypts a sealed string itself, outside identkit, must
+   derive the AES key per context first: HKDF-SHA-256 over the configured key, empty salt, info
+   `identkit/sealed/v2\0<context>`, 32 bytes of output. The additional data is
+   `identkit/sealed/v2\0<keyId>\0<context>`. If you implement `SecretSealer` yourself, nothing
+   changes for you.
 
 ## Upgrade to 0.9.0
 
