@@ -170,6 +170,12 @@ const checks = {
     const fresh = await sealer.seal(hex("0102"), "context");
     check(fresh.startsWith("v2.k1."), "seal writes v2");
     check(toHex(await sealer.open(fresh, "context")) === "0102", "seal and open");
+    // workerd accepts longer HKDF info than Node.js; the sealer keeps the Node.js limit here too.
+    const tooLong = await sealer.seal(hex("0102"), "x".repeat(1006)).then(
+      () => undefined,
+      (error) => error,
+    );
+    check(tooLong instanceof RangeError, "seal refuses a context over 1005 bytes");
   },
 
   async approvalVectors() {

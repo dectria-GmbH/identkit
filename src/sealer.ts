@@ -45,6 +45,13 @@ type Format = typeof LEGACY_FORMAT | typeof FORMAT;
 const KEY_ID_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 const PART_PATTERN = /^[A-Za-z0-9_-]+$/;
 const EMPTY_SALT = new Uint8Array(0);
+const INFO_PREFIX = `identkit/sealed/${FORMAT}\u0000`;
+/**
+ * Node.js accepts at most 1024 bytes of HKDF info, workerd accepts more. The sealer applies the
+ * Node.js limit on every runtime, so a value sealed in workerd also opens on Node.js.
+ */
+const MAX_INFO_BYTES = 1024;
+const MAX_CONTEXT_BYTES = MAX_INFO_BYTES - utf8(INFO_PREFIX).byteLength;
 
 /** The key id and the context are authenticated, so neither can be swapped. */
 const additionalData = (format: Format, keyId: string, context: string) =>
@@ -84,13 +91,12 @@ async function importKeys(raw: Uint8Array): Promise<ImportedKey> {
  * HKDF needs no salt (RFC 5869, section 3.1).
  */
 function contextKey(base: WebCryptoKey, context: string): Promise<WebCryptoKey> {
+  const info = utf8(`${INFO_PREFIX}${context}`);
+  if (info.byteLength > MAX_INFO_BYTES) {
+    throw new RangeError(`sealer context must have at most ${MAX_CONTEXT_BYTES} bytes in UTF-8`);
+  }
   return crypto.subtle.deriveKey(
-    {
-      name: "HKDF",
-      hash: "SHA-256",
-      salt: EMPTY_SALT,
-      info: utf8(`identkit/sealed/${FORMAT}\u0000${context}`),
-    },
+    { name: "HKDF", hash: "SHA-256", salt: EMPTY_SALT, info },
     base,
     { name: "AES-GCM", length: SEALER_KEY_BYTES * 8 },
     false,

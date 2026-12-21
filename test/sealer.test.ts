@@ -105,6 +105,21 @@ describe("AES-256-GCM sealer", () => {
     await expect(sealer.open(relabelled, legacyContext)).rejects.toBeInstanceOf(SealedSecretError);
   });
 
+  it("limits the context to 1005 bytes in UTF-8 on every runtime", async () => {
+    const sealer = createAesGcmSealer({ keys: { k1: randomBytes(32) }, activeKeyId: "k1" });
+    const longest = "x".repeat(1005);
+    const sealed = await sealer.seal(secret, longest);
+    expect(Buffer.from(await sealer.open(sealed, longest)).equals(Buffer.from(secret))).toBe(true);
+    // Node.js itself rejects longer HKDF info with an OperationError; the sealer's own check
+    // throws a RangeError first, and also in workerd, which has no such limit.
+    await expect(sealer.seal(secret, "x".repeat(1006))).rejects.toThrow(
+      new RangeError("sealer context must have at most 1005 bytes in UTF-8"),
+    );
+    // The limit counts bytes: 503 two-byte characters are 1006 bytes.
+    await expect(sealer.seal(secret, "\u00e4".repeat(503))).rejects.toBeInstanceOf(RangeError);
+    await expect(sealer.open(sealed, "x".repeat(1006))).rejects.toBeInstanceOf(SealedSecretError);
+  });
+
   it("refuses keys of the wrong length, bad ids and an unknown active key", () => {
     expect(() => createAesGcmSealer({ keys: { k: randomBytes(31) }, activeKeyId: "k" })).toThrow(
       RangeError,
