@@ -1,0 +1,3 @@
+745b13761f38588a36695be1da76b251369d4f6f61c22122a21e4386eae46b90  .semgrep/rules/typescript.yml
+2398ffdc5e63b6497ba262ac937cda7a49df930574ae35e3c8281ef540936c38  .semgrep/rules/nodejs.yml
+64bc763d47a751a9950705cad60c4d840e598409700b2f01ab0fb249f51a880c  .semgrep/rules/secrets.yml
