@@ -47,6 +47,7 @@ async function runEveryFlow(f: Fixture): Promise<void> {
     sub: "2002",
     email: "third@example.com",
     email_verified: true,
+    hd: "example.com",
   });
   await oidc.get(`/oidc/callback?${params.toString()}`);
 

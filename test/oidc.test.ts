@@ -584,7 +584,7 @@ describe("oidc sign-in", () => {
         googleClaims("p@example.org", { email_verified: false, hd: "example.org" }),
       ),
     ).toEqual({ status: "refused", reason: "unverified_address" });
-    expect(await t.signInWith("google", googleClaims("p@example.org"))).toEqual({
+    expect(await t.signInWith("google", googleClaims("p@example.org", { hd: undefined }))).toEqual({
       status: "refused",
       reason: "organization_not_allowed",
     });
