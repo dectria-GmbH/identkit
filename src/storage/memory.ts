@@ -562,6 +562,17 @@ export function createMemoryStore(): IdentkitStore {
         challenges.delete(digest);
         return Promise.resolve(found);
       },
+      purge({ before, limit }) {
+        let deleted = 0;
+        for (const [digest, stored] of challenges) {
+          if (deleted >= limit) break;
+          if (stored.expiresAt.getTime() < before.getTime()) {
+            challenges.delete(digest);
+            deleted += 1;
+          }
+        }
+        return Promise.resolve(deleted);
+      },
     },
     totp: {
       insert(factor) {
@@ -631,6 +642,17 @@ export function createMemoryStore(): IdentkitStore {
         if (!found || found.sealedSecret !== expected) return Promise.resolve(false);
         found.sealedSecret = next;
         return Promise.resolve(true);
+      },
+      purgePending({ createdBefore, limit }) {
+        let deleted = 0;
+        for (const [id, factor] of totpFactors) {
+          if (deleted >= limit) break;
+          if (factor.activatedAt === null && factor.createdAt.getTime() < createdBefore.getTime()) {
+            totpFactors.delete(id);
+            deleted += 1;
+          }
+        }
+        return Promise.resolve(deleted);
       },
     },
     enrollment: {

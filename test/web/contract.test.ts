@@ -471,6 +471,7 @@ describe("OpenID Connect", () => {
       sub: "1001",
       email: EMAIL,
       email_verified: true,
+      hd: "example.com",
     });
     const callback = await b.get(`/oidc/callback?${params.toString()}`);
     expect(callback.status).toBe(303);

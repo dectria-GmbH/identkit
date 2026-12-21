@@ -120,8 +120,10 @@ the process ends first, loses the mail without a trace. Use a durable queue if t
 - `clientKey` (required): the client key for identkit's send limits and code lockout, 1 to 256
   characters. See "Mount the handler".
 - `rateLimit` (default none): `({ request, route }) => { retryAfterSeconds } | null`. Your own
-  limit, called before every POST route. Without it, `onError` gets one warning per handler.
-  Pass `() => null` if an edge rule limits the routes.
+  limit, called before every POST route and before the code exchange of `GET /oidc/callback`
+  (route `oidcCallback`). A refusal answers 429, on the callback a redirect (303) to
+  `errorUrl?error=oidc_failed`. Without it, `onError` gets one warning per handler. Pass
+  `() => null` if an edge rule limits the routes.
 - `basePath` (default `/api/auth`): the path prefix of the routes.
 - `mailContext` (default none): `(request) => context`. identkit passes the value to your mail
   sender, for example tenant and language.
@@ -148,6 +150,7 @@ guess or starts a ceremony. Limit all of them:
 const LIMITED = new Set<AuthRouteName>([
   "emailVerify",
   "linkRedeem",
+  "oidcCallback",
   "passkeySignInOptions",
   "passkeySignInVerify",
   "secondFactorPasskeyOptions",
@@ -285,7 +288,9 @@ In this order, for every request:
 1. If the method is not GET, the `Origin` header must be in `allowedOrigins`. Else 403.
 2. The path must be a route. Else 404.
 3. The method must match the route. Else 405. Only `/session` and `/oidc/callback` answer GET.
-4. Your `rateLimit` runs for every POST route.
+4. Your `rateLimit` runs for every POST route. For `GET /oidc/callback` it runs in the route,
+   before the code exchange; a refusal redirects to `errorUrl?error=oidc_failed`, and so does a
+   `rateLimit` that throws (`onError` gets the error).
 5. The body must be at most `maxBodyBytes`, `application/json` and valid for the route's schema.
 
 Two GET routes have an effect:

@@ -51,9 +51,14 @@ export function msClaims(email: string, overrides: FakeClaims = {}): FakeClaims 
   };
 }
 
+/**
+ * A verified Google Workspace account whose `hd` is the address's domain, so Google hosts the
+ * address. Pass `hd: undefined` for an account outside any Workspace domain.
+ */
 export function googleClaims(email: string, overrides: FakeClaims = {}): FakeClaims {
   seq += 1;
-  return { sub: `10${seq}`, email, email_verified: true, ...overrides };
+  const hd = email.slice(email.lastIndexOf("@") + 1).toLowerCase();
+  return { sub: `10${seq}`, email, email_verified: true, hd, ...overrides };
 }
 
 export interface OidcSetupOptions {

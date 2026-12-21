@@ -128,6 +128,7 @@ export type OidcRefusal =
   | "guest_account"
   | "unclassified_idp"
   | "unverified_address"
+  | "unhosted_address"
   | "no_account"
   | "account_disabled"
   | "account_has_link"
@@ -176,7 +177,9 @@ export type OidcImportResult =
   | { status: "linked_elsewhere" }
   /** `linksPerAccount` is `one` and the account has another link. Nothing changed. */
   | { status: "account_has_link" }
-  | { status: "no_account" };
+  | { status: "no_account" }
+  /** The account is not active. Nothing changed. */
+  | { status: "account_disabled" };
 
 export interface Oidc {
   /** Starts a sign-in. Throws `MethodNotAllowedError` unless the policy lists `oidc`. */
@@ -190,8 +193,11 @@ export interface Oidc {
     params: URLSearchParams | Record<string, string | undefined>;
   }): Promise<OidcSignInResult>;
   /**
-   * Administrative: records a link for an existing account, so its subject signs in to it.
-   * Idempotent. Honours `linksPerAccount`. Takes bare ids; trusts its caller.
+   * Administrative: records a link for an existing, active account, so its subject signs in to
+   * it. Idempotent. Honours `linksPerAccount`. Throws `InvalidArgumentError` if no configured
+   * provider signs in the link (its kind, and for `oidc` its issuer). Takes bare ids; trusts its
+   * caller: it does not ask `mayBind`, and does not check the tenant or domain rules of a
+   * provider.
    */
   importLink(input: OidcImportInput): Promise<OidcImportResult>;
   /** Administrative: the links of an account. */
@@ -361,6 +367,16 @@ export function createOidc(ctx: Context, internals: SessionInternals, options: O
   const exclusive = (options.linksPerAccount ?? "one") === "one";
   const mayBind = options.mayBind ?? null;
   const timeoutMs = config.httpTimeoutSeconds * 1000;
+
+  /** True if a configured provider signs in a link of this kind and issuer. */
+  function configuredFor(identity: { kind: OidcProviderKind; issuer: string }): boolean {
+    for (const provider of providers.values()) {
+      if (provider.kind !== identity.kind) continue;
+      const issuer = providerInternals(provider).linkIssuer;
+      if (issuer === null || issuer === identity.issuer) return true;
+    }
+    return false;
+  }
 
   function providerById(id: unknown): { provider: OidcProvider; internal: ProviderInternals } {
     const provider = typeof id === "string" ? providers.get(id) : undefined;
@@ -743,8 +759,12 @@ export function createOidc(ctx: Context, internals: SessionInternals, options: O
 
     async importLink(input) {
       const identity = importIdentity(input);
+      if (!configuredFor(identity)) {
+        throw new InvalidArgumentError("no configured provider signs in this link");
+      }
       const account = await store.accounts.findById(input.accountId);
       if (!account) return { status: "no_account" };
+      if (account.status !== "active") return { status: "account_disabled" };
       const settle = async (): Promise<OidcImportResult | null> => {
         const existing = await linkStore.findByKey(identity.linkKey);
         if (!existing) return null;

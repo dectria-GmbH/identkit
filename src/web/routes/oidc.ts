@@ -5,7 +5,7 @@ import { failure, ok, readBody, redirect, type Reply } from "../http.js";
 import { reportError, type OidcRedirects } from "../options.js";
 import { oidcBeginBody } from "../schemas.js";
 import { firstFactor } from "./results.js";
-import { get, post, type RouteContext, type RouteTable } from "./route.js";
+import { get, hostRefusal, post, type RouteContext, type RouteTable } from "./route.js";
 
 const MAX_COOKIE_PAIR = 4096;
 
@@ -20,6 +20,16 @@ async function callback(ctx: RouteContext, redirects: OidcRedirects): Promise<Re
   const transactionCookie = ctx.options.cookies.oidc;
   // The transaction opens again within its lifetime, so it goes after every callback.
   const clear = clearCookie(transactionCookie);
+  // Before the code exchange with the provider. A browser follows this route, so a refusal or
+  // a failing limiter goes to the error page, not to a JSON answer.
+  try {
+    if (await hostRefusal(ctx, "oidcCallback")) {
+      return redirect(errorLocation(redirects, "oidc_failed"), [clear]);
+    }
+  } catch (error) {
+    reportError(ctx.options, error, ctx.request);
+    return redirect(errorLocation(redirects, "oidc_failed"), [clear]);
+  }
   const transaction = readValue(ctx.request.headers, transactionCookie, TRANSACTION_SHAPE);
   if (transaction === null) return redirect(errorLocation(redirects, "oidc_failed"), [clear]);
 
