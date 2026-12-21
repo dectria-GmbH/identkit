@@ -3,7 +3,7 @@
 Identity toolkit for TypeScript: accounts, e-mail codes, passkeys, TOTP, sessions, step-up and
 approval evidence.
 
-Status: early development, release 0.9.0. It covers sign-in by e-mail code or e-mail link,
+Status: early development, release 0.10.0. It covers sign-in by e-mail code or e-mail link,
 invitations, send limits for sign-in mails, passkeys, TOTP (authenticator apps), recovery codes,
 sign-in through an external OpenID Connect provider (Microsoft, Google or any other), sessions,
 device sessions for apps, delegated agents, personal API tokens, short-lived JWTs for other

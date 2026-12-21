@@ -4,7 +4,7 @@
   "title": "Sign-in link landing",
   "description": "Checks a sign-in link and signs in only after the person confirms.",
   "dependencies": [
-    "identkit@^0.9.0"
+    "identkit@^0.10.0"
   ],
   "registryDependencies": [
     "button",

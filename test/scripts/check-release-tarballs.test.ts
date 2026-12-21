@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -73,10 +73,12 @@ function registry(...ranges: string[]): string {
   return file;
 }
 
+/** Checks against a registry.json that admits 0.9.0, so a case fails only for its own reason. */
 function check(...releases: Release[]) {
-  return run(releases);
+  return run(releases, registry("^0.9.0"));
 }
 
+/** Checks against `registryFile`, or against the registry.json of the repository. */
 function run(releases: Release[], registryFile?: string) {
   const result = spawnSync(
     process.execPath,
@@ -249,8 +251,17 @@ describe("check-release-tarballs", () => {
   it("fails on a 0.8.1 release against the repository registry.json", () => {
     const release = valid();
     release.manifest.version = "0.8.1";
-    const result = check(release);
+    const result = run([release]);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("registry.json requires identkit@^0.9.0");
+    expect(result.stderr).toMatch(/registry\.json requires identkit@\S+, not met by 0\.8\.1/);
+  });
+
+  it("the repository registry.json admits the version in package.json", () => {
+    const release = valid();
+    const { version } = JSON.parse(readFileSync("package.json", "utf8")) as { version: string };
+    release.manifest.version = version;
+    const result = run([release]);
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
   });
 });

@@ -4,7 +4,7 @@
   "title": "identkit core",
   "description": "Messages (de, en), error notices, live regions and focus helpers of the identkit screens.",
   "dependencies": [
-    "identkit@^0.9.0",
+    "identkit@^0.10.0",
     "cn@^0.5.2"
   ],
   "files": [

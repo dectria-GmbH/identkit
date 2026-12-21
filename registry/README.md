@@ -5,8 +5,8 @@ Sign-in screens for [`identkit/react`](../docs/react.md) as
 into your app, so you own the markup and can change it. The hooks of `identkit/react` hold the
 logic; the screens only render their states.
 
-Status: early development. The items need `identkit/react`, which ships with identkit 0.9.0.
-They install from npm only after that release.
+Status: early development. The items of this version need identkit 0.10.0 or a
+later 0.10.x.
 
 ## Items
 

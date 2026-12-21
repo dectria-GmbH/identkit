@@ -4,7 +4,7 @@
   "title": "Passkey sign-in",
   "description": "A passkey button plus passkey autofill in the e-mail field of the page.",
   "dependencies": [
-    "identkit@^0.9.0",
+    "identkit@^0.10.0",
     "cn@^0.5.2"
   ],
   "registryDependencies": [
