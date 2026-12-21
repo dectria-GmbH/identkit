@@ -3539,7 +3539,11 @@ through, so that you can refer to one.
     `challenges.consumeByDigest` runs once more after a serialization failure or deadlock (SQLSTATE
     40001 or 40P01) instead of throwing. It answers null if a concurrent call deleted the row, else
     it returns the row. After a second such failure it answers null; the challenge stays, and a
-    later call can consume it until it expires.
+    later call can consume it until it expires. `enrollment.issue`,
+    `enrollment.revokeAllForAccount` and `recoveryCodes.replaceSet` now run in READ COMMITTED.
+    Under a `REPEATABLE READ` default, two concurrent calls for one account on an earlier release
+    could leave a second open enrollment token, an open token after a revocation, or a second set
+    of recovery codes.
 
 ### React hooks
 

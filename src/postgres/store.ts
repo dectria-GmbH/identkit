@@ -1377,32 +1377,37 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
 
     enrollment: {
       async issue(t) {
-        await db.transaction().execute(async (trx) => {
-          // The account row lock serializes concurrent issues, so at most one token stays.
-          await trx
-            .selectFrom("identkit_accounts")
-            .select("id")
-            .where("id", "=", t.accountId)
-            .forUpdate()
-            .executeTakeFirst();
-          await trx
-            .updateTable("identkit_enrollment_tokens")
-            .set({ revoked_at: t.createdAt })
-            .where("account_id", "=", t.accountId)
-            .where("revoked_at", "is", null)
-            .execute();
-          await trx
-            .insertInto("identkit_enrollment_tokens")
-            .values({
-              token_digest: t.tokenDigest,
-              account_id: t.accountId,
-              created_at: t.createdAt,
-              expires_at: t.expiresAt,
-              consumed_at: t.consumedAt,
-              revoked_at: t.revokedAt,
-            })
-            .execute();
-        });
+        // READ COMMITTED whatever the database default, for the reason given at `oidcLinks`:
+        // two concurrent issues could both leave a token.
+        await db
+          .transaction()
+          .setIsolationLevel("read committed")
+          .execute(async (trx) => {
+            // The account row lock serializes concurrent issues, so at most one token stays.
+            await trx
+              .selectFrom("identkit_accounts")
+              .select("id")
+              .where("id", "=", t.accountId)
+              .forUpdate()
+              .executeTakeFirst();
+            await trx
+              .updateTable("identkit_enrollment_tokens")
+              .set({ revoked_at: t.createdAt })
+              .where("account_id", "=", t.accountId)
+              .where("revoked_at", "is", null)
+              .execute();
+            await trx
+              .insertInto("identkit_enrollment_tokens")
+              .values({
+                token_digest: t.tokenDigest,
+                account_id: t.accountId,
+                created_at: t.createdAt,
+                expires_at: t.expiresAt,
+                consumed_at: t.consumedAt,
+                revoked_at: t.revokedAt,
+              })
+              .execute();
+          });
       },
       async findByDigest(digest) {
         const r = await db
@@ -1425,59 +1430,69 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
         return r ? toEnrollmentToken(r) : null;
       },
       async revokeAllForAccount(accountId, at) {
-        return db.transaction().execute(async (trx) => {
-          // The same lock as `issue`: a revocation and an issue run one after the other.
-          await trx
-            .selectFrom("identkit_accounts")
-            .select("id")
-            .where("id", "=", accountId)
-            .forUpdate()
-            .executeTakeFirst();
-          const rows = await trx
-            .updateTable("identkit_enrollment_tokens")
-            .set({ revoked_at: at })
-            .where("account_id", "=", accountId)
-            .where("revoked_at", "is", null)
-            .returning("token_digest")
-            .execute();
-          return rows.length;
-        });
+        // READ COMMITTED whatever the database default, for the reason given at `oidcLinks`:
+        // the revocation could miss a token that a concurrent issue committed.
+        return db
+          .transaction()
+          .setIsolationLevel("read committed")
+          .execute(async (trx) => {
+            // The same lock as `issue`: a revocation and an issue run one after the other.
+            await trx
+              .selectFrom("identkit_accounts")
+              .select("id")
+              .where("id", "=", accountId)
+              .forUpdate()
+              .executeTakeFirst();
+            const rows = await trx
+              .updateTable("identkit_enrollment_tokens")
+              .set({ revoked_at: at })
+              .where("account_id", "=", accountId)
+              .where("revoked_at", "is", null)
+              .returning("token_digest")
+              .execute();
+            return rows.length;
+          });
       },
     },
 
     recoveryCodes: {
       async replaceSet(accountId, codes) {
-        return db.transaction().execute(async (trx) => {
-          // The account row lock serializes concurrent calls: without it, two deletes see no
-          // uncommitted insert of the other, and both sets stay.
-          await trx
-            .selectFrom("identkit_accounts")
-            .select("id")
-            .where("id", "=", accountId)
-            .forUpdate()
-            .executeTakeFirst();
-          const deleted = await trx
-            .deleteFrom("identkit_recovery_codes")
-            .where("account_id", "=", accountId)
-            .returning("id")
-            .execute();
-          if (codes.length > 0) {
+        // READ COMMITTED whatever the database default, for the reason given at `oidcLinks`:
+        // two concurrent calls could both leave a set.
+        return db
+          .transaction()
+          .setIsolationLevel("read committed")
+          .execute(async (trx) => {
+            // The account row lock serializes concurrent calls: without it, two deletes see no
+            // uncommitted insert of the other, and both sets stay.
             await trx
-              .insertInto("identkit_recovery_codes")
-              .values(
-                codes.map((code) => ({
-                  id: code.id,
-                  account_id: code.accountId,
-                  set_id: code.setId,
-                  code_digest: code.codeDigest,
-                  created_at: code.createdAt,
-                  used_at: code.usedAt,
-                })),
-              )
+              .selectFrom("identkit_accounts")
+              .select("id")
+              .where("id", "=", accountId)
+              .forUpdate()
+              .executeTakeFirst();
+            const deleted = await trx
+              .deleteFrom("identkit_recovery_codes")
+              .where("account_id", "=", accountId)
+              .returning("id")
               .execute();
-          }
-          return deleted.length;
-        });
+            if (codes.length > 0) {
+              await trx
+                .insertInto("identkit_recovery_codes")
+                .values(
+                  codes.map((code) => ({
+                    id: code.id,
+                    account_id: code.accountId,
+                    set_id: code.setId,
+                    code_digest: code.codeDigest,
+                    created_at: code.createdAt,
+                    used_at: code.usedAt,
+                  })),
+                )
+                .execute();
+            }
+            return deleted.length;
+          });
       },
       async consume(accountId, codeDigest, at) {
         // One conditional statement: of concurrent calls for one code, one updates the row.

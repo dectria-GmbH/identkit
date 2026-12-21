@@ -137,6 +137,65 @@ async function challengeRace(first: "purge" | "consume") {
   }
 }
 
+/**
+ * Holds the row lock of one account, starts `first` and `second` one after the other on a store
+ * whose sessions default to REPEATABLE READ, and releases when both wait. Both take their first
+ * snapshot before either writes, so a method outside READ COMMITTED misses the other's rows.
+ */
+async function accountLockRace(
+  accountId: string,
+  first: (store: IdentkitStore) => Promise<unknown>,
+  second: (store: IdentkitStore) => Promise<unknown>,
+) {
+  const rr = repeatableReadDb();
+  let holder: pg.Client | undefined;
+  let probe: pg.Client | undefined;
+  try {
+    holder = await connection();
+    probe = await connection();
+    const shown = await sql<{
+      default_transaction_isolation: string;
+    }>`SHOW default_transaction_isolation`.execute(rr);
+    expect(shown.rows[0]?.default_transaction_isolation).toBe("repeatable read");
+    const rrStore = createPostgresStore(rr);
+    await holder.query("BEGIN");
+    await holder.query("SELECT id FROM identkit_accounts WHERE id = $1 FOR UPDATE", [accountId]);
+    const holderPid = await backendPid(holder);
+    const firstCall = settle(first(rrStore));
+    const firstPid = await blockedBy(probe, [holderPid]);
+    const secondCall = settle(second(rrStore));
+    await blockedBy(probe, [holderPid, firstPid], [firstPid]);
+    await holder.query("COMMIT");
+    for (const result of [await firstCall, await secondCall]) {
+      if (!("value" in result)) throw result.error;
+    }
+  } finally {
+    await holder?.query("ROLLBACK").catch(() => undefined);
+    await holder?.end();
+    await probe?.end();
+    await rr.destroy();
+  }
+}
+
+async function newAccount(name: string): Promise<string> {
+  const t = setup({ store: requireStore() });
+  const created = await t.ik.accounts.create({ email: `pg-rr-${name}-${tag()}@example.org` });
+  if (created.status !== "created") throw new Error("not created");
+  return created.account.id;
+}
+
+/** The enrollment tokens of one account that are not revoked. */
+async function openTokens(accountId: string): Promise<number> {
+  if (!db) throw new Error("database not initialised");
+  const rows = await db
+    .selectFrom("identkit_enrollment_tokens")
+    .select("token_digest")
+    .where("account_id", "=", accountId)
+    .where("revoked_at", "is", null)
+    .execute();
+  return rows.length;
+}
+
 /** A connection outside the store's pool, with explicit BEGIN and COMMIT. */
 async function connection(): Promise<pg.Client> {
   if (!url) throw new Error("no DATABASE_URL");
@@ -1047,5 +1106,57 @@ describe.skipIf(!url)("postgresql", () => {
       () => challengeRace("consume"),
       15_000,
     );
+  });
+
+  describe("account lock: two calls for one account under a REPEATABLE READ default", () => {
+    const at = new Date("2026-01-01T00:00:00.000Z");
+    const issue = (accountId: string) => (rrStore: IdentkitStore) =>
+      rrStore.enrollment.issue({
+        tokenDigest: `pg-rr-enroll-${tag()}`,
+        accountId,
+        createdAt: at,
+        expiresAt: new Date(at.getTime() + 60_000),
+        consumedAt: null,
+        revokedAt: null,
+      });
+
+    it("two enrollment issues leave one open token", async () => {
+      const accountId = await newAccount("issue");
+      await accountLockRace(accountId, issue(accountId), issue(accountId));
+      expect(await openTokens(accountId)).toBe(1);
+    }, 15_000);
+
+    it("a revocation also ends the token that a concurrent issue committed", async () => {
+      const accountId = await newAccount("revoke");
+      await accountLockRace(accountId, issue(accountId), (rrStore) =>
+        rrStore.enrollment.revokeAllForAccount(accountId, at),
+      );
+      expect(await openTokens(accountId)).toBe(0);
+    }, 15_000);
+
+    it("two recovery code replacements leave one set", async () => {
+      const accountId = await newAccount("codes");
+      const replace = (set: string) => (rrStore: IdentkitStore) => {
+        if (!rrStore.recoveryCodes) throw new Error("store has no recoveryCodes");
+        return rrStore.recoveryCodes.replaceSet(accountId, [
+          {
+            id: `${accountId}-${set}`,
+            accountId,
+            setId: `${accountId}-set-${set}`,
+            codeDigest: `${accountId}-digest-${set}`,
+            createdAt: at,
+            usedAt: null,
+          },
+        ]);
+      };
+      await accountLockRace(accountId, replace("a"), replace("b"));
+      if (!db) throw new Error("database not initialised");
+      const rows = await db
+        .selectFrom("identkit_recovery_codes")
+        .select("set_id")
+        .where("account_id", "=", accountId)
+        .execute();
+      expect(rows.map((r) => r.set_id)).toEqual([`${accountId}-set-b`]);
+    }, 15_000);
   });
 });
