@@ -56,6 +56,7 @@ export {
   type JwtAuditErrorHandler,
   type JwtClaims,
   type JwtJsonValue,
+  type JwtKeyErrorHandler,
   type JwtOptions,
   type JwtSourceKind,
   type JwtSourceView,

@@ -50,8 +50,8 @@ export interface JwtSigner {
   /**
    * The public keys to publish, the active key included, as JWK with `kid`, `alg` and
    * `use: "sig"`. Return only public members: identkit publishes what this returns, filtered to
-   * the public members again. identkit calls it on every `verify` and every `jwks()`, so keep
-   * it cheap: cache the list, do not call a key service each time.
+   * the public members again. identkit calls it on every `issue`, `sign`, `verify` and `jwks()`,
+   * so keep it cheap: cache the list, do not call a key service each time.
    */
   publicKeys(): Promise<PublicJwk[]>;
 }
