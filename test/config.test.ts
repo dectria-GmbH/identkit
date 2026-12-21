@@ -2,10 +2,24 @@ import { describe, expect, it } from "vitest";
 import {
   createHmacHasher,
   identkitConfigSchema,
+  MAX_TOTP_LOCK_SECONDS,
   parseConfig,
   signInPolicySchema,
 } from "../src/index.js";
-import { budgetConfig, testConfig } from "./helpers.js";
+import { budgetConfig, setup, testConfig, testRecoveryCodeConfig } from "./helpers.js";
+
+const DAY = 86_400;
+
+/** The example configuration with recovery codes and these `maxLockSeconds` per lockout. */
+function withMaxLock(lock: { emailOtp?: number; totp?: number; recoveryCodes?: number }) {
+  const config = structuredClone({ ...testConfig, recoveryCodes: testRecoveryCodeConfig });
+  if (lock.emailOtp !== undefined) config.emailOtp.lockout.maxLockSeconds = lock.emailOtp;
+  if (lock.totp !== undefined) config.totp.lockout.maxLockSeconds = lock.totp;
+  if (lock.recoveryCodes !== undefined) {
+    config.recoveryCodes.lockout.maxLockSeconds = lock.recoveryCodes;
+  }
+  return config;
+}
 
 /** The paths of the config issues with this address attempt budget, or null if it parses. */
 function budgetIssuePaths(addressAttempts: object): string | null {
@@ -112,6 +126,26 @@ describe("configuration", () => {
       expect(parsed.error?.issues[0]?.message).toContain("emailOtp.addressAttempts.max");
     }
     expect(parseWithLockout({ maxLockSeconds: 3600 }, 36).success).toBe(true);
+  });
+
+  it("error: refuses a TOTP lock above one day, also at createIdentkit", () => {
+    expect(MAX_TOTP_LOCK_SECONDS).toBe(DAY);
+    expect(() => parseConfig(withMaxLock({ totp: DAY }))).not.toThrow();
+    const parsed = identkitConfigSchema.safeParse(withMaxLock({ totp: DAY + 1 }));
+    expect(parsed.error?.issues.map((issue) => issue.path.join("."))).toEqual([
+      "totp.lockout.maxLockSeconds",
+    ]);
+    expect(() => setup({ config: withMaxLock({ totp: DAY + 1 }) })).toThrow(
+      /totp.*lockout.*maxLockSeconds/s,
+    );
+  });
+
+  it("keeps up to 30 days for the e-mail code and recovery code locks", () => {
+    expect(() =>
+      parseConfig(withMaxLock({ emailOtp: 30 * DAY, recoveryCodes: 30 * DAY })),
+    ).not.toThrow();
+    expect(() => parseConfig(withMaxLock({ emailOtp: 30 * DAY + 1 }))).toThrow();
+    expect(() => parseConfig(withMaxLock({ recoveryCodes: 30 * DAY + 1 }))).toThrow();
   });
 
   it("refuses a code lifetime above 10 minutes", () => {

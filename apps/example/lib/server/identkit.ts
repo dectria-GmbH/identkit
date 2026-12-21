@@ -19,7 +19,7 @@ import { routing } from "@/i18n/routing";
 const ORIGIN = process.env["EXAMPLE_ORIGIN"] ?? "http://localhost:3000";
 
 /** A mail that the example "sent": it goes to the server log and stays here for the tests. */
-export interface OutboxMail {
+interface OutboxMail {
   to: string;
   code?: string;
   link?: string;

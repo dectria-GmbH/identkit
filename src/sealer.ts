@@ -37,24 +37,66 @@ export class SealedSecretError extends IdentkitError {
 export const SEALER_KEY_BYTES = 32;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
-const FORMAT = "v1";
+/** Values sealed before 0.10.0: the configured key encrypts directly. Read only. */
+const LEGACY_FORMAT = "v1";
+/** Each context has its own AES key, derived from the configured key with HKDF-SHA-256. */
+const FORMAT = "v2";
+type Format = typeof LEGACY_FORMAT | typeof FORMAT;
 const KEY_ID_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 const PART_PATTERN = /^[A-Za-z0-9_-]+$/;
+const EMPTY_SALT = new Uint8Array(0);
 
 /** The key id and the context are authenticated, so neither can be swapped. */
-const additionalData = (keyId: string, context: string) =>
-  utf8(`identkit/sealed/${FORMAT}\u0000${keyId}\u0000${context}`);
+const additionalData = (format: Format, keyId: string, context: string) =>
+  utf8(`identkit/sealed/${format}\u0000${keyId}\u0000${context}`);
 
 const gcm = (
+  format: Format,
   iv: Uint8Array<ArrayBuffer>,
   keyId: string,
   context: string,
 ): Parameters<typeof crypto.subtle.encrypt>[0] => ({
   name: "AES-GCM",
   iv,
-  additionalData: additionalData(keyId, context),
+  additionalData: additionalData(format, keyId, context),
   tagLength: TAG_BYTES * 8,
 });
+
+/** The configured key in its two imported forms. */
+interface ImportedKey {
+  /** AES-GCM key over the raw bytes, for v1 values. */
+  legacy: WebCryptoKey;
+  /** HKDF base key that per-context v2 keys derive from. */
+  base: WebCryptoKey;
+}
+
+async function importKeys(raw: Uint8Array): Promise<ImportedKey> {
+  const bytes = webCryptoBytes(raw);
+  const legacy = await crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["decrypt"]);
+  const base = await crypto.subtle.importKey("raw", bytes, "HKDF", false, ["deriveKey"]);
+  return { legacy, base };
+}
+
+/**
+ * The AES-256-GCM key for one context. The context is the HKDF info, so each purpose (OIDC
+ * transaction, consent ticket, each TOTP factor) encrypts under its own key and its seals do
+ * not count against another purpose's IV budget. The configured key is uniformly random, so
+ * HKDF needs no salt (RFC 5869, section 3.1).
+ */
+function contextKey(base: WebCryptoKey, context: string): Promise<WebCryptoKey> {
+  return crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: EMPTY_SALT,
+      info: utf8(`identkit/sealed/${FORMAT}\u0000${context}`),
+    },
+    base,
+    { name: "AES-GCM", length: SEALER_KEY_BYTES * 8 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+}
 
 export interface AesGcmSealerOptions {
   /**
@@ -67,9 +109,11 @@ export interface AesGcmSealerOptions {
 }
 
 /**
- * AES-256-GCM with a random 96-bit IV per value. The sealed form is
- * `v1.<keyId>.<iv>.<ciphertext>.<tag>` (base64url parts). The key id and the context are
- * authenticated as additional data, so neither can be swapped.
+ * AES-256-GCM with a random 96-bit IV per value, under a key that HKDF-SHA-256 derives from the
+ * configured key and the context. The sealed form is `v2.<keyId>.<iv>.<ciphertext>.<tag>`
+ * (base64url parts). The key id and the context are authenticated as additional data, so
+ * neither can be swapped. Values in the earlier form `v1.` (the configured key directly) still
+ * open; sealing them again writes `v2.`.
  */
 export function createAesGcmSealer(options: AesGcmSealerOptions): SecretSealer {
   const keyBytes = new Map<string, Uint8Array<ArrayBuffer>>();
@@ -88,31 +132,22 @@ export function createAesGcmSealer(options: AesGcmSealerOptions): SecretSealer {
 
   // Keys are imported on first use, not here: some runtimes allow no crypto work while a
   // module is loading. Imported keys are not extractable; the raw copies are wiped after import.
-  const cryptoKeys = new Map<string, () => Promise<WebCryptoKey>>();
-  for (const [id, bytes] of keyBytes) {
-    cryptoKeys.set(
-      id,
-      lazyKey(bytes, (raw) =>
-        crypto.subtle.importKey("raw", webCryptoBytes(raw), "AES-GCM", false, [
-          "encrypt",
-          "decrypt",
-        ]),
-      ),
-    );
-  }
+  const cryptoKeys = new Map<string, () => Promise<ImportedKey>>();
+  for (const [id, bytes] of keyBytes) cryptoKeys.set(id, lazyKey(bytes, importKeys));
   const cryptoKey = (id: string) => cryptoKeys.get(id)?.();
 
   return {
     async seal(plaintext, context) {
       const key = cryptoKey(activeKeyId);
       if (!key) throw new RangeError("activeKeyId must name one of the keys");
+      const derived = await contextKey((await key).base, context);
       const iv = randomBytes(IV_BYTES);
       const input = new Uint8Array(plaintext);
       let sealed: Uint8Array;
       try {
         // Web Crypto returns the ciphertext with the tag appended.
         sealed = new Uint8Array(
-          await crypto.subtle.encrypt(gcm(iv, activeKeyId, context), await key, input),
+          await crypto.subtle.encrypt(gcm(FORMAT, iv, activeKeyId, context), derived, input),
         );
       } finally {
         input.fill(0);
@@ -130,7 +165,7 @@ export function createAesGcmSealer(options: AesGcmSealerOptions): SecretSealer {
         const [format, keyId, ivText, ciphertextText, tagText] = parts;
         if (
           parts.length !== 5 ||
-          format !== FORMAT ||
+          (format !== FORMAT && format !== LEGACY_FORMAT) ||
           keyId === undefined ||
           ivText === undefined ||
           ciphertextText === undefined ||
@@ -153,11 +188,14 @@ export function createAesGcmSealer(options: AesGcmSealerOptions): SecretSealer {
         ) {
           throw new SealedSecretError();
         }
+        const imported = await key;
+        const aesKey =
+          format === FORMAT ? await contextKey(imported.base, context) : imported.legacy;
         // Web Crypto checks the tag before it returns any plaintext.
         return new Uint8Array(
           await crypto.subtle.decrypt(
-            gcm(iv, keyId, context),
-            await key,
+            gcm(format, iv, keyId, context),
+            aesKey,
             concatBytes(ciphertext, tag),
           ),
         );

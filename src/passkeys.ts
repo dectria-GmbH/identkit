@@ -3,14 +3,18 @@ import type { Context } from "./context.js";
 import { enrolledSecondFactors, factorChangeStepUp, hasFreshStepUp } from "./second-factor.js";
 import { isTokenShaped, randomToken } from "./crypto.js";
 import { assertMethodAllowed } from "./email-otp.js";
-import { PasskeyCleanupError } from "./errors.js";
+import { InvalidArgumentError, NotConfiguredError, PasskeyCleanupError } from "./errors.js";
 import type { PasskeyCore } from "./passkey-core.js";
 import { runAll } from "./first-error.js";
+import { isRecord } from "./records.js";
 import type { SecondFactorHooks } from "./recovery-codes.js";
 import { toAccountView, type AccountView } from "./account-view.js";
-import { emitAgentsRevoked, revokeAllAgents } from "./agents.js";
-import { emitApiTokensRevoked, revokeAllApiTokens } from "./api-tokens.js";
-import { emitOAuthGrantsEnded, endAllOAuthGrants } from "./oauth/grant-end.js";
+import {
+  emitEndedAccess,
+  endAccountAccess,
+  firstFailure,
+  noEndedAccess,
+} from "./account-disable.js";
 import {
   finishRollback,
   finishThenRunHook,
@@ -20,12 +24,8 @@ import {
   type SessionInternals,
   type Sessions,
 } from "./sessions.js";
-import type {
-  AccountRecord,
-  CredentialRecord,
-  OAuthGrantRecord,
-  SessionRecord,
-} from "./storage/types.js";
+import { boundedLimit } from "./token-parts.js";
+import type { AccountRecord, CredentialRecord, SessionRecord } from "./storage/types.js";
 import {
   authenticationOptions,
   registrationOptions,
@@ -35,6 +35,14 @@ import {
   type PasskeyRequestOptions,
   type RegistrationResponseJSON,
 } from "./webauthn.js";
+
+const DEFAULT_PURGE_LIMIT = 1000;
+const MAX_PURGE_LIMIT = 10_000;
+/**
+ * `passkeys.purge` keeps a challenge this long after it expired, so an instance whose clock lags
+ * the purging instance a little still finds it expired before it goes.
+ */
+const PURGE_GRACE_SECONDS = 300;
 
 /**
  * What allows a passkey registration:
@@ -131,6 +139,13 @@ export interface Passkeys {
    * insert; one that passed its last check keeps its passkey.
    */
   revokeEnrollmentTokens(accountId: string): Promise<number>;
+  /**
+   * Administrative. Deletes challenges that expired more than five minutes ago, of every purpose
+   * (passkey sign-in, registration and second factor, step-up, approvals, device proofs), at most
+   * `limit` (default 1000, at most 10000). Returns how many. A live challenge stays. Call it on
+   * a schedule. Throws `NotConfiguredError("store.challenges.purge")` for a store without it.
+   */
+  purge(options?: { limit?: number }): Promise<number>;
 }
 
 export function createPasskeys(
@@ -361,21 +376,16 @@ export function createPasskeys(
       // Async, so a store that throws synchronously still gets the retry below.
       const remove = async () =>
         store.credentials.delete(verified.credentialId, account.id, verified.publicKey);
-      // As `accounts.disable`: the status, then the account's API tokens, its OAuth grants and
-      // its agents. A token, grant or agent store error counts as a failed disable: an operator
-      // who enables the account again must know that they may still be live. What each attempt
-      // ended is kept across the retry: a retry after a grant store error finds the tokens
-      // revoked already, and their events must still be recorded.
-      const ended: { tokenIds: string[]; grants: OAuthGrantRecord[]; agentIds: string[] } = {
-        tokenIds: [],
-        grants: [],
-        agentIds: [],
-      };
+      // As `accounts.disable`: the status, then the account's API tokens, its OAuth grants, its
+      // agents and its passkey enrollment tokens. A store error on any of them counts as a
+      // failed disable: an operator who enables the account again must know that they may
+      // still be live. What each attempt ended is kept across the retry: a retry after a grant
+      // store error finds the tokens revoked already, and their events must still be recorded.
+      const ended = noEndedAccess();
       const disable = async () => {
         await store.accounts.setStatus(account.id, "disabled");
-        ended.tokenIds.push(...(await revokeAllApiTokens(ctx, account.id, "account_disabled")));
-        ended.grants.push(...(await endAllOAuthGrants(ctx, account.id)));
-        ended.agentIds.push(...(await revokeAllAgents(ctx, account.id, "account_disabled")));
+        const failure = firstFailure(await endAccountAccess(ctx, account.id, ended));
+        if (failure) throw failure.error;
       };
       // Removes the passkey and revokes every session of the account. Returns the revocation, or
       // null and the store's error if the revocation failed, for `finishRollback`. If the passkey
@@ -411,15 +421,7 @@ export function createPasskeys(
               .catch(() => undefined);
           }
           // Also after a failed disable: what an attempt ended stays ended.
-          await emitApiTokensRevoked(ctx, account.id, ended.tokenIds, "account_disabled").catch(
-            () => undefined,
-          );
-          await emitOAuthGrantsEnded(ctx, account.id, ended.grants, "account_disabled").catch(
-            () => undefined,
-          );
-          await emitAgentsRevoked(ctx, account.id, ended.agentIds, "account_disabled").catch(
-            () => undefined,
-          );
+          await emitEndedAccess(ctx, account.id, ended).catch(() => undefined);
           // The audit event above is best effort. If the account is still active, the caller
           // must learn that a passkey without a grant may sign in.
           cleanupFailure = {
@@ -740,6 +742,17 @@ export function createPasskeys(
         await ctx.emit({ type: "enrollment.revoked", accountId, reason: "administrative" });
       }
       return revoked;
+    },
+
+    async purge(options) {
+      if (options !== undefined && !isRecord(options)) {
+        throw new InvalidArgumentError("purge options must be an object");
+      }
+      const limit = boundedLimit(options?.limit, DEFAULT_PURGE_LIMIT, MAX_PURGE_LIMIT);
+      // A store of 0.9.0 or earlier lacks it; it still runs everything else.
+      if (!store.challenges.purge) throw new NotConfiguredError("store.challenges.purge");
+      const before = addSeconds(clock.now(), -PURGE_GRACE_SECONDS);
+      return store.challenges.purge({ before, limit });
     },
   };
 }

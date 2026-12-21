@@ -42,4 +42,8 @@ export const D1_MIGRATIONS: readonly D1Migration[] = [
     name: "0010_recovery_codes.sql",
     sql: "-- identkit D1 schema, version 10: recovery codes. It holds the same data as the PostgreSQL\n-- migration 0013. Additive: a new table only, so the previous Worker version runs on this\n-- schema.\n-- A recovery code is stored only as a keyed digest of the account id and the normalized code,\n-- never in plain text. The digest is unique, so a redemption is one indexed update. All codes of\n-- an account form one set (set_id); generating a new set deletes the earlier one. used_at is set\n-- once, when the code is redeemed. An account delete removes its codes.\n\nCREATE TABLE identkit_recovery_codes (\n  id TEXT NOT NULL PRIMARY KEY,\n  account_id TEXT NOT NULL REFERENCES identkit_accounts (id) ON DELETE CASCADE,\n  set_id TEXT NOT NULL,\n  code_digest TEXT NOT NULL UNIQUE,\n  created_at INTEGER NOT NULL,\n  used_at INTEGER\n);\n\nCREATE INDEX identkit_recovery_codes_account_idx ON identkit_recovery_codes (account_id);\n",
   },
+  {
+    name: "0011_totp_pending_purge.sql",
+    sql: "-- identkit D1 schema, version 11: an index for the purge of expired pending TOTP enrolments. It\n-- holds the same index as the PostgreSQL migration 0014. Additive: one partial index only, so\n-- the previous Worker version runs on this schema.\n\nCREATE INDEX identkit_totp_factors_pending_idx ON identkit_totp_factors (created_at)\n  WHERE activated_at IS NULL;\n",
+  },
 ];

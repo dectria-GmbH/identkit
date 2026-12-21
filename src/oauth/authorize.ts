@@ -18,10 +18,15 @@ import {
 } from "./common.js";
 import { matchRedirectUri, type RedirectUriRules } from "./redirect-uris.js";
 
-/** Context string of the sealed consent ticket. A value sealed for anything else does not open. */
+/**
+ * Context string of the sealed consent ticket, followed by a NUL and the issuer. A value sealed
+ * for anything else, or by a server with another issuer, does not open.
+ */
 const TICKET_CONTEXT = "identkit/oauth/consent/v1";
 const MAX_TICKET_LENGTH = 8192;
 const MAX_STATE_LENGTH = 1024;
+/** C0 and C1 control characters and DEL. JSON escapes most of them to six bytes. */
+const CONTROL_CHARACTER = /\p{Cc}/u;
 /** How often an approval writes the client's last use: at most twice a day. */
 const MARK_INTERVAL_SECONDS = 43_200;
 /** RFC 7636 section 4.2: 43 to 128 unreserved characters. */
@@ -182,13 +187,14 @@ export function redirectRules(internals: OAuthInternals): RedirectUriRules {
 export function createAuthorize(internals: OAuthInternals): OAuthAuthorize {
   const { ctx, settings, store, sealer } = internals;
   const rules = redirectRules(internals);
+  const ticketContext = `${TICKET_CONTEXT}\u0000${settings.issuer}`;
 
   async function openTicket(sealed: unknown): Promise<Ticket | null> {
     if (typeof sealed !== "string" || sealed.length === 0 || sealed.length > MAX_TICKET_LENGTH) {
       return null;
     }
     try {
-      return parseTicket(await sealer.open(sealed, TICKET_CONTEXT));
+      return parseTicket(await sealer.open(sealed, ticketContext));
     } catch {
       return null;
     }
@@ -288,6 +294,9 @@ export function createAuthorize(internals: OAuthInternals): OAuthAuthorize {
       if (state !== null && state.length > MAX_STATE_LENGTH) {
         return invalid("invalid_request", "state is too long.");
       }
+      if (state !== null && CONTROL_CHARACTER.test(state)) {
+        return invalid("invalid_request", "state contains a control character.");
+      }
       const resource = params.get("resource") ?? settings.resources[0] ?? "";
       if (!settings.resources.includes(resource)) {
         return invalid("invalid_target", "The resource is not served by this server.");
@@ -321,8 +330,13 @@ export function createAuthorize(internals: OAuthInternals): OAuthAuthorize {
             x: expiresAt.getTime(),
           }),
         ),
-        TICKET_CONTEXT,
+        ticketContext,
       );
+      // Many long opt-in scopes and a long redirect URI can make a ticket that `openTicket`
+      // refuses. Refuse it now, before the consent page, not after the person approved.
+      if (ticket.length > MAX_TICKET_LENGTH) {
+        return invalid("invalid_request", "The request is too large.");
+      }
       return {
         status: "consent",
         ticket,

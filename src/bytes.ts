@@ -171,15 +171,15 @@ export function importHmacKey(key: Uint8Array, hash: HashName): Promise<WebCrypt
 }
 
 /**
- * Returns a function that imports `bytes` as a key on its first call and returns that key
- * after. When the import succeeds, `bytes` is wiped, so the raw key does not stay in memory
- * next to the key object. When it fails, the next call tries again.
+ * Returns a function that imports `bytes` as a key (or a set of keys) on its first call and
+ * returns it after. When the import succeeds, `bytes` is wiped, so the raw key does not stay
+ * in memory next to the key object. When it fails, the next call tries again.
  */
-export function lazyKey(
+export function lazyKey<Key = WebCryptoKey>(
   bytes: Uint8Array,
-  importKey: (bytes: Uint8Array) => Promise<WebCryptoKey>,
-): () => Promise<WebCryptoKey> {
-  let pending: Promise<WebCryptoKey> | undefined;
+  importKey: (bytes: Uint8Array) => Promise<Key>,
+): () => Promise<Key> {
+  let pending: Promise<Key> | undefined;
   return () => {
     pending ??= importKey(bytes).then(
       (key) => {
