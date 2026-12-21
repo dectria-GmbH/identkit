@@ -1,6 +1,10 @@
 import { toAccountView, type AccountView } from "./account-view.js";
-import { emitAgentsRevoked, revokeAllAgents } from "./agents.js";
-import { emitApiTokensRevoked, revokeAllApiTokens } from "./api-tokens.js";
+import {
+  emitEndedAccess,
+  endAccountAccess,
+  firstFailure,
+  noEndedAccess,
+} from "./account-disable.js";
 import type { Context } from "./context.js";
 import { randomBytes, toBase64Url } from "./bytes.js";
 import { randomId } from "./crypto.js";
@@ -13,9 +17,8 @@ import {
   totpEnrolmentThrottleKey,
   totpThrottleKey,
 } from "./throttle-keys.js";
-import { emitOAuthGrantsEnded, endAllOAuthGrants } from "./oauth/grant-end.js";
 import { finishThenRunHook, type Revocation } from "./sessions.js";
-import type { AccountRecord, OAuthGrantRecord } from "./storage/types.js";
+import type { AccountRecord } from "./storage/types.js";
 
 export type CreateAccountResult =
   | { status: "created"; account: AccountView }
@@ -35,9 +38,10 @@ export interface Accounts {
   get(accountId: string): Promise<AccountView | null>;
   findByEmail(email: string): Promise<AccountView | null>;
   /**
-   * Disables the account, revokes all its sessions, personal API tokens and delegated agents,
-   * and ends all its OAuth grants and codes. Records `account.disabled` only if the account was
-   * not disabled yet, so a retry after an error does not record it twice.
+   * Disables the account, revokes all its sessions, personal API tokens, delegated agents and
+   * passkey enrollment tokens, and ends all its OAuth grants and codes. Records
+   * `account.disabled` only if the account was not disabled yet, so a retry after an error does
+   * not record it twice.
    */
   disable(accountId: string): Promise<void>;
   /**
@@ -142,33 +146,13 @@ export function createAccounts(
       const changed = record.status !== "disabled";
       const event = { type: "account.disabled", accountId } as const;
       await store.accounts.setStatus(accountId, "disabled");
-      // API tokens first, but sessions and the hook do not depend on them: a store error there
-      // (for example a schema without the token table) must not leave the account's sessions
-      // live. That error goes up at the end; `verify` refuses tokens of a disabled account anyway.
-      let tokenIds: string[] = [];
-      let tokenFailure: { error: unknown } | null = null;
-      try {
-        tokenIds = await revokeAllApiTokens(ctx, accountId, "account_disabled");
-      } catch (error) {
-        tokenFailure = { error };
-      }
-      // OAuth grants next, with the same rule: a store error goes up at the end, and
-      // `validateAccessToken` and a refresh refuse a disabled account anyway.
-      let grants: OAuthGrantRecord[] = [];
-      let grantFailure: { error: unknown } | null = null;
-      try {
-        grants = await endAllOAuthGrants(ctx, accountId);
-      } catch (error) {
-        grantFailure = { error };
-      }
-      // Agents next, with the same rule: `agents.validate` refuses a disabled account anyway.
-      let agentIds: string[] = [];
-      let agentFailure: { error: unknown } | null = null;
-      try {
-        agentIds = await revokeAllAgents(ctx, accountId, "account_disabled");
-      } catch (error) {
-        agentFailure = { error };
-      }
+      // API tokens, OAuth grants, agents and passkey enrollment tokens next. Sessions and the hook
+      // do not depend on them: a store error there (for example a schema without the token
+      // table) must not leave the account's sessions live. That error goes up at the end;
+      // `verify`, `validateAccessToken`, `agents.validate` and `startRegistration` refuse a
+      // disabled account anyway, but a re-enable must not bring any of them back.
+      const ended = noEndedAccess();
+      const failures = await endAccountAccess(ctx, accountId, ended);
       let revoked: Revocation;
       try {
         revoked = await revokeAll(accountId);
@@ -176,28 +160,21 @@ export function createAccounts(
         // A retry finds the account disabled and these tokens and grants gone, and records
         // none of them: record them now.
         if (changed) await ctx.emit(event).catch(() => undefined);
-        await emitApiTokensRevoked(ctx, accountId, tokenIds, "account_disabled").catch(
-          () => undefined,
-        );
-        await emitOAuthGrantsEnded(ctx, accountId, grants, "account_disabled").catch(
-          () => undefined,
-        );
-        await emitAgentsRevoked(ctx, accountId, agentIds, "account_disabled").catch(
-          () => undefined,
-        );
+        await emitEndedAccess(ctx, accountId, ended).catch(() => undefined);
         throw error;
       }
       // Hook last: a throwing hook must not skip the audit events, nor a throwing sink the hook.
       // Which error goes up: the hook's, then the sink's, then the token store's, then the grant
-      // store's, then the agent store's. Only a failed hook leaves something live, and a refused
-      // event is lost for good: a retry of `disable` repeats the token revocation and the end of
-      // the grants, their events and the hook, but records neither `account.disabled` (the
-      // account is disabled already) nor `session.revoked` (the sessions are revoked already). The
-      // tokens and grants stay unusable while the account is disabled, but a retry is the only
-      // call that removes them. The hook's error carries the store errors as
-      // `tokenRevocationError`, `grantRevocationError` and `agentRevocationError`; the sink's
-      // error is not changed, so after it the store errors show only on the retry. With several
-      // store errors and no other, the first in that order goes up.
+      // store's, then the agent store's, then the enrollment store's. Only a failed hook leaves
+      // something live, and a refused event is lost for good: a retry of `disable` repeats the
+      // token revocation and the end of the grants, their events and the hook, but records
+      // neither `account.disabled` (the account is disabled already) nor `session.revoked` (the
+      // sessions are revoked already). The tokens and grants stay unusable while the account is
+      // disabled, but a retry is the only call that removes them. The hook's error carries the
+      // store errors as `tokenRevocationError`, `grantRevocationError`, `agentRevocationError`
+      // and `enrollmentRevocationError`; the sink's error is not changed, so after it the store
+      // errors show only on the retry. With several store errors and no other, the first in that
+      // order goes up.
       const finished = finishThenRunHook(revoked, async () => {
         let failure: { error: unknown } | null = null;
         try {
@@ -206,23 +183,13 @@ export function createAccounts(
           failure = { error };
         }
         try {
-          await emitApiTokensRevoked(ctx, accountId, tokenIds, "account_disabled");
-        } catch (error) {
-          failure ??= { error };
-        }
-        try {
-          await emitOAuthGrantsEnded(ctx, accountId, grants, "account_disabled");
-        } catch (error) {
-          failure ??= { error };
-        }
-        try {
-          await emitAgentsRevoked(ctx, accountId, agentIds, "account_disabled");
+          await emitEndedAccess(ctx, accountId, ended);
         } catch (error) {
           failure ??= { error };
         }
         if (failure) throw failure.error;
       });
-      const storeFailure = tokenFailure ?? grantFailure ?? agentFailure;
+      const storeFailure = firstFailure(failures);
       if (!storeFailure) return finished;
       try {
         await finished;
@@ -231,9 +198,10 @@ export function createAccounts(
         throw new AllSessionsRevokedHookError(error.accountId, error.exceptSessionId, {
           cause: error.cause,
           auditError: error.auditError,
-          ...(tokenFailure ? { tokenRevocationError: tokenFailure.error } : {}),
-          ...(grantFailure ? { grantRevocationError: grantFailure.error } : {}),
-          ...(agentFailure ? { agentRevocationError: agentFailure.error } : {}),
+          ...(failures.tokens ? { tokenRevocationError: failures.tokens.error } : {}),
+          ...(failures.grants ? { grantRevocationError: failures.grants.error } : {}),
+          ...(failures.agents ? { agentRevocationError: failures.agents.error } : {}),
+          ...(failures.enrollment ? { enrollmentRevocationError: failures.enrollment.error } : {}),
         });
       }
       throw storeFailure.error;

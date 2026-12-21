@@ -10,7 +10,7 @@ import type { AuthIdentkit } from "./port.js";
 import { emailRoutes } from "./routes/email.js";
 import { oidcRoutes } from "./routes/oidc.js";
 import { passkeyRoutes } from "./routes/passkeys.js";
-import type { Route, RouteTable } from "./routes/route.js";
+import { hostRefusal, type Route, type RouteTable } from "./routes/route.js";
 import { sessionRoutes } from "./routes/session.js";
 import { stepUpRoutes } from "./routes/step-up.js";
 
@@ -81,11 +81,13 @@ async function dispatch(
   if (entry === undefined) return failure("not_found");
   if (request.method !== entry.route.method) return failure("method_not_allowed");
 
-  if (request.method !== "GET" && options.rateLimit) {
-    const refusal = await options.rateLimit({ request, route: entry.name });
+  const ctx = { request, identkit, options };
+  // A GET route that has an effect (the OIDC callback) asks the host's limit itself.
+  if (request.method !== "GET") {
+    const refusal = await hostRefusal(ctx, entry.name);
     if (refusal) return rateLimited(refusal.retryAfterSeconds);
   }
-  return entry.route.handle({ request, identkit, options });
+  return entry.route.handle(ctx);
 }
 
 /**

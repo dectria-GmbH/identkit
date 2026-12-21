@@ -512,6 +512,30 @@ export const SEALED: [string, string, string][] = [
   ],
 ];
 
+/**
+ * [plaintext hex, context, sealed] in the 0.10.0 form for createAesGcmSealer({ k1, old }), made
+ * with node:crypto: HKDF-SHA-256 (empty salt, info `identkit/sealed/v2\0<context>`) and
+ * AES-256-GCM with the additional data `identkit/sealed/v2\0<keyId>\0<context>`.
+ */
+export const SEALED_V2: [string, string, string][] = [
+  ["01", "ctx", "v2.k1.74fFHT0ogIiIXj2p.iA.iqVDSdl91PkZwNMpZz1S8A"],
+  [
+    "3132333435363738393031323334353637383930",
+    "identkit/totp-secret\u0000factor-1\u0000account-1",
+    "v2.k1.syltYhgrI0Sc-eMt.IK08ppC3abzlBDkUi7VRvpxh5wo._ZHE-MbDCBZ1DMs_NH2Klg",
+  ],
+  [
+    "7b22737461746520",
+    "identkit/oidc/transaction/v1",
+    "v2.k1.qYhqMGSKWxaoA2HG.wduORvrv7Xo.oDp_WKW8Ow-sv_Ol2mqL0w",
+  ],
+  [
+    "3132333435363738393031323334353637383930",
+    "identkit/totp-secret\u0000factor-1\u0000account-1",
+    "v2.old._clTgVA85J8GzrRd.owR8Hf5acnOrX9UH1QE1sVYU4AY.242I5rJksWHwaVxY7l8wgg",
+  ],
+];
+
 /** [payload, hashPayload(payload)]; "bytes:<hex>" means a Uint8Array payload. */
 export const PAYLOAD_HASHES: [string, string][] = [
   ["", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],

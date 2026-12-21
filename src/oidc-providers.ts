@@ -64,6 +64,11 @@ export interface ProviderInternals {
   extraAudiences: ReadonlySet<string>;
   /** Checks the issuer and the provider-specific claims, and derives the link key. */
   identify(claims: Record<string, unknown>): IdentifyResult;
+  /**
+   * The issuer of every link this provider signs in, or null if the kind decides it: Google has
+   * one issuer, and Microsoft's issuer is the tenant's own.
+   */
+  linkIssuer: string | null;
 }
 
 const registry = new WeakMap<OidcProvider, ProviderInternals>();
@@ -277,6 +282,7 @@ export function microsoftProvider(options: MicrosoftProviderOptions): OidcProvid
     },
     {
       clientSecret: options.clientSecret,
+      linkIssuer: null,
       tokenEndpointAuthMethod: "client_secret_post",
       algorithms: Object.freeze(["RS256"] as const),
       prompt: requirePrompt(options.prompt, "select_account"),
@@ -482,6 +488,7 @@ export function googleProvider(options: GoogleProviderOptions): OidcProvider {
     },
     {
       clientSecret: options.clientSecret,
+      linkIssuer: null,
       tokenEndpointAuthMethod: "client_secret_post",
       algorithms: Object.freeze(["RS256"] as const),
       prompt: requirePrompt(options.prompt, null),
@@ -551,6 +558,7 @@ export function oidcProvider(options: GenericOidcProviderOptions): OidcProvider 
     },
     {
       clientSecret: options.clientSecret,
+      linkIssuer: issuer,
       tokenEndpointAuthMethod: auth,
       algorithms: requireAlgorithms(options.algorithms),
       prompt: requirePrompt(options.prompt, null),
