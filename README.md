@@ -2830,7 +2830,9 @@ identkit returns tokens; your HTTP layer stores them. Recommendations:
 
 `createPostgresStore(db)` takes a Kysely instance with a PostgreSQL dialect. Apply the plain SQL
 migrations in `migrations/` first, with `migrateIdentkit(db)` or with your own migration tool.
-Use a database role for migrations that differs from the runtime role.
+Use a database role for migrations that differs from the runtime role. `migrateIdentkit` takes an
+advisory lock and runs each file in READ COMMITTED, so concurrent runs, for example from two
+instances at start, apply each file once under any default isolation level.
 
 Schema: no migration and no store query names a schema. Every table, index and query uses the
 first schema of the connection's `search_path`, so you can keep identkit in its own schema, for
@@ -3543,7 +3545,10 @@ through, so that you can refer to one.
     `enrollment.revokeAllForAccount` and `recoveryCodes.replaceSet` now run in READ COMMITTED.
     Under a `REPEATABLE READ` default, two concurrent calls for one account on an earlier release
     could leave a second open enrollment token, an open token after a revocation, or a second set
-    of recovery codes.
+    of recovery codes. `migrateIdentkit` now runs each file in READ COMMITTED: under a
+    `REPEATABLE READ` default, a run that waited for a concurrent run failed with an error such as
+    "relation already exists". On an empty database, a run also no longer fails when a concurrent
+    run creates the table `identkit_migrations` at the same moment.
 
 ### React hooks
 
