@@ -360,6 +360,7 @@ describe.skipIf(!url)("postgresql", () => {
       "0011_validate_otp_purpose.sql",
       "0012_otp_client.sql",
       "0013_recovery_codes.sql",
+      "0014_totp_pending_purge.sql",
     ]);
     expect(await migrateIdentkit(db)).toEqual([]);
     store = createPostgresStore(db);
@@ -407,6 +408,7 @@ describe.skipIf(!url)("postgresql", () => {
       expect(await migrateIdentkit(upgradeDb)).toEqual([
         "0012_otp_client.sql",
         "0013_recovery_codes.sql",
+        "0014_totp_pending_purge.sql",
       ]);
       const upgraded = createPostgresStore(upgradeDb);
       expect(await upgraded.otp.findById("old-flow")).toMatchObject({

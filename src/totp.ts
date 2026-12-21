@@ -6,8 +6,15 @@ import { addSeconds } from "./clock.js";
 import type { Context } from "./context.js";
 import { randomId } from "./crypto.js";
 import { assertMethodAllowed } from "./email-otp.js";
-import { MethodNotAllowedError, NotConfiguredError, SessionsNotRevokedError } from "./errors.js";
+import {
+  InvalidArgumentError,
+  MethodNotAllowedError,
+  NotConfiguredError,
+  SessionsNotRevokedError,
+  TotpResealConflictError,
+} from "./errors.js";
 import { runAll } from "./first-error.js";
+import { isRecord } from "./records.js";
 import type { SecondFactorHooks } from "./recovery-codes.js";
 import type { SecretSealer } from "./sealer.js";
 import { enrolledSecondFactors, factorChangeStepUp, hasFreshStepUp } from "./second-factor.js";
@@ -21,6 +28,7 @@ import {
 } from "./sessions.js";
 import type { OAuthGrantRecord, SessionRecord, TotpFactorRecord } from "./storage/types.js";
 import { totpEnrolmentThrottleKey, totpThrottleKey } from "./throttle-keys.js";
+import { boundedLimit } from "./token-parts.js";
 import {
   base32Encode,
   generateTotpSecret,
@@ -95,7 +103,8 @@ export interface Totp {
   get(accountId: string): Promise<TotpFactorInfo | null>;
   /**
    * Removes the TOTP factor of the session's account. Needs a fresh step-up with the
-   * strongest factor of the account (passkey, else TOTP). Revokes all other sessions. If the
+   * strongest factor of the account (passkey, else TOTP). Revokes all other sessions, also
+   * when it answers `not_found`, so a retry after an error completes the revocation. If the
    * store fails on that revocation twice, the factor stays removed and it throws
    * `SessionsNotRevokedError`, which names the `sessions.revokeAll` call that finishes it.
    */
@@ -114,9 +123,19 @@ export interface Totp {
   revoke(accountId: string): Promise<boolean>;
   /**
    * Administrative: seals the account's TOTP secret again with the sealer's active key, for
-   * key rotation. Returns false if the account has no active factor.
+   * key rotation. Returns false if the account has no active factor. If the stored secret
+   * changes between its read and its write (a concurrent reseal, or a removal and a new
+   * enrolment), it reads it again. If that happens on every attempt, it throws
+   * `TotpResealConflictError` (code `totp_reseal_conflict`); call it again.
    */
   reseal(accountId: string): Promise<boolean>;
+  /**
+   * Administrative. Deletes pending enrolments that expired more than five minutes ago, at most
+   * `limit` (default 1000, at most 10000), and returns how many. An active factor and an
+   * enrolment that can still be confirmed stay. Call it on a schedule, and in a key rotation.
+   * Throws `NotConfiguredError("store.totp.purgePending")` for a store without it.
+   */
+  purge(options?: { limit?: number }): Promise<number>;
 }
 
 /** Shared code check for second factor, step-up and approval. */
@@ -142,6 +161,16 @@ export const sealContext = (factorId: string, accountId: string) =>
   `identkit/totp-secret\u0000${factorId}\u0000${accountId}`;
 
 const FACTOR_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+const DEFAULT_PURGE_LIMIT = 1000;
+const MAX_PURGE_LIMIT = 10_000;
+/**
+ * `totp.purge` keeps a pending enrolment this long after it expired, so an instance whose clock
+ * lags the purging instance a little still answers `expired` before the row goes.
+ */
+const PURGE_GRACE_SECONDS = 300;
+/** Reads of the stored secret per `reseal` call before it gives up on a changing value. */
+const RESEAL_ATTEMPTS = 3;
 
 function codeShapeMatches(code: unknown, digits: TotpDigits): code is string {
   return typeof code === "string" && code.length === digits && /^[0-9]+$/.test(code);
@@ -665,20 +694,21 @@ export function createTotp(
       if (!(await hasFreshStepUp(ctx, record, factorChangeStepUp(enrolled)))) {
         return { status: "denied", reason: "step_up_required" };
       }
-      // A retry after a failed cleanup finds no factor: it still runs the cleanup, but only
-      // for a session that passed the step-up check.
-      if (!factor) {
-        await factorHooks.removed(record.accountId);
-        return { status: "denied", reason: "not_found" };
-      }
-      if (!(await store.totp.delete(factor.id, record.accountId))) {
-        await factorHooks.removed(record.accountId);
-        return { status: "denied", reason: "not_found" };
-      }
-      // Revoke first: if the audit sink fails afterwards, no other session survives. One
-      // retry of a store error: a retried `remove` would answer `not_found` and not reach the
-      // revocation. A sink error on the revoked sessions' events is not retried; it goes up
-      // after the hook, through `finishThenRunHook`.
+      const removed = factor !== null && (await store.totp.delete(factor.id, record.accountId));
+      const removedEvent =
+        factor && removed
+          ? ({
+              type: "totp.removed",
+              accountId: record.accountId,
+              sessionId: record.id,
+              factorId: factor.id,
+            } as const)
+          : null;
+      // Always, also when the factor is gone: a retry after a failed revocation must still end
+      // the other sessions and the recovery code cleanup, but only for a session that passed
+      // the step-up check. Revoke first: if the audit sink fails afterwards, no other session
+      // survives. One retry of a store error. A sink error on the revoked sessions' events is
+      // not retried; it goes up after the hook, through `finishThenRunHook`.
       const revokeOthers = async () =>
         internals.revokeAllDeferringHook(record.accountId, {
           exceptSessionId: record.id,
@@ -688,17 +718,9 @@ export function createTotp(
       try {
         revoked = await revokeOthers().catch(revokeOthers);
       } catch (error) {
-        // A retried `remove` finds no factor: it cannot record the removal any more, nor reach
-        // the revocation or the recovery code cleanup. The error names the call that finishes
-        // the revocation.
-        await ctx
-          .emit({
-            type: "totp.removed",
-            accountId: record.accountId,
-            sessionId: record.id,
-            factorId: factor.id,
-          })
-          .catch(() => undefined);
+        // A retried `remove` finds no factor and cannot record the removal any more. The error
+        // names the call that finishes the revocation.
+        if (removedEvent) await ctx.emit(removedEvent).catch(() => undefined);
         // A failed cleanup is not swallowed: the cause then holds both errors.
         const cleanupFailure = await factorHooks.removed(record.accountId).then(
           () => null,
@@ -713,22 +735,18 @@ export function createTotp(
             : error,
         });
       }
-      // Hook last, also when the audit sink throws: a retried `remove` answers `not_found` and
-      // does not reach it. A throwing hook surfaces as `AllSessionsRevokedHookError`, which
-      // names how to re-run it. The recovery code cleanup runs also when the sink throws.
+      // Hook last: a throwing hook must not skip the audit event, nor a throwing sink the hook.
+      // A throwing hook surfaces as `AllSessionsRevokedHookError`, which names how to re-run
+      // it. The recovery code cleanup runs also on a retry, and also when the sink throws.
       await finishThenRunHook(revoked, () =>
         runAll(
-          () =>
-            ctx.emit({
-              type: "totp.removed",
-              accountId: record.accountId,
-              sessionId: record.id,
-              factorId: factor.id,
-            }),
+          async () => {
+            if (removedEvent) await ctx.emit(removedEvent);
+          },
           () => factorHooks.removedStep(record.accountId),
         ),
       );
-      return { status: "removed" };
+      return removed ? { status: "removed" } : { status: "denied", reason: "not_found" };
     },
 
     async revoke(accountId) {
@@ -795,21 +813,38 @@ export function createTotp(
 
     async reseal(accountId) {
       const sealer = engine.requireSealer();
-      const factor = await store.totp.findActive(accountId);
-      if (!factor) return false;
-      const context = sealContext(factor.id, factor.accountId);
-      const secret = await sealer.open(factor.sealedSecret, context);
-      let resealed: string;
-      try {
-        resealed = await sealer.seal(secret, context);
-      } finally {
-        secret.fill(0);
+      // A lost compare-and-set reads again, so false means only "no active factor".
+      for (let attempt = 0; attempt < RESEAL_ATTEMPTS; attempt += 1) {
+        const factor = await store.totp.findActive(accountId);
+        if (!factor) return false;
+        const context = sealContext(factor.id, factor.accountId);
+        const secret = await sealer.open(factor.sealedSecret, context);
+        let resealed: string;
+        try {
+          resealed = await sealer.seal(secret, context);
+        } finally {
+          secret.fill(0);
+        }
+        if (await store.totp.replaceSealedSecret(factor.id, factor.sealedSecret, resealed)) {
+          await ctx.emit({ type: "totp.resealed", accountId, factorId: factor.id });
+          return true;
+        }
       }
-      if (!(await store.totp.replaceSealedSecret(factor.id, factor.sealedSecret, resealed))) {
-        return false;
+      throw new TotpResealConflictError(accountId);
+    },
+
+    async purge(options) {
+      if (options !== undefined && !isRecord(options)) {
+        throw new InvalidArgumentError("purge options must be an object");
       }
-      await ctx.emit({ type: "totp.resealed", accountId, factorId: factor.id });
-      return true;
+      const limit = boundedLimit(options?.limit, DEFAULT_PURGE_LIMIT, MAX_PURGE_LIMIT);
+      // A store of 0.9.0 or earlier lacks it; it still runs everything else.
+      if (!store.totp.purgePending) throw new NotConfiguredError("store.totp.purgePending");
+      const createdBefore = addSeconds(
+        clock.now(),
+        -(config.totp.enrolmentTtlSeconds + PURGE_GRACE_SECONDS),
+      );
+      return store.totp.purgePending({ createdBefore, limit });
     },
   };
 }

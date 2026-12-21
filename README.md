@@ -134,7 +134,8 @@ const session = await identkit.sessions.validate(tokenFromCookie);
   `purge({ limit? })`.
 - `totp`: `startEnrolment(sessionToken)`, `confirmEnrolment(sessionToken, { factorId, code })`,
   `verifySecondFactor(pendingToken, { code })`, `get(accountId)`, `remove(sessionToken)`,
-  `revoke(accountId)` (also deletes pending enrolments), `reseal(accountId)`.
+  `revoke(accountId)` (also deletes pending enrolments), `reseal(accountId)`,
+  `purge({ limit? })`.
 - `recoveryCodes`: `generate(sessionToken)`, `remaining(sessionToken)`, `redeem(grant, { code })`,
   `status(accountId)`, `revoke(accountId)`. Only with the option `recoveryCodes`; see "Recovery
   codes" under "How the rules work".
@@ -180,8 +181,8 @@ const session = await identkit.sessions.validate(tokenFromCookie);
 Administrative calls take bare ids and trust their caller. Expose them only to privileged code, or
 check ownership yourself before you pass client input: all of `accounts`, `passkeys.list`,
 `passkeys.revoke`, `passkeys.issueEnrollmentToken`, `passkeys.revokeEnrollmentTokens`,
-`passkeys.purge`, `totp.get`, `totp.revoke`, `totp.reseal`, `recoveryCodes.status`,
-`recoveryCodes.revoke`, `sessions.revokeById`, `sessions.revokeAll`,
+`passkeys.purge`, `totp.get`, `totp.revoke`, `totp.reseal`, `totp.purge`,
+`recoveryCodes.status`, `recoveryCodes.revoke`, `sessions.revokeById`, `sessions.revokeAll`,
 `identityVerification.start`, `identityVerification.refresh`, `identityVerification.get`,
 `oidc.importLink`, `oidc.listLinks`, `oidc.removeLink`, every `apiTokens` call except `verify`, and
 `oauth.listGrants`, `oauth.revokeGrant`, `oauth.revokeAll`, `oauth.getClient`, `oauth.deleteClient`,
@@ -355,11 +356,11 @@ confirmed by a standard or an owner decision; choose your own from your risk ana
 | `totp.lockout.maxConsecutiveFailures`     | 100                                 | 1 to 100, at least `maxFailures`                                              | Failures since the last success, across windows. Upper bound taken from NIST SP 800-63B-4 (at most 100 consecutive failed attempts per authenticator). Value: assumption. |
 | `totp.lockout.windowSeconds`              | 900                                 | 60 to 86400                                                                   | Assumption                                                                                                                                                                |
 | `totp.lockout.lockSeconds`                | 900                                 | 60 to 86400                                                                   | Assumption                                                                                                                                                                |
-| `totp.lockout.maxLockSeconds`             | 86400                               | 60 to 30 days, at least `lockSeconds`                                         | Assumption                                                                                                                                                                |
+| `totp.lockout.maxLockSeconds`             | 86400                               | 60 to 86400 (1 day), at least `lockSeconds`                                   | Bound: owner decision, because anyone with the first factor can trigger the lock. Value: assumption.                                                                      |
 | `recoveryCodes.count`                     | 10                                  | 1 to 20                                                                       | Codes per set. Assumption.                                                                                                                                                |
 | `recoveryCodes.length`                    | 24                                  | 23 to 32 Crockford base32 characters (5 bits each)                            | Lower bound: 115 bits. OWASP ASVS 5.0.0 6.5.2 allows a standard hash for a lookup secret of 112 bits or more. Value: assumption (6 groups of 4).                          |
 | `recoveryCodes.enrollmentTtlSeconds`      | 600                                 | 60 to 3600                                                                    | Lifetime of the enrollment token that a code yields. Assumption.                                                                                                          |
-| `recoveryCodes.lockout.*`                 | as `totp.lockout`                   | as `totp.lockout`                                                             | Failed codes per account. Assumption.                                                                                                                                     |
+| `recoveryCodes.lockout.*`                 | as `totp.lockout`                   | as `totp.lockout`, but `maxLockSeconds` up to 30 days                         | Failed codes per account. Assumption.                                                                                                                                     |
 | `oidc.transactionTtlSeconds`              | 600                                 | 60 to 1800                                                                    | Time between `begin` and `finish`. Assumption.                                                                                                                            |
 | `oidc.clockSkewSeconds`                   | 60                                  | 0 to 300                                                                      | Tolerance for `exp`, `nbf` and `iat`. Assumption.                                                                                                                         |
 | `oidc.jwksCacheSeconds`                   | 3600                                | 60 to 86400                                                                   | How long provider keys are used before a new fetch. Assumption.                                                                                                           |
@@ -761,7 +762,10 @@ TOTP:
   first factor (a pending session) or a session can trigger the lock: a denial of service traded
   for brute-force protection. As for e-mail codes, every success (a second factor, a step-up or a
   code approval by the owner) gives a guesser `maxConsecutiveFailures` new attempts, and a
-  persistent guesser keeps TOTP locked; `accounts.unlock(accountId)` lifts the lock.
+  persistent guesser keeps TOTP locked; `accounts.unlock(accountId)` lifts the lock. One lock
+  covers sign-in, step-up and code approvals alike and lasts up to
+  `totp.lockout.maxLockSeconds`, at most one day. A passkey and a recovery code still
+  work while TOTP is locked. See "Operator duties".
 - Adding or removing a second factor needs a fresh step-up with the strongest factor the
   account has: passkey, else TOTP; with no factor, any fresh step-up. So a first passkey on an
   account with only TOTP needs a TOTP step-up. Removing a passkey still needs a passkey step-up.
@@ -772,9 +776,10 @@ TOTP:
   of them for `revoke`). If that revocation fails, enrolment removes the factor again and ends
   every session; `revoke` ends all sessions also when it finds no factor, so a retry after an
   error completes it. Removal retries once. If the retry fails too, the factor stays removed and
-  `remove` throws `SessionsNotRevokedError`: a retried `remove` answers `not_found` (within the
-  step-up window; after it, `step_up_required`), so finish
-  with `sessions.revokeAll(error.accountId, error.revokeAllOptions)`, which also runs the hook.
+  `remove` throws `SessionsNotRevokedError`. A retried `remove` within the step-up window
+  answers `not_found` and still revokes the other sessions, as `passkeys.remove` does; after the
+  window it answers `step_up_required`, so finish with
+  `sessions.revokeAll(error.accountId, error.revokeAllOptions)`, which also runs the hook.
   With recovery codes on, the cleanup of the codes still runs. If it fails too, the `cause` of
   `SessionsNotRevokedError` is an `AggregateError` of the revocation error and the cleanup error,
   in this order; otherwise the cause is the revocation error. This cause aggregates any failure of
@@ -886,10 +891,22 @@ Secret storage and rotation:
   `v1.<keyId>.<iv>.<ciphertext>.<tag>`; key id and context are authenticated. A wrong key, a
   changed value or another context rejects with `SealedSecretError`, which carries no data. A
   TOTP check that cannot open the secret fails closed and throws.
-- Rotation: add the new key and make it active, keeping the old one. Call `totp.reseal(accountId)`
-  for every account with a TOTP factor; it opens with the old key and seals with the active one
-  (compare-and-set). When no stored value starts with `v1.<oldKeyId>.`, drop the old key.
-  identkit does not run this job for you.
+- Rotation, in this order (identkit does not run this job for you):
+  1. Add the new key and make it active, keeping the old one, on every instance. Count the
+     waits of step 2 from when the last instance runs with the new active key: until then, an
+     instance can still seal with the old key.
+  2. Wait `totp.enrolmentTtlSeconds` plus five minutes. Every enrolment started under the old
+     key is then confirmed or expired, so no pending factor sealed with it can still become
+     active. The browser holds sealed values too: if OpenID Connect is on, also wait at least
+     `oidc.transactionTtlSeconds`; if the OAuth server is on, also wait at least
+     `oauth.consentSeconds`. A flow that began under the old key then has ended.
+  3. Call `totp.reseal(accountId)` for every account with a TOTP factor; it opens with the old
+     key and seals with the active one (compare-and-set). It returns false only if the account
+     has no active factor. If the secret changes during each of its attempts, it throws
+     `TotpResealConflictError` (code `totp_reseal_conflict`); call it again.
+  4. Call `totp.purge()` until it returns 0. It deletes the expired pending factors, the only
+     rows that `reseal` does not reach.
+  5. When no stored value starts with `v1.<oldKeyId>.`, drop the old key.
 - The plaintext secret leaves identkit only in the result of `startEnrolment`. It is not in
   any later result, error, audit event or log (identkit writes no logs); a test scans every
   emitted event, error and console call. identkit wipes its own buffer copies after use;
@@ -2765,9 +2782,9 @@ schema with `public` second on the path and finds every table in that schema and
 `public`.
 
 identkit does not delete expired rows, except through its purge calls (see "Operator duties").
-`passkeys.purge` deletes expired challenges. Remove expired sessions, pending credentials older
-than the challenge lifetime, and pending TOTP factors (`activated_at` null) older than
-`totp.enrolmentTtlSeconds`, with a scheduled job if you need to.
+`passkeys.purge` deletes expired challenges, and `totp.purge` deletes pending TOTP factors
+(`activated_at` null) that expired more than five minutes ago. Remove expired sessions, and
+pending credentials older than the challenge lifetime, with a scheduled job if you need to.
 
 Migration `0002_totp.sql` adds the TOTP factor table and widens two check constraints (step-up
 method `totp`, challenge purpose `approval_code`). It does not change `0001_initial.sql`.
@@ -2920,6 +2937,16 @@ supersedes across clients and uses the old cooldown and lockout keys; rely on th
 every instance runs this release. The sign-in lockout keys of earlier releases
 (`otp:sign_in:<address>`) are no longer read: a lock that runs at the upgrade ends early, and
 `emailSignIn.purge` deletes those rows.
+
+Migration `0014_totp_pending_purge.sql` (D1: `0011_totp_pending_purge.sql`) adds a partial index
+on `created_at` of the pending rows of `identkit_totp_factors`, for `totp.purge`. It changes
+nothing else, so the previous release runs on the new schema; `totp.purge` also works before it,
+with a scan of the table.
+
+A custom store needs the method `totp.purgePending({ createdBefore, limit })` for `totp.purge`.
+It is optional in the type; `totp.purge` throws `NotConfiguredError("store.totp.purgePending")`
+without it, and every other call runs. It deletes only pending factors and keeps one that a
+concurrent `activate` activated.
 
 Migration `0013_recovery_codes.sql` (D1: `0010_recovery_codes.sql`) adds the table
 `identkit_recovery_codes`, with a foreign key to the account that deletes the codes with it. It
@@ -3091,6 +3118,8 @@ identkit leaves these to the consumer:
   It never deletes a live challenge while the clocks of your instances differ by less than five
   minutes. Run it from one instance: two runs over the same rows wait on each other and can
   deadlock on PostgreSQL.
+  Call `totp.purge()` on a schedule, if you use TOTP; it deletes pending enrolments that
+  expired more than five minutes ago.
   Each `passkeys.startSignIn` and each `emailSignIn.requestCode` or `requestLink` writes rows
   without authentication (a challenge; a flow, a send gate per address and client, and a mail, in
   both recipient modes), so without these scheduled purges the tables grow with every call. Limit
@@ -3117,6 +3146,15 @@ identkit leaves these to the consumer:
     AND (locked_until IS NULL OR locked_until < now() - interval '30 days');
   ```
 
+- TOTP lock: the failure count is per account and shared by sign-in, step-up and code
+  approvals, so anyone with the first factor (for example access to the owner's mailbox) can
+  lock TOTP for the account. Alert on `totp.locked`. Give owners a support path that checks who
+  they are and then calls `accounts.unlock(accountId)`, and offer a passkey or recovery codes as
+  a second way in. Recovery codes have their own lock, which the same person can trigger; a
+  passkey has none. Choose `totp.lockout.maxLockSeconds` from how fast that path answers: it
+  bounds how long one lock keeps the owner out, and identkit refuses more than one day. A shorter
+  value also lets a persistent guesser try more often after `maxConsecutiveFailures`, one attempt
+  per lock end.
 - Restrict `accounts.unlock` and `accounts.unlockAddress` to an operator role, like every other
   administrative call.
 - Recovery codes: alert on `recovery_code.redeemed` and `recovery_code.locked`. After an
@@ -3309,6 +3347,39 @@ removed them with their own job. No migration: the index on `expires_at` exists 
    40001 or 40P01) instead of throwing. It answers null if a concurrent call deleted the row, else
    it returns the row. After a second such failure it answers null; the challenge stays, and a
    later call can consume it until it expires.
+
+0.10.0 changes TOTP upkeep, the TOTP lock and the rate limit of the OIDC callback:
+
+1. `totp.remove` revokes the other sessions of the account also when it answers `not_found`, as
+   `passkeys.remove` does. A retry after `SessionsNotRevokedError` now completes the revocation.
+   A call on an account without a TOTP factor (after a fresh step-up) now also ends its other
+   sessions.
+2. New `totp.purge({ limit? })` deletes pending enrolments that expired more than five minutes
+   ago (default 1000 per call, at most 10000). Call it on a schedule; a job of your own on
+   `identkit_totp_factors` can stay or go. `Totp` gains the method `purge`: a type that
+   implements `Totp` by hand needs it.
+3. Store contract: the optional method `totp.purgePending({ createdBefore, limit })`. A custom
+   store of 0.9.0 still compiles and runs; only `totp.purge` throws
+   `NotConfiguredError("store.totp.purgePending")` until the store has it. The built-in stores
+   implement it.
+4. Migrations: PostgreSQL `0014_totp_pending_purge.sql`, D1 `0011_totp_pending_purge.sql`. One
+   partial index, additive; apply it before or after the deploy.
+5. `totp.reseal` reads the factor again after a lost compare-and-set, up to three times, and
+   returns false only if the account has no active factor. Before, it returned false also for a
+   lost compare-and-set. If every attempt loses, it throws the new `TotpResealConflictError`
+   (code `totp_reseal_conflict`, exported from `identkit`). Key rotation has a new order of
+   steps: see "Secret storage and rotation".
+6. `identkit/web`: the handler now calls your `rateLimit` also for `GET /oidc/callback`, with
+   the route `oidcCallback`, before the code exchange with the provider. A refusal there
+   redirects (303) to `errorUrl?error=oidc_failed` and clears the transaction cookie; a
+   `rateLimit` that throws there goes to `onError` and redirects the same way. A
+   `rateLimit` that limits every route it sees now also limits this callback; add
+   `oidcCallback` to a list of limited routes.
+7. Breaking: `totp.lockout.maxLockSeconds` accepts at most 86400 (1 day, exported as
+   `MAX_TOTP_LOCK_SECONDS`), down from 30 days. Anyone with the first factor can trigger the TOTP
+   lock, so it must not keep the owner out longer. A config above 86400 now fails at
+   `createIdentkit` with a `ZodError` on `totp.lockout.maxLockSeconds`; lower it before the
+   upgrade. The e-mail code and recovery code locks keep their bound of 30 days.
 
 ## Upgrade to 0.9.0
 

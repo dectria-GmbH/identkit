@@ -199,4 +199,12 @@ describe("migrations", () => {
     expect(statements[0]).toMatch(/REFERENCES identkit_accounts \(id\) ON DELETE CASCADE/);
     expect(text).not.toMatch(/\b(DROP|RENAME|ALTER)\b/i);
   });
+
+  it("adds the pending TOTP purge index only", () => {
+    const text = readFileSync(join(MIGRATIONS_DIR, "0014_totp_pending_purge.sql"), "utf8");
+    expect(splitStatements(text)).toEqual([
+      "CREATE INDEX identkit_totp_factors_pending_idx ON identkit_totp_factors (created_at)\n" +
+        "  WHERE activated_at IS NULL",
+    ]);
+  });
 });

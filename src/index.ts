@@ -6,6 +6,7 @@ export {
   MAX_CODE_TTL_SECONDS,
   MAX_ADDRESS_FAILURES,
   MAX_TOTP_DRIFT_STEPS,
+  MAX_TOTP_LOCK_SECONDS,
   type IdentkitConfig,
   type SignInPolicy,
   type SignInMethod,
@@ -87,6 +88,7 @@ export {
   OperationRolledBackError,
   PasskeyCleanupError,
   SessionsNotRevokedError,
+  TotpResealConflictError,
 } from "./errors.js";
 export { NodeCryptoUnavailableError } from "./node-crypto.js";
 export {

@@ -1350,6 +1350,29 @@ export function createPostgresStore(db: Kysely<IdentkitDatabase>): IdentkitStore
           .executeTakeFirst();
         return row !== undefined;
       },
+      async purgePending({ createdBefore, limit }) {
+        // Bounded: the ids first, then one DELETE that checks the rule again. READ COMMITTED
+        // whatever the database default, so a factor that a concurrent activation reached first
+        // is skipped and stays.
+        const result = await db
+          .transaction()
+          .setIsolationLevel("read committed")
+          .execute((trx) =>
+            trx
+              .deleteFrom("identkit_totp_factors")
+              .where("id", "in", (eb) =>
+                eb
+                  .selectFrom("identkit_totp_factors")
+                  .select("id")
+                  .where("activated_at", "is", null)
+                  .where("created_at", "<", createdBefore)
+                  .limit(limit),
+              )
+              .where("activated_at", "is", null)
+              .executeTakeFirst(),
+          );
+        return Number(result.numDeletedRows);
+      },
     },
 
     enrollment: {

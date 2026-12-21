@@ -1385,6 +1385,22 @@ export function createD1Store(db: D1DatabaseLike, options: D1StoreOptions = {}):
         );
         return row !== null;
       },
+      async purgePending({ createdBefore, limit }) {
+        // Bounded: one DELETE of at most `limit` ids that match the rule; the outer condition
+        // keeps a factor that an activation reached first.
+        const rows = await all(
+          `DELETE FROM identkit_totp_factors
+           WHERE id IN (
+             SELECT id FROM identkit_totp_factors
+             WHERE activated_at IS NULL AND created_at < ?1 LIMIT ?2
+           )
+             AND activated_at IS NULL
+           RETURNING id`,
+          ms(createdBefore),
+          limit,
+        );
+        return rows.length;
+      },
     },
 
     enrollment: {
