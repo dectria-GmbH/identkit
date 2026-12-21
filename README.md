@@ -2026,9 +2026,14 @@ connected clients working:
   system's own tokens: its signature and expiry. They return
   `{ grantId, audience, expiresAt, scopes? }` or `{ grantId, generation, expiresAt }`, or null to
   refuse. identkit calls them only for a token of at most 4096 characters that starts with none
-  of its prefixes (the OAuth prefixes and `apiTokens.prefix`, so a verifier never sees an API
-  token), and only before `legacy.until`; set `until` to the latest legacy refresh expiry, so the
-  path ends by itself.
+  of its prefixes (the OAuth prefixes, `apiTokens.prefix`, `devices.prefix` and `agents.prefix`)
+  and is not shaped like an interactive session token (exactly 43 base64url characters, the one
+  identkit credential without a prefix), and only before `legacy.until`; set `until` to the
+  latest legacy refresh expiry, so the path ends by itself. So a verifier never sees an API
+  token, a device session token, an agent token or a session token. A legacy token of exactly
+  that shape is refused too, and its client must authorize again. If your earlier system issued
+  tokens of that shape, set `legacy.acceptSessionShapedTokens: true`; a live interactive session
+  token then reaches your verifier code.
   Then identkit checks the rest as for its own tokens: the grant exists, was imported (a legacy
   token never reaches a grant that identkit created), is live, the account is active, the
   audience is the grant's `resource` (and the one asked for), and at refresh the client is the
@@ -3521,6 +3526,16 @@ Google sign-in binds only an address that Google hosts:
 
 3. `OidcRefusal` and `ProviderIdentity["address"]` gain `unhosted_address`. An exhaustive
    `switch` over them needs the new case.
+
+0.10.0 narrows which tokens reach the OAuth `legacy` verifiers (see "Import and legacy
+tokens"). No change if you set no `oauth.legacy`.
+
+1. A verifier no longer gets a token that starts with `devices.prefix` or `agents.prefix`, or
+   one of exactly 43 base64url characters (the shape of an interactive session token). Before,
+   it got them, and also live device, agent and session tokens.
+2. If your earlier system issued tokens of exactly that shape, they now fail and their clients
+   must authorize again. To keep them working, set `oauth.legacy.acceptSessionShapedTokens` to
+   `true`.
 
 ## Upgrade to 0.9.0
 

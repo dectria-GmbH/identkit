@@ -22,6 +22,8 @@ function build(options: {
   sealer?: boolean;
   store?: ReturnType<typeof createMemoryStore>;
   apiTokens?: { prefix: string; allowedScopes: string[] };
+  devices?: { prefix: string };
+  agents?: { prefix: string; allowedScopes: string[] };
 }) {
   return createIdentkit({
     config: testConfig,
@@ -36,6 +38,8 @@ function build(options: {
     // Untyped on purpose: the tests pass invalid options.
     ...(options.oauth === undefined ? {} : { oauth: options.oauth as OAuthOptions }),
     ...(options.apiTokens ? { apiTokens: options.apiTokens } : {}),
+    ...(options.devices ? { devices: options.devices } : {}),
+    ...(options.agents ? { agents: options.agents } : {}),
   });
 }
 
@@ -135,6 +139,29 @@ describe("oauth options", () => {
     ).toThrow(InvalidArgumentError);
     expect(() =>
       build({ oauth: baseOAuthOptions, apiTokens: { prefix: "pat_", allowedScopes: ["read"] } }),
+    ).not.toThrow();
+  });
+
+  it("refuses an OAuth prefix that overlaps the device or agent prefix, both ways", () => {
+    const agents = { allowedScopes: ["read"] };
+    expect(() => build({ oauth: baseOAuthOptions, devices: { prefix: "ikat_x" } })).toThrow(
+      /devices: prefix must not overlap/,
+    );
+    expect(() => build({ oauth: baseOAuthOptions, devices: { prefix: "ik" } })).toThrow(
+      InvalidArgumentError,
+    );
+    expect(() =>
+      build({ oauth: baseOAuthOptions, agents: { ...agents, prefix: "ikrt_" } }),
+    ).toThrow(/agents: prefix must not overlap/);
+    expect(() => build({ oauth: baseOAuthOptions, agents: { ...agents, prefix: "i" } })).toThrow(
+      InvalidArgumentError,
+    );
+    expect(() =>
+      build({
+        oauth: baseOAuthOptions,
+        devices: { prefix: "dev_" },
+        agents: { ...agents, prefix: "agt_" },
+      }),
     ).not.toThrow();
   });
 

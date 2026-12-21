@@ -16,12 +16,7 @@ import {
   type OAuthMetadata,
   type WwwAuthenticateInput,
 } from "./metadata.js";
-import {
-  parseOAuthOptions,
-  prefixesOverlap,
-  type OAuthClientView,
-  type OAuthOptions,
-} from "./options.js";
+import { parseOAuthOptions, type OAuthClientView, type OAuthOptions } from "./options.js";
 import {
   createImport,
   type ImportOAuthClientInput,
@@ -249,30 +244,25 @@ export function unconfiguredOAuth(): OAuth {
 }
 
 /**
- * Checks the `oauth` option, the sealer and the store, and that no OAuth prefix overlaps the
- * API token prefix. Throws before any call is made.
+ * Checks the `oauth` option, the sealer and the store. `foreignPrefixes` are the prefixes of the
+ * other credentials of identkit: a legacy verifier never sees a token that starts with one.
+ * Throws before any call is made.
  */
 export function createOAuth(
   ctx: Context,
   options: OAuthOptions,
-  apiTokenPrefix: string | null,
+  foreignPrefixes: readonly string[],
 ): OAuth {
   const settings = parseOAuthOptions(options);
   if (!ctx.sealer) throw new NotConfiguredError("sealer");
   const store = ctx.store.oauth;
   if (!store) throw new NotConfiguredError("store.oauth");
-  if (
-    apiTokenPrefix !== null &&
-    Object.values(settings.prefixes).some((p) => prefixesOverlap([p, apiTokenPrefix]))
-  ) {
-    throw new InvalidArgumentError("oauth: prefixes must not overlap apiTokens.prefix");
-  }
   const internals: OAuthInternals = {
     ctx,
     settings,
     store,
     sealer: ctx.sealer,
-    apiTokenPrefix,
+    foreignPrefixes,
   };
 
   return {
