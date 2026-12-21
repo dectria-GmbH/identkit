@@ -14,7 +14,18 @@
       ],
       "project": ["src/**/*.{ts,tsx}", "test/**/*.{ts,tsx}", "scripts/**/*.mjs"]
     },
-    "registry": {},
-    "apps/*": {}
+    "registry": {
+      "ignoreIssues": {
+        "src/components/ui/**": ["exports", "types"],
+        "src/components/identkit/**": ["types"]
+      }
+    },
+    "apps/*": {
+      "ignoreIssues": {
+        "components/ui/**": ["exports", "types"],
+        "components/identkit/**": ["types"],
+        "i18n/navigation.ts": ["exports"]
+      }
+    }
   }
 }
