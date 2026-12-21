@@ -240,6 +240,7 @@ describe("d1", { timeout: 30_000 }, () => {
       expect(await migrateIdentkitD1(db)).toEqual([
         "0009_otp_client.sql",
         "0010_recovery_codes.sql",
+        "0011_totp_pending_purge.sql",
       ]);
       const flow = await createD1Store(db).otp.findById("old-flow");
       expect(flow).toMatchObject({ id: "old-flow", clientDigest: null, consumedAt: null });

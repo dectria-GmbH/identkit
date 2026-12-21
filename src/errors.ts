@@ -61,6 +61,20 @@ export class MethodNotAllowedError extends IdentkitError {
   }
 }
 
+/**
+ * `totp.reseal` lost its compare-and-set on every attempt: the account's TOTP secret changed
+ * between each read and write (a concurrent reseal, or a removal and a new enrolment). Nothing
+ * is lost; call `totp.reseal` again.
+ */
+export class TotpResealConflictError extends IdentkitError {
+  constructor(readonly accountId: string) {
+    super(
+      "totp_reseal_conflict",
+      "the TOTP secret changed during every reseal attempt; call totp.reseal again",
+    );
+  }
+}
+
 /** A required collaborator (for example the identity verification adapter) is missing. */
 export class NotConfiguredError extends IdentkitError {
   constructor(what: string) {

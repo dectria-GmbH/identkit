@@ -802,13 +802,109 @@ describe("jwt: keys", () => {
       status: "refused",
       reason: "unknown_key",
     });
-    await expect(t.ik.jwt.jwks()).rejects.toThrow(InvalidArgumentError);
+    expect((await t.ik.jwt.jwks()).body.keys.map((key) => key.kid)).toEqual(["a"]);
     // The named key listed twice: refused, never a guess.
     extra = await inner.publicKeys();
     expect(await t.ik.jwt.verify(token, { audience: "sync" })).toEqual({
       status: "refused",
       reason: "unknown_key",
     });
+  });
+
+  it("jwks leaves out a key that verify refuses and a twice listed kid, and reports", async () => {
+    const inner = signerA();
+    const twice = keyPair("EdDSA").publicJwk;
+    // Valid base64url coordinates of 32 bytes, but not a point on P-256.
+    const offCurve = {
+      x: Buffer.alloc(32, 1).toString("base64url"),
+      y: Buffer.alloc(32, 2).toString("base64url"),
+    };
+    const listed = [
+      ...(await inner.publicKeys()),
+      { kty: "OKP", crv: "Ed25519", x: "AAAA", kid: "b", alg: "EdDSA", use: "sig" },
+      { kty: "OKP", crv: "Ed25519", x: twice.x, kid: "c", alg: "EdDSA", use: "sig" },
+      { kty: "OKP", crv: "Ed25519", x: twice.x, kid: "c", alg: "EdDSA", use: "sig" },
+      { kty: "OKP", crv: "Ed25519", x: twice.x, alg: "EdDSA" },
+      { kty: "EC", crv: "P-256", ...offCurve, kid: "e", alg: "ES256", use: "sig" },
+      { kty: "OKP", crv: "Ed25519", x: twice.x, kid: "d", alg: "RS256", use: "sig" },
+      { kty: "OKP", crv: "Ed25519", x: twice.x, kid: "d", alg: "EdDSA", use: "sig" },
+    ] as PublicJwk[];
+    const signer: JwtSigner = {
+      activeKey: () => inner.activeKey(),
+      sign: (kid, data) => inner.sign(kid, data),
+      publicKeys: async () => listed,
+    };
+    const reported: unknown[] = [];
+    const t = jwtSetup({ ...baseJwt(signer), onKeyError: (error) => void reported.push(error) });
+    const { body } = await t.ik.jwt.jwks();
+    expect(body.keys).toEqual([
+      { kty: "OKP", crv: "Ed25519", x: ed.publicJwk.x, kid: "a", alg: "EdDSA", use: "sig" },
+    ]);
+    expect(reported.map((error) => (error as Error).message)).toEqual([
+      expect.stringContaining('"b"'),
+      expect.stringContaining('"c" twice'),
+      expect.stringContaining("without a valid kid or alg"),
+      expect.stringContaining('"e"'),
+      expect.stringContaining('"d" twice'),
+    ]);
+    expect(JSON.stringify(reported.map(String))).not.toContain(twice.x);
+    expect(JSON.stringify(reported.map(String))).not.toContain(offCurve.x);
+    expect(
+      await t.ik.jwt.verify(
+        [
+          b64({ alg: "ES256", typ: "JWT", kid: "e" }),
+          b64({}),
+          Buffer.alloc(64).toString("base64url"),
+        ].join("."),
+        { audience: "sync" },
+      ),
+    ).toEqual({ status: "refused", reason: "unknown_key" });
+
+    const throwing = jwtSetup({
+      ...baseJwt(signer),
+      onKeyError: () => {
+        throw new Error("logger down");
+      },
+    });
+    expect((await throwing.ik.jwt.jwks()).body.keys.map((key) => key.kid)).toEqual(["a"]);
+    const silent = jwtSetup(baseJwt(signer));
+    expect((await silent.ik.jwt.jwks()).body.keys.map((key) => key.kid)).toEqual(["a"]);
+  });
+
+  it("issue and sign throw and sign nothing if publicKeys() omits the active key", async () => {
+    const inner = signerA();
+    let published: PublicJwk[] = [];
+    let signatures = 0;
+    const signer: JwtSigner = {
+      activeKey: () => inner.activeKey(),
+      sign: (kid, data) => {
+        signatures += 1;
+        return inner.sign(kid, data);
+      },
+      publicKeys: async () => published,
+    };
+    const t = jwtSetup(baseJwt(signer));
+    const user = await t.signIn();
+    const issue = () =>
+      t.ik.jwt.issue({ audience: "sync", source: { kind: "session", token: user.token } });
+    const sign = () =>
+      t.ik.jwt.sign({ audience: "service", subject: { accountId: user.account.id } });
+    const message = /signer\.publicKeys\(\) does not publish the active key "a"/;
+    await expect(issue()).rejects.toThrow(message);
+    await expect(sign()).rejects.toThrow(message);
+    // Published under another algorithm, or twice: not the key that signs.
+    const [own] = await inner.publicKeys();
+    if (!own) throw new Error("no key");
+    published = [{ ...own, alg: "ES256" }];
+    await expect(issue()).rejects.toThrow(message);
+    published = [own, own];
+    await expect(issue()).rejects.toThrow(message);
+    expect(signatures).toBe(0);
+    expect(t.events.filter((event) => event.type === "jwt.issued")).toEqual([]);
+
+    published = [own];
+    expect((await issue()).status).toBe("issued");
+    expect(signatures).toBe(1);
   });
 
   it("keeps at most 64 imported verification keys", async () => {

@@ -301,6 +301,50 @@ function invitation(overrides: Partial<InvitationRecord> = {}): InvitationRecord
   };
 }
 
+/** A sign-in challenge created at T0 that expires at `expiresAt`. */
+function challengeAt(challengeDigest: string, expiresAt: Date) {
+  return {
+    id: uid("cid"),
+    challengeDigest,
+    purpose: "sign_in" as const,
+    accountId: null,
+    sessionId: null,
+    enrollmentTokenDigest: null,
+    payloadHash: null,
+    nonce: null,
+    createdAt: T0,
+    expiresAt,
+  };
+}
+
+/**
+ * The store's `challenges.purge`, after it deleted every challenge of earlier cases: a database
+ * store is shared by the cases of this file, so later counts see only the case's own rows.
+ */
+async function drainedChallengePurge(store: IdentkitStore) {
+  const purge = store.challenges.purge?.bind(store.challenges);
+  if (!purge) throw new Error("store has no challenges.purge");
+  const everything = { before: addSeconds(T0, 10_000 * 86_400), limit: 1000 };
+  for (let round = 0; (await purge(everything)) > 0; round += 1) {
+    if (round === 100) throw new Error("challenges.purge never reaches 0");
+  }
+  return purge;
+}
+
+/**
+ * The store's `totp.purgePending`, after it deleted every pending factor of earlier cases: a
+ * database store is shared by the cases of this file, so later counts see only the case's rows.
+ */
+async function drainedTotpPurge(store: IdentkitStore) {
+  const purge = store.totp.purgePending?.bind(store.totp);
+  if (!purge) throw new Error("store has no totp.purgePending");
+  const everything = { createdBefore: addSeconds(T0, 10_000 * 86_400), limit: 1000 };
+  for (let round = 0; (await purge(everything)) > 0; round += 1) {
+    if (round === 100) throw new Error("totp.purgePending never reaches 0");
+  }
+  return purge;
+}
+
 /** Behaviour every `IdentkitStore` implementation must show. */
 export function runStoreContract(
   name: string,
@@ -1356,6 +1400,52 @@ export function runStoreContract(
       expect(after?.lastUsedAt?.getTime()).toBe(addSeconds(T0, 30).getTime());
     });
 
+    it("totp: purgePending deletes only old pending factors, up to its limit", async () => {
+      const store = await factory();
+      const purge = await drainedTotpPurge(store);
+      const a = account();
+      await store.accounts.insert(a);
+      const createdBefore = addSeconds(T0, 3600);
+      const insert = async (createdAt: Date) => {
+        const f = totpFactor(a.id, { createdAt });
+        await store.totp.insert(f);
+        return f;
+      };
+      const old = [
+        await insert(addSeconds(createdBefore, -60)),
+        await insert(addSeconds(createdBefore, -60)),
+        await insert(addSeconds(createdBefore, -1)),
+      ];
+      const atCutoff = await insert(createdBefore);
+      const recent = await insert(addSeconds(createdBefore, 600));
+      const active = await insert(T0);
+      expect(await store.totp.activate(active.id, a.id, 1, T0)).toBe(true);
+
+      expect(await purge({ createdBefore, limit: 2 })).toBe(2);
+      expect(await purge({ createdBefore, limit: 2 })).toBe(1);
+      expect(await purge({ createdBefore, limit: 2 })).toBe(0);
+      for (const f of old) expect(await store.totp.findPending(f.id)).toBeNull();
+      expect((await store.totp.findPending(atCutoff.id))?.id).toBe(atCutoff.id);
+      expect((await store.totp.findPending(recent.id))?.id).toBe(recent.id);
+      expect((await store.totp.findActive(a.id))?.id).toBe(active.id);
+    });
+
+    it("totp: a purge and an activation of one old pending factor never both succeed", async () => {
+      const store = await factory();
+      const purge = await drainedTotpPurge(store);
+      const a = account();
+      await store.accounts.insert(a);
+      const createdBefore = addSeconds(T0, 3600);
+      const f = totpFactor(a.id, { createdAt: T0 });
+      await store.totp.insert(f);
+      const [purged, activated] = await Promise.all([
+        purge({ createdBefore, limit: 1000 }),
+        store.totp.activate(f.id, a.id, 1, T0),
+      ]);
+      expect(purged + (activated ? 1 : 0)).toBe(1);
+      expect((await store.totp.findActive(a.id))?.id ?? null).toBe(activated ? f.id : null);
+    });
+
     it("totp: delete is scoped to the account; the sealed secret changes by compare-and-set", async () => {
       const store = await factory();
       const a = account();
@@ -1443,6 +1533,48 @@ export function runStoreContract(
         Array.from({ length: 5 }, () => store.challenges.consumeByDigest(digest, "approval_code")),
       );
       expect(results.filter((r) => r !== null)).toHaveLength(1);
+    });
+
+    it("challenges: purge deletes expired ones up to its limit, never a live one", async () => {
+      const store = await factory();
+      const purge = await drainedChallengePurge(store);
+      const before = addSeconds(T0, 3600);
+      const insert = async (expiresAt: Date) => {
+        const challengeDigest = uid("chal");
+        await store.challenges.insert(challengeAt(challengeDigest, expiresAt));
+        return challengeDigest;
+      };
+      const expired = [
+        await insert(addSeconds(before, -60)),
+        await insert(addSeconds(before, -60)),
+        await insert(addSeconds(before, -1)),
+      ];
+      const atBefore = await insert(before);
+      const live = await insert(addSeconds(before, 600));
+      expect(await purge({ before, limit: 2 })).toBe(2);
+      expect(await purge({ before, limit: 2 })).toBe(1);
+      expect(await purge({ before, limit: 2 })).toBe(0);
+      for (const digest of expired) {
+        expect(await store.challenges.consumeByDigest(digest, "sign_in")).toBeNull();
+      }
+      expect(await store.challenges.consumeByDigest(atBefore, "sign_in")).not.toBeNull();
+      expect(await store.challenges.consumeByDigest(live, "sign_in")).not.toBeNull();
+    });
+
+    it("challenges: a purge and a consume of one expired challenge remove it once", async () => {
+      // A real race on PostgreSQL only; memory and D1 run the two calls one after the other.
+      const store = await factory();
+      const purge = await drainedChallengePurge(store);
+      const before = addSeconds(T0, 3600);
+      const digest = uid("chal");
+      await store.challenges.insert(challengeAt(digest, addSeconds(before, -1)));
+      const [purged, consumed] = await Promise.all([
+        purge({ before, limit: 1000 }),
+        store.challenges.consumeByDigest(digest, "sign_in"),
+      ]);
+      expect(purged + (consumed === null ? 0 : 1)).toBe(1);
+      if (consumed !== null) expect(consumed.challengeDigest).toBe(digest);
+      expect(await store.challenges.consumeByDigest(digest, "sign_in")).toBeNull();
     });
 
     it("enrollment: consumed once, not after expiry", async () => {
